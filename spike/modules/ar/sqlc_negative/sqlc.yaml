@@ -1,0 +1,16 @@
+# Negative case for the spike: same schema set as the real ar config, but the
+# query file reaches into gl. `sqlc compile` on this config MUST fail.
+version: "2"
+sql:
+  - engine: postgresql
+    schema:
+      - ../schema_prelude.sql
+      - ../../../engine/platform/migrations
+      - ../../../engine/tenancy/migrations
+      - ../migrations
+    queries: bad_queries.sql
+    gen:
+      go:
+        package: bad
+        out: out
+        sql_package: pgx/v5

@@ -1,0 +1,17 @@
+# The ar module's sqlc config loads ONLY its own schema plus the engine's
+# platform and tenancy schemas. gl is deliberately absent: a query in this
+# module that touches a gl table cannot be generated.
+version: "2"
+sql:
+  - engine: postgresql
+    schema:
+      - schema_prelude.sql
+      - ../../engine/platform/migrations
+      - ../../engine/tenancy/migrations
+      - migrations
+    queries: queries.sql
+    gen:
+      go:
+        package: store
+        out: store
+        sql_package: pgx/v5
