@@ -81,6 +81,12 @@ const RECON_ERRORS: Record<string, [string, string]> = {
   not_latest: ['只能撤销最近一次已完成的对账', 'Only the most recent reconciliation can be reopened'],
   not_found: ['对账记录不存在', 'Reconciliation not found'],
   account_not_found: ['银行账户不存在', 'Bank account not found'],
+  bad_adjustment: ['手续费或利息金额不正确（不能为负数）', 'Invalid service charge or interest amount (must not be negative)'],
+  adjustment_account_required: ['填了手续费或利息，就要选择对应的科目', 'Choose an account for the service charge / interest'],
+  adjustment_account_not_found: ['手续费或利息科目不存在', 'Service charge / interest account not found'],
+  bad_adjustment_account: ['手续费须选可过账的费用科目，利息须选可过账的收入科目', 'Service charge needs a postable expense account; interest a postable income account'],
+  adjustment_post_failed: ['手续费或利息过账失败（对账单日期所在期间可能已锁定或结账）', 'Could not post the service charge / interest (is the statement period locked or closed?)'],
+  adjustment_reverse_failed: ['撤销失败：无法冲销手续费或利息分录（对账单日期所在期间可能已锁定或结账）', 'Could not reverse the service charge / interest (is the statement period locked or closed?)'],
 };
 
 const ALLOC_ERRORS: Record<string, [string, string]> = {

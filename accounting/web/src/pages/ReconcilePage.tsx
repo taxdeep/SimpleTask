@@ -262,7 +262,8 @@ export default function ReconcilePage() {
                 </label>
                 <div className="recon-money-row">
                   <span className="muted">{t('recon.beginning')}</span>
-                  <b>{account ? money(account.balance ?? '0') : '0.00'} {account?.currency ?? ''}</b>
+                  {/* Opening = the last reconciled statement's ending balance (0 for the first). */}
+                  <b>{money(latestCompleted?.statement_balance ?? '0')} {account?.currency ?? ''}</b>
                 </div>
                 <label>
                   {t('recon.ending')} ({account?.currency ?? ''})
@@ -330,7 +331,7 @@ export default function ReconcilePage() {
                 lines={withdrawals}
                 editing={!!editing}
                 busy={busy}
-                onTick={(id, v) => tick([id], v)}
+                onTick={tick}
                 amountOf={(l) => moneyU(toUnits(l.amount) < 0n ? -toUnits(l.amount) : toUnits(l.amount))}
               />
               <ReconColumn
@@ -338,7 +339,7 @@ export default function ReconcilePage() {
                 lines={deposits}
                 editing={!!editing}
                 busy={busy}
-                onTick={(id, v) => tick([id], v)}
+                onTick={tick}
                 amountOf={(l) => moneyU(toUnits(l.amount))}
               />
             </div>
@@ -348,9 +349,11 @@ export default function ReconcilePage() {
               <div className="recon-totals">
                 <div><span>{t('recon.beginning')}</span><b>{money(report.opening_balance)}</b></div>
                 <div><span>{t('recon.itemsCleared')}</span><b>{moneyU(toUnits(report.cleared_deposits) - toUnits(report.cleared_withdrawals))}</b></div>
-                <div><span>{t('recon.serviceCharge')}</span><b>{money(report.service_charge)}</b></div>
-                <div><span>{t('recon.interestEarned')}</span><b>{money(report.interest_earned)}</b></div>
-                <div><span>{t('recon.clearedBalanceShort')}</span><b>{money(report.cleared_balance)}</b></div>
+                {/* While drafting the adjustments are pending; on completion they are
+                    posted and ticked, so they are part of the items cleared. */}
+                {editing && <div><span>{t('recon.serviceCharge')}</span><b>{toUnits(report.service_charge) !== 0n ? '-' : ''}{money(report.service_charge)}</b></div>}
+                {editing && <div><span>{t('recon.interestEarned')}</span><b>{money(report.interest_earned)}</b></div>}
+                <div><span>{t('recon.clearedBalanceShort')}</span><b>{money(report.adjusted_balance)}</b></div>
                 <div className={diff === 0n ? 'ok-cell' : 'bad-cell'}><span>{t('recon.differenceShort')}</span><b>{money(report.difference)}</b></div>
               </div>
               <div className="recon-actions">
@@ -402,7 +405,7 @@ function ReconColumn({
   lines: RecLine[];
   editing: boolean;
   busy: boolean;
-  onTick: (id: string, cleared: boolean) => void;
+  onTick: (ids: string[], cleared: boolean) => void;
   amountOf: (l: RecLine) => string;
 }) {
   const { t } = useLang();
@@ -418,8 +421,9 @@ function ReconColumn({
                 <input type="checkbox" disabled={busy || lines.length === 0}
                   checked={uncleared.length === 0 && lines.length > 0}
                   onChange={(e) => {
+                    // One request for the whole column, not one per line.
                     const targets = e.target.checked ? uncleared : lines.map((l) => l.line_id);
-                    targets.forEach((id) => onTick(id, e.target.checked));
+                    onTick(targets, e.target.checked);
                   }} />
               </th>
             )}
@@ -433,7 +437,7 @@ function ReconColumn({
           {lines.length === 0 && <tr><td colSpan={editing ? 5 : 4} className="muted">{t('recon.noLines')}</td></tr>}
           {lines.map((l) => (
             <tr key={l.line_id} className={l.cleared && editing ? 'row-active' : ''}>
-              {editing && <td className="check"><input type="checkbox" checked={l.cleared} disabled={busy} onChange={(e) => onTick(l.line_id, e.target.checked)} /></td>}
+              {editing && <td className="check"><input type="checkbox" checked={l.cleared} disabled={busy} onChange={(e) => onTick([l.line_id], e.target.checked)} /></td>}
               <td>{l.date}</td>
               <td>{l.fiscal_year}-{l.entry_no}</td>
               <td>{l.memo}</td>

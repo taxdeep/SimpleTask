@@ -244,6 +244,16 @@ func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.Reverse
 		return glapi.PostedEntry{}, err
 	}
 
+	// A module may reverse only its own entries (see ReverseRequest.Source).
+	srcModule, srcID := "gl", "reversal"
+	if req.Source.Module != "" {
+		if req.Source.Module != orig.SourceModule {
+			return glapi.PostedEntry{}, fmt.Errorf("gl: module %s cannot reverse an entry posted by %s",
+				req.Source.Module, orig.SourceModule)
+		}
+		srcModule, srcID = req.Source.Module, req.Source.ID
+	}
+
 	// An entry may be reversed at most once (ADR 2.1).
 	already, err := s.store.ReversesExists(ctx, tx, req.EntryID)
 	if err != nil {
@@ -271,8 +281,8 @@ func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.Reverse
 		PeriodID:       period.ID,
 		EntryType:      glapi.EntryReversal,
 		Memo:           req.Reason,
-		SourceModule:   "gl",
-		SourceID:       "reversal",
+		SourceModule:   srcModule,
+		SourceID:       srcID,
 		IdempotencyKey: req.IdempotencyKey,
 		ReversesID:     req.EntryID,
 	}

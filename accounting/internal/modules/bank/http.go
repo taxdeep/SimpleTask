@@ -97,11 +97,20 @@ func decodeStatement(w http.ResponseWriter, req *http.Request) (string, platform
 		ServiceChargeAccount: strings.TrimSpace(body.ServiceChargeAccount),
 		InterestAccount:      strings.TrimSpace(body.InterestAccount),
 	}
-	if s := strings.TrimSpace(body.ServiceCharge); s != "" {
-		adj.ServiceCharge, _ = platform.NewMoneyFromString(s)
-	}
-	if s := strings.TrimSpace(body.InterestEarned); s != "" {
-		adj.InterestEarned, _ = platform.NewMoneyFromString(s)
+	// A malformed amount is an error, never silently zero.
+	for _, f := range []struct {
+		in  string
+		out *platform.Money
+	}{{body.ServiceCharge, &adj.ServiceCharge}, {body.InterestEarned, &adj.InterestEarned}} {
+		if s := strings.TrimSpace(f.in); s != "" {
+			m, ok := platform.NewMoneyFromString(s)
+			if !ok {
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
+					"code": "bank.recon.bad_adjustment", "message": "invalid service charge or interest amount"})
+				return "", platform.Money{}, Adjustments{}, false
+			}
+			*f.out = m
+		}
 	}
 	return body.StatementDate, bal, adj, true
 }

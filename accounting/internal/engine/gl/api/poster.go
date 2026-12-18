@@ -76,6 +76,12 @@ type ReverseRequest struct {
 	EntryID        string
 	ReverseDate    platform.Date
 	Reason         string
+	// Source is the module reversing its own entry. It must be the module
+	// that posted the original, and the reversal is posted as that module, so
+	// it may touch the module's control accounts (e.g. bank undoing a bank
+	// charge). Left empty, the reversal is a plain gl entry, which control
+	// accounts refuse: nothing can undo a sub-ledger's posting behind its back.
+	Source SourceRef
 }
 
 // Poster is the sole path by which business data reaches the general ledger

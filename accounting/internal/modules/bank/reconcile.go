@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"time"
 
 	glapi "simpletask/accounting/internal/engine/gl/api"
 	"simpletask/accounting/internal/engine/platform"
@@ -68,7 +67,9 @@ type Reconciliation struct {
 	ServiceChargeAccount string         `json:"service_charge_account"`
 	InterestEarned       platform.Money `json:"interest_earned"`
 	InterestAccount      string         `json:"interest_account"`
-	// AdjustedBalance = cleared - service charge + interest earned.
+	// AdjustedBalance = cleared - service charge + interest earned, counting
+	// only adjustments not yet posted: once completed, each adjustment is a
+	// posted entry whose bank line is cleared in this reconciliation.
 	AdjustedBalance platform.Money `json:"adjusted_balance"`
 	// Difference = statement - adjusted balance, which must be 0 to complete.
 	Difference  platform.Money `json:"difference"`
@@ -148,6 +149,7 @@ func loadRec(ctx context.Context, tx platform.Tx, id string) (Reconciliation, er
 	}
 	var r Reconciliation
 	var stmt, open, dep, wd, svc, interest string
+	var svcPosted, interestPosted bool
 	err := tx.QueryRowContext(ctx, `
 		SELECT r.id::text, r.account_id::text, r.statement_date::text, r.statement_balance::text,
 		       r.opening_balance::text, r.status, COALESCE(r.completed_at::text, ''),
@@ -155,13 +157,15 @@ func loadRec(ctx context.Context, tx platform.Tx, id string) (Reconciliation, er
 		       COALESCE(-sum(c.amount) FILTER (WHERE c.amount < 0), 0)::text,
 		       count(c.journal_line_id),
 		       r.service_charge::text, r.interest_earned::text,
-		       r.service_charge_account, r.interest_account
+		       r.service_charge_account, r.interest_account,
+		       r.service_charge_entry_id IS NOT NULL, r.interest_entry_id IS NOT NULL
 		FROM bank.reconciliations r
 		LEFT JOIN bank.cleared_lines c ON c.reconciliation_id = r.id
 		WHERE r.id = $1::uuid
 		GROUP BY r.id`, id).
 		Scan(&r.ID, &r.AccountID, &r.StatementDate, &stmt, &open, &r.Status, &r.CompletedAt,
-			&dep, &wd, &r.ClearedCount, &svc, &interest, &r.ServiceChargeAccount, &r.InterestAccount)
+			&dep, &wd, &r.ClearedCount, &svc, &interest, &r.ServiceChargeAccount, &r.InterestAccount,
+			&svcPosted, &interestPosted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Reconciliation{}, recFail("not_found", "reconciliation %s not found", id)
 	}
@@ -175,7 +179,13 @@ func loadRec(ctx context.Context, tx platform.Tx, id string) (Reconciliation, er
 	r.ServiceCharge, _ = platform.NewMoneyFromString(svc)
 	r.InterestEarned, _ = platform.NewMoneyFromString(interest)
 	r.ClearedBalance = r.OpeningBalance.Add(r.ClearedDeposits).Sub(r.ClearedWithdrawals)
-	r.AdjustedBalance = r.ClearedBalance.Sub(r.ServiceCharge).Add(r.InterestEarned)
+	r.AdjustedBalance = r.ClearedBalance
+	if !svcPosted {
+		r.AdjustedBalance = r.AdjustedBalance.Sub(r.ServiceCharge)
+	}
+	if !interestPosted {
+		r.AdjustedBalance = r.AdjustedBalance.Add(r.InterestEarned)
+	}
 	r.Difference = r.StatementBalance.Sub(r.AdjustedBalance)
 	return r, nil
 }
@@ -203,12 +213,23 @@ func (s *Service) validateAdjustments(ctx context.Context, tx platform.Tx, adj A
 		if strings.TrimSpace(code) == "" {
 			return recFail("adjustment_account_required", "%s account is required when the amount is non-zero", label)
 		}
-		acc, err := s.eng.GL().Accounts().ByCode(ctx, tx, code)
-		if err != nil {
+		// Read the chart directly (as the rest of this module does): the
+		// engine's Accounts() extension point is not wired in the server.
+		var typ, control string
+		var postable, active bool
+		err := tx.QueryRowContext(ctx, `
+			SELECT type::text, is_postable, is_active, COALESCE(control_module, '')
+			FROM gl.accounts WHERE company_id = $1 AND code = $2`,
+			string(tx.CompanyID()), strings.TrimSpace(code)).Scan(&typ, &postable, &active, &control)
+		if errors.Is(err, sql.ErrNoRows) {
 			return recFail("adjustment_account_not_found", "%s account %s not found", label, code)
 		}
-		if !acc.IsPostable || acc.Type != want {
-			return recFail("bad_adjustment_account", "%s account %s must be a postable %s account", label, code, want)
+		if err != nil {
+			return fmt.Errorf("bank: read %s account: %w", label, err)
+		}
+		// A control account only takes postings from its own module.
+		if !postable || !active || control != "" || glapi.AccountType(typ) != want {
+			return recFail("bad_adjustment_account", "%s account %s must be an active, postable %s account", label, code, want)
 		}
 		return nil
 	}
@@ -392,14 +413,14 @@ func (s *Service) SetCleared(ctx context.Context, tx platform.Tx, id string, lin
 
 // Complete finishes a draft whose difference is zero.
 func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id string) (Reconciliation, error) {
-	r, _, err := lockDraft(ctx, tx, id)
+	r, gl, err := lockDraft(ctx, tx, id)
 	if err != nil {
 		return Reconciliation{}, err
 	}
 	if !r.Difference.IsZero() {
 		return Reconciliation{}, recFail("not_balanced",
 			"cleared balance %s does not match the statement balance %s (difference %s)",
-			r.ClearedBalance, r.StatementBalance, r.Difference)
+			r.AdjustedBalance, r.StatementBalance, r.Difference)
 	}
 	var late int
 	if err := tx.QueryRowContext(ctx, `
@@ -422,12 +443,20 @@ func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id
 		WHERE ba.id = $1::uuid`, r.AccountID).Scan(&bankCode, &currency); err != nil {
 		return Reconciliation{}, fmt.Errorf("bank: reconciliation gl account: %w", err)
 	}
+	// A reopened reconciliation is completed again: the keys must differ per
+	// completion, and the version moves on every change.
+	var version int64
+	if err := tx.QueryRowContext(ctx, `SELECT version FROM bank.reconciliations WHERE id = $1::uuid`,
+		id).Scan(&version); err != nil {
+		return Reconciliation{}, fmt.Errorf("bank: reconciliation version: %w", err)
+	}
+	keySuffix := fmt.Sprintf("%s:v%d", id, version)
 	var svcEntryID, interestEntryID string
 	// Service charge: bank already deducted it, so debit the expense and credit
 	// the bank asset to bring the books in line with the statement.
 	if !r.ServiceCharge.IsZero() {
 		post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
-			IdempotencyKey: "bank:recon:svc:" + id,
+			IdempotencyKey: "bank:recon:svc:" + keySuffix,
 			Source:         glapi.SourceRef{Module: "bank", ID: id},
 			EntryDate:      platform.Date(r.StatementDate),
 			EntryType:      glapi.EntryNormal,
@@ -438,7 +467,7 @@ func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id
 			},
 		})
 		if err != nil {
-			return Reconciliation{}, fmt.Errorf("bank: post service charge: %w", err)
+			return Reconciliation{}, recFail("adjustment_post_failed", "cannot post the service charge: %v", err)
 		}
 		svcEntryID = post.EntryID
 	}
@@ -446,7 +475,7 @@ func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id
 	// credit the income account.
 	if !r.InterestEarned.IsZero() {
 		post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
-			IdempotencyKey: "bank:recon:interest:" + id,
+			IdempotencyKey: "bank:recon:interest:" + keySuffix,
 			Source:         glapi.SourceRef{Module: "bank", ID: id},
 			EntryDate:      platform.Date(r.StatementDate),
 			EntryType:      glapi.EntryNormal,
@@ -457,9 +486,16 @@ func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id
 			},
 		})
 		if err != nil {
-			return Reconciliation{}, fmt.Errorf("bank: post interest: %w", err)
+			return Reconciliation{}, recFail("adjustment_post_failed", "cannot post the interest: %v", err)
 		}
 		interestEntryID = post.EntryID
+	}
+	// The bank already applied both, so their bank lines are cleared by this
+	// statement; left uncleared they would show up as outstanding forever.
+	for _, entry := range []string{svcEntryID, interestEntryID} {
+		if err := clearEntryLines(ctx, tx, id, gl, entry); err != nil {
+			return Reconciliation{}, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE bank.reconciliations SET status = 'completed', completed_at = now(),
@@ -470,6 +506,23 @@ func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id
 		return Reconciliation{}, fmt.Errorf("bank: complete reconciliation: %w", err)
 	}
 	return loadRec(ctx, tx, id)
+}
+
+// clearEntryLines marks an entry's lines on the bank's GL account as cleared
+// by reconciliation recID. A blank entry is a no-op.
+func clearEntryLines(ctx context.Context, tx platform.Tx, recID, glAccountID, entryID string) error {
+	if entryID == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO bank.cleared_lines (journal_line_id, company_id, reconciliation_id, amount, created_by)
+		SELECT l.id, l.company_id, $1::uuid, l.debit - l.credit, NULLIF($4,'')::uuid
+		FROM gl.journal_lines l
+		WHERE l.entry_id = $2::uuid AND l.account_id = $3::uuid`,
+		recID, entryID, glAccountID, string(tx.UserID())); err != nil {
+		return fmt.Errorf("bank: clear adjustment lines: %w", err)
+	}
+	return nil
 }
 
 // DiscardReconciliation deletes a draft and un-ticks its lines.
@@ -520,19 +573,32 @@ func (s *Service) ReopenReconciliation(ctx context.Context, tx platform.Tx, id s
 		FROM bank.reconciliations WHERE id = $1::uuid`, id).Scan(&svcEntry, &interestEntry); err != nil {
 		return Reconciliation{}, fmt.Errorf("bank: read adjustment entries: %w", err)
 	}
-	reverseDate := platform.Date(time.Now().Format("2006-01-02"))
+	// The reversal is dated on the statement date and cleared here alongside
+	// the original, so the pair nets to zero inside this reconciliation and
+	// neither line lingers as outstanding. The draft then counts the
+	// adjustments as pending again, and completing posts them afresh.
+	var gl string
+	if err := tx.QueryRowContext(ctx, `SELECT gl_account_id::text FROM bank.accounts WHERE id = $1::uuid`,
+		r.AccountID).Scan(&gl); err != nil {
+		return Reconciliation{}, fmt.Errorf("bank: reconciliation account: %w", err)
+	}
 	for _, entry := range []string{svcEntry, interestEntry} {
 		if entry == "" {
 			continue
 		}
-		_, err := s.eng.GL().Poster().Reverse(ctx, tx, glapi.ReverseRequest{
+		rev, err := s.eng.GL().Poster().Reverse(ctx, tx, glapi.ReverseRequest{
 			IdempotencyKey: "bank:recon:undo:" + entry,
 			EntryID:        entry,
-			ReverseDate:    reverseDate,
+			ReverseDate:    platform.Date(r.StatementDate),
 			Reason:         "reopen reconciliation " + r.StatementDate,
+			Source:         glapi.SourceRef{Module: "bank", ID: id},
 		})
 		if err != nil {
-			return Reconciliation{}, fmt.Errorf("bank: reverse adjustment entry %s: %w", entry, err)
+			return Reconciliation{}, recFail("adjustment_reverse_failed",
+				"cannot reverse the adjustment posted on %s (is that period closed?): %v", r.StatementDate, err)
+		}
+		if err := clearEntryLines(ctx, tx, id, gl, rev.EntryID); err != nil {
+			return Reconciliation{}, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `

@@ -401,6 +401,9 @@ func TestReconciliationHTTP(t *testing.T) {
 	if code, obj := do("POST", "/accounts/"+acc.ID+"/reconciliations", `{"statement_date":"2026-02-28","statement_balance":"x"}`); code != 422 || obj["code"] != "bank.recon.bad_balance" {
 		t.Errorf("bad balance: %d %v", code, obj)
 	}
+	if code, obj := do("POST", "/accounts/"+acc.ID+"/reconciliations", `{"statement_date":"2026-02-28","statement_balance":"100","service_charge":"abc","service_charge_account":"6000"}`); code != 422 || obj["code"] != "bank.recon.bad_adjustment" {
+		t.Errorf("bad adjustment: %d %v", code, obj)
+	}
 	if code, list := do("GET", "/accounts/"+acc.ID+"/reconciliations", ""); code != 200 || list != nil {
 		// list is an array; decoding into a map fails and leaves nil
 		t.Errorf("history: %d", code)
@@ -431,4 +434,83 @@ func rm(s string) platform.Money {
 		panic(s)
 	}
 	return v
+}
+
+// TestReconciliationAdjustments: service charge and interest from the
+// statement are posted on completion and cleared by that statement (never
+// left outstanding); reopening reverses them inside the same statement and
+// completing again re-posts them; the next statement starts clean.
+func TestReconciliationAdjustments(t *testing.T) {
+	f := newRecFixture(t)
+	acc := f.account("Chequing", "CAD", "100") // +100 on 2026-01-01
+	f.bankTx(acc, "2026-01-10", "50", "4000")  // +50
+	adj := bank.Adjustments{ServiceCharge: rm("5"), ServiceChargeAccount: "6000",
+		InterestEarned: rm("2"), InterestAccount: "4000"}
+	startAdj := func(date, bal string, a bank.Adjustments) (bank.Reconciliation, error) {
+		return f.tx2(func(tx platform.Tx) (bank.Reconciliation, error) {
+			return f.bank.StartReconciliation(context.Background(), tx, acc.ID, date, rm(bal), a)
+		})
+	}
+
+	// Validation.
+	_, err := startAdj("2026-01-31", "147", bank.Adjustments{ServiceCharge: rm("5")})
+	wantRecCode(t, "charge without account", err, "bank.recon.adjustment_account_required")
+	_, err = startAdj("2026-01-31", "147", bank.Adjustments{ServiceCharge: rm("5"), ServiceChargeAccount: "4000"})
+	wantRecCode(t, "charge to an income account", err, "bank.recon.bad_adjustment_account")
+	_, err = startAdj("2026-01-31", "147", bank.Adjustments{InterestEarned: rm("-2"), InterestAccount: "4000"})
+	wantRecCode(t, "negative interest", err, "bank.recon.bad_adjustment")
+
+	// Statement: 100 + 50 - 5 fee + 2 interest = 147.
+	r, err := startAdj("2026-01-31", "147", adj)
+	f.must(err)
+	rep := f.report(r.ID)
+	r, err = f.clear(r.ID, true, rep.Outstanding...)
+	f.must(err)
+	if !r.Difference.IsZero() || !r.AdjustedBalance.Equal(rm("147")) {
+		t.Fatalf("before completion: adjusted %s difference %s", r.AdjustedBalance, r.Difference)
+	}
+	check := func(label string, wantLines string, wantBook string) {
+		t.Helper()
+		rep := f.report(r.ID)
+		if amounts(rep.Lines) != wantLines || len(rep.Outstanding) != 0 || !rep.Difference.IsZero() ||
+			!rep.BookBalance.Equal(rm(wantBook)) {
+			t.Errorf("%s: lines [%s] (want [%s]) outstanding [%s] difference %s book %s (want %s)",
+				label, amounts(rep.Lines), wantLines, amounts(rep.Outstanding), rep.Difference, rep.BookBalance, wantBook)
+		}
+		// Book = statement + outstanding deposits - outstanding withdrawals.
+		if rep.Status == "completed" && !rep.BookBalance.Equal(rep.StatementBalance.Add(rep.OutstandingDeposits).Sub(rep.OutstandingPayments)) {
+			t.Errorf("%s: book %s != statement %s + outstanding", label, rep.BookBalance, rep.StatementBalance)
+		}
+	}
+	r, err = f.do(f.bank.CompleteReconciliation, r.ID)
+	f.must(err)
+	check("completed", "100,50,-5,2", "147")
+	if !r.ClearedBalance.Equal(rm("147")) || !r.AdjustedBalance.Equal(rm("147")) {
+		t.Errorf("completed: cleared %s adjusted %s, want 147", r.ClearedBalance, r.AdjustedBalance)
+	}
+
+	// Reopen: the adjustments are reversed inside this statement (net zero)
+	// and count as pending again.
+	r, err = f.do(f.bank.ReopenReconciliation, r.ID)
+	f.must(err)
+	if r.Status != "draft" || !r.Difference.IsZero() {
+		t.Fatalf("reopened: status %s difference %s", r.Status, r.Difference)
+	}
+	check("reopened", "100,50,-5,2,5,-2", "150")
+	// ...and it can be completed again (fresh postings, not an idempotency clash).
+	r, err = f.do(f.bank.CompleteReconciliation, r.ID)
+	if err != nil {
+		t.Fatalf("complete again: %v", err)
+	}
+	check("completed again", "100,50,-5,2,5,-2,-5,2", "147")
+
+	// Next statement: nothing happened, so it balances with nothing to tick.
+	next, err := f.start(acc, "2026-02-28", "147")
+	f.must(err)
+	if rep := f.report(next.ID); len(rep.Outstanding) != 0 || !rep.Difference.IsZero() {
+		t.Errorf("next statement: outstanding [%s] difference %s", amounts(rep.Outstanding), rep.Difference)
+	}
+	if _, err := f.do(f.bank.CompleteReconciliation, next.ID); err != nil {
+		t.Errorf("complete next: %v", err)
+	}
 }
