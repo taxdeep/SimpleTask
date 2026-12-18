@@ -1,6 +1,6 @@
-# SimpleTask 项目指南
+# Citus 项目指南
 
-**SimpleTask** 是一个以**任务管理 (Task Management)** 为核心、**加拿大合规 Payroll** 为关键差异化的轻量级系统。  
+**Citus** 是一个以**任务管理 (Task Management)** 为核心、**加拿大合规 Payroll** 为关键差异化的轻量级系统。  
 系统支持将已审批的任务自动转换为符合 CRA（Canada Revenue Agency）要求的工资计算与扣缴，适用于加拿大小型企业、团队或需要简单 Payroll 合规的用户。
 
 **部署形式**：单二进制可执行文件 + 内嵌 Web 服务器，适合本地服务器或 VPS 一键部署。
@@ -123,7 +123,7 @@ Task Reference：每笔工资金额必须能追溯到具体的 Task ID（支持�
 - 验证：github.com/go-playground/validator
 
 - 推荐项目结构
-cmd/simpletask/              # 主程序入口
+cmd/citus/              # 主程序入口
 internal/
   ├── admin/                 # 独立的管理页面 (用户管理，系统设置)
   ├── domain/                # 业务实体 (Task, Employee, PayrollPeriod 等)

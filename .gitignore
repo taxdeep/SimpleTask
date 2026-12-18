@@ -7,3 +7,11 @@
 *.db
 .claude/
 node_modules/
+
+# Local agent workspaces / caches
+.workbuddy/
+# Accounting: local PostgreSQL binaries, build output, scratch
+accounting/.tmp-pg/
+accounting/web/dist/
+accounting/web/.tmpcheck/
+*.tsbuildinfo

@@ -1,7 +1,7 @@
 # 代码逻辑问题修复总结
 
 ## 概述
-本文档总结了在 SimpleTask 代码库中发现并修复的所有逻辑问题和改进。
+本文档总结了在 Citus 代码库中发现并修复的所有逻辑问题和改进。
 
 ## 修复的问题
 
@@ -149,7 +149,7 @@
 ### 验证模块使用示例
 
 ```go
-import "simpletask/internal/validation"
+import "citus/internal/validation"
 
 // 验证客户
 if err := validation.Customer(customer); err != nil {
@@ -170,7 +170,7 @@ if err := validation.Email(email); err != nil {
 ### 错误处理使用示例
 
 ```go
-import "simpletask/internal/api"
+import "citus/internal/api"
 
 // 在 main.go 中使用中间件
 mux := http.NewServeMux()
@@ -183,7 +183,7 @@ handler = api.CORSHeadersMiddleware(handler)
 ### 配置管理使用示例
 
 ```go
-import "simpletask/internal/config"
+import "citus/internal/config"
 
 // 加载配置
 cfg, err := config.Load()
@@ -244,7 +244,7 @@ CORS_ALLOWED_ORIGINS=https://example.com,https://app.example.com
 
 运行编译测试：
 ```bash
-go build -o simpletask.exe .
+go build -o citus.exe .
 ```
 
 如果编译成功，说明所有修复都没有引入新的问题。

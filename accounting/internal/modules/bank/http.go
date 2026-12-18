@@ -1,0 +1,293 @@
+// Package bank exposes the bank module's HTTP routes: accounts and
+// transactions. Mounted under /api/c/{companyID}/bank.
+package bank
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"simpletask/accounting/internal/engine/platform"
+)
+
+// Server holds the bank service and the transaction entry point.
+type Server struct {
+	svc *Service
+	db  *platform.DB
+}
+
+// NewServer constructs the bank HTTP server.
+func NewServer(svc *Service, db *platform.DB) *Server {
+	return &Server{svc: svc, db: db}
+}
+
+// Register mounts the bank routes under /api/c/{companyID}/bank.
+func (s *Server) Register(r chi.Router) {
+	r.Route("/api/c/{companyID}/bank", func(r chi.Router) {
+		r.Get("/accounts", s.listAccounts)
+		r.Post("/accounts", s.createAccount)
+		r.Get("/accounts/{accountID}/transactions", s.listTransactions)
+		r.Post("/transactions", s.postTransaction)
+
+		// Reconciliation (银行对账).
+		r.Get("/accounts/{accountID}/reconciliations", s.listReconciliations)
+		r.Post("/accounts/{accountID}/reconciliations", s.startReconciliation)
+		r.Get("/reconciliations/{recID}", s.reconciliationReport)
+		r.Patch("/reconciliations/{recID}", s.updateStatement)
+		r.Post("/reconciliations/{recID}/clear", s.setCleared)
+		r.Post("/reconciliations/{recID}/complete", s.completeReconciliation)
+		r.Post("/reconciliations/{recID}/reopen", s.reopenReconciliation)
+		r.Delete("/reconciliations/{recID}", s.discardReconciliation)
+	})
+}
+
+// recTx runs fn in a company transaction and writes its result (or error).
+func (s *Server) recTx(w http.ResponseWriter, req *http.Request, okStatus int, fn func(tx platform.Tx) (any, error)) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+	var out any
+	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+		var e error
+		out, e = fn(tx)
+		return e
+	})
+	if err != nil {
+		var re *RecError
+		switch {
+		case errors.As(err, &re) && strings.HasSuffix(re.Code, "not_found"):
+			writeJSON(w, http.StatusNotFound, map[string]string{"code": re.Code, "message": re.Message})
+		case errors.As(err, &re):
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": re.Code, "message": re.Message})
+		default:
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "bank.recon.failed", "message": err.Error()})
+		}
+		return
+	}
+	if out == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, okStatus, out)
+}
+
+type statementJSON struct {
+	StatementDate        string `json:"statement_date"`
+	StatementBalance     string `json:"statement_balance"`
+	ServiceCharge        string `json:"service_charge"`
+	ServiceChargeAccount string `json:"service_charge_account"`
+	InterestEarned       string `json:"interest_earned"`
+	InterestAccount      string `json:"interest_account"`
+}
+
+func decodeStatement(w http.ResponseWriter, req *http.Request) (string, platform.Money, Adjustments, bool) {
+	var body statementJSON
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "bad_request", "message": err.Error()})
+		return "", platform.Money{}, Adjustments{}, false
+	}
+	bal, ok := platform.NewMoneyFromString(strings.TrimSpace(body.StatementBalance))
+	if !ok {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
+			"code": "bank.recon.bad_balance", "message": "invalid statement balance"})
+		return "", platform.Money{}, Adjustments{}, false
+	}
+	adj := Adjustments{
+		ServiceChargeAccount: strings.TrimSpace(body.ServiceChargeAccount),
+		InterestAccount:      strings.TrimSpace(body.InterestAccount),
+	}
+	if s := strings.TrimSpace(body.ServiceCharge); s != "" {
+		adj.ServiceCharge, _ = platform.NewMoneyFromString(s)
+	}
+	if s := strings.TrimSpace(body.InterestEarned); s != "" {
+		adj.InterestEarned, _ = platform.NewMoneyFromString(s)
+	}
+	return body.StatementDate, bal, adj, true
+}
+
+func (s *Server) listReconciliations(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.ListReconciliations(req.Context(), tx, chi.URLParam(req, "accountID"))
+	})
+}
+
+func (s *Server) startReconciliation(w http.ResponseWriter, req *http.Request) {
+	date, bal, adj, ok := decodeStatement(w, req)
+	if !ok {
+		return
+	}
+	s.recTx(w, req, http.StatusCreated, func(tx platform.Tx) (any, error) {
+		return s.svc.StartReconciliation(req.Context(), tx, chi.URLParam(req, "accountID"), date, bal, adj)
+	})
+}
+
+func (s *Server) updateStatement(w http.ResponseWriter, req *http.Request) {
+	date, bal, adj, ok := decodeStatement(w, req)
+	if !ok {
+		return
+	}
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.UpdateStatement(req.Context(), tx, chi.URLParam(req, "recID"), date, bal, adj)
+	})
+}
+
+func (s *Server) reconciliationReport(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.ReconciliationReport(req.Context(), tx, chi.URLParam(req, "recID"))
+	})
+}
+
+func (s *Server) setCleared(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		LineIDs []string `json:"line_ids"`
+		Cleared bool     `json:"cleared"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "bad_request", "message": err.Error()})
+		return
+	}
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.SetCleared(req.Context(), tx, chi.URLParam(req, "recID"), body.LineIDs, body.Cleared)
+	})
+}
+
+func (s *Server) completeReconciliation(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.CompleteReconciliation(req.Context(), tx, chi.URLParam(req, "recID"))
+	})
+}
+
+func (s *Server) reopenReconciliation(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.ReopenReconciliation(req.Context(), tx, chi.URLParam(req, "recID"))
+	})
+}
+
+func (s *Server) discardReconciliation(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusNoContent, func(tx platform.Tx) (any, error) {
+		return nil, s.svc.DiscardReconciliation(req.Context(), tx, chi.URLParam(req, "recID"))
+	})
+}
+
+// accountJSON is the wire shape for a bank account.
+type accountJSON struct {
+	Name           string `json:"name"`
+	AccountNumber  string `json:"account_number"`
+	Currency       string `json:"currency"`
+	OpeningBalance string `json:"opening_balance"`
+}
+
+func (s *Server) listAccounts(w http.ResponseWriter, req *http.Request) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+	var out []Account
+	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+		var e error
+		out, e = s.svc.ListAccounts(req.Context(), tx, companyID)
+		return e
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{
+			"code": "bank.list_failed", "message": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) createAccount(w http.ResponseWriter, req *http.Request) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+	var body accountJSON
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"code": "bad_request", "message": err.Error(),
+		})
+		return
+	}
+	ob, _ := platform.NewMoneyFromString(body.OpeningBalance)
+	var out Account
+	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+		var e error
+		out, e = s.svc.CreateAccount(req.Context(), tx, AccountInput{
+			Name: body.Name, AccountNumber: body.AccountNumber,
+			Currency: body.Currency, OpeningBalance: ob,
+		})
+		return e
+	})
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
+			"code": "bank.create_failed", "message": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+func (s *Server) listTransactions(w http.ResponseWriter, req *http.Request) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+	accountID := chi.URLParam(req, "accountID")
+	var out []Transaction
+	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+		var e error
+		out, e = s.svc.ListTransactions(req.Context(), tx, companyID, accountID)
+		return e
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{
+			"code": "bank.list_tx_failed", "message": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// txJSON is the wire shape for a bank transaction.
+type txJSON struct {
+	AccountID      string `json:"account_id"`
+	Date           string `json:"date"`
+	Description    string `json:"description"`
+	Amount         string `json:"amount"`          // signed: + deposit, - withdrawal
+	CounterAccount string `json:"counter_account"` // optional GL code for other side
+	IdemKey        string `json:"idempotency_key"`
+}
+
+func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+	var body txJSON
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"code": "bad_request", "message": err.Error(),
+		})
+		return
+	}
+	amt, ok := platform.NewMoneyFromString(body.Amount)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"code": "bad_request", "message": "invalid amount",
+		})
+		return
+	}
+	var out Transaction
+	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+		var e error
+		out, e = s.svc.PostTransaction(req.Context(), tx, TransactionInput{
+			AccountID: body.AccountID, Date: platform.Date(body.Date),
+			Description: body.Description, Amount: amt,
+			CounterAccount: body.CounterAccount, IdemKey: body.IdemKey,
+		})
+		return e
+	})
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
+			"code": "bank.post_failed", "message": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

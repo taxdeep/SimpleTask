@@ -1,4 +1,4 @@
-# SimpleTask
+# Citus
 
 本指南仅供开发参考，实际发薪前建议咨询会计师或通过 CRA PDOC 官方工具进行校验。
 
@@ -12,13 +12,13 @@ Go 实现的业务任务与价目表管理，单二进制 + 内嵌 Web，便于�
 - **Invoice**：可由任务快速生成发票，打开独立页面打印/导出 PDF
 - **价目表**：服务项目与价格（多币种）
 - **登录**：默认需要登录；**首次启动若无账户**在浏览器打开 **`/setup.html`** 创建管理员；账户信息存于 SQLite 表 `app_user`（密码 bcrypt）
-- **存储**：SQLite 数据库文件 **`DATA_DIR/SimpleTask.db`**（新安装）；若目录下仅有旧版 **`biztracker.db`**，启动时会**自动沿用**。若仍有旧版 **`data.json`** / **`users.json`**，首次在空库启动时会**自动导入一次**
+- **存储**：SQLite 数据库文件 **`DATA_DIR/Citus.db`**（新安装）；若目录下仅有旧版 **`biztracker.db`**，启动时会**自动沿用**。若仍有旧版 **`data.json`** / **`users.json`**，首次在空库启动时会**自动导入一次**
 
 ## 运行
 
 ```bash
-go build -o SimpleTask .
-./SimpleTask
+go build -o Citus .
+./Citus
 ```
 
 默认监听 `:8088`，数据目录 `./data`（可用 `DATA_DIR` 指定）。
@@ -48,12 +48,12 @@ sudo ./enable-ssl.sh 你的域名
 sudo CERTBOT_EMAIL=you@example.com ./enable-ssl.sh 你的域名
 ```
 
-脚本会安装 certbot、申请 Let's Encrypt 证书、用 **`deploy/SimpleTask.nginx-https.example.conf`** 写入 Nginx 站点、重载 Nginx，并为 systemd 增加 **`AUTH_SECURE_COOKIE=true`** 与 **`BASE_URL=https://你的域名`**。详见 `./enable-ssl.sh --help`。
+脚本会安装 certbot、申请 Let's Encrypt 证书、用 **`deploy/Citus.nginx-https.example.conf`** 写入 Nginx 站点、重载 Nginx，并为 systemd 增加 **`AUTH_SECURE_COOKIE=true`** 与 **`BASE_URL=https://你的域名`**。详见 `./enable-ssl.sh --help`。
 
 **手动**（与 `upgrade.sh --nginx-ssl 域名` 类似，但证书需自行先申请）：
 
 1. 应用仅监听本机：`LISTEN_ADDR=127.0.0.1:8088`，并设置 **`AUTH_SECURE_COOKIE=true`**（以及 **`BASE_URL=https://你的域名`**）。
-2. 参考仓库 **`deploy/SimpleTask.nginx-https.example.conf`**，将 `example.com`、证书路径改为你的域名与 Let's Encrypt 路径。
+2. 参考仓库 **`deploy/Citus.nginx-https.example.conf`**，将 `example.com`、证书路径改为你的域名与 Let's Encrypt 路径。
 3. 安装证书（示例）：`sudo apt install -y certbot python3-certbot-nginx`，然后 `sudo certbot --nginx -d your.domain`（按提示操作）。
 4. 防火墙放行 443（见下文「防火墙」）。
 
@@ -74,14 +74,14 @@ sudo CERTBOT_EMAIL=you@example.com ./enable-ssl.sh 你的域名
 sudo apt update
 sudo apt install -y git wget ca-certificates
 
-git clone https://github.com/imlei/TaskTracker.git SimpleTask
-cd SimpleTask
+git clone https://github.com/imlei/TaskTracker.git Citus
+cd Citus
 
 chmod +x install.sh
 sudo ./install.sh --with-nginx
 ```
 
-脚本会在 **Go 版本低于 1.22.2 或未安装** 时从官方下载并安装到 `/usr/local/go`，随后编译、将二进制安装到 `/opt/SimpleTask`、创建 `SimpleTask` 用户并启用 **systemd** 服务。非 root 执行时**仅**在当前目录执行 `go build`（需本机已有 **Go 1.22.2+**，不校验发行版）。完整参数见 `./install.sh --help`。
+脚本会在 **Go 版本低于 1.22.2 或未安装** 时从官方下载并安装到 `/usr/local/go`，随后编译、将二进制安装到 `/opt/Citus`、创建 `Citus` 用户并启用 **systemd** 服务。非 root 执行时**仅**在当前目录执行 `go build`（需本机已有 **Go 1.22.2+**，不校验发行版）。完整参数见 `./install.sh --help`。
 
 **一键附带 Nginx 反向代理（推荐生产）**：在同一 Ubuntu 24.x 上执行：
 
@@ -89,19 +89,19 @@ sudo ./install.sh --with-nginx
 sudo ./install.sh --with-nginx
 ```
 
-效果：`SimpleTask` 仅监听 **`127.0.0.1:8088`**（不对外网暴露应用端口），**Nginx** 监听 **80** 并反代到本机；会安装 `nginx`、写入站点配置、禁用默认 `default` 站点（避免与 80 端口冲突）、`nginx -t` 后 reload。若需自定义应用端口，可再加 `--listen :9090`（脚本会将应用绑定为 `127.0.0.1:9090` 并同步写入 Nginx 的 `proxy_pass`）。
+效果：`Citus` 仅监听 **`127.0.0.1:8088`**（不对外网暴露应用端口），**Nginx** 监听 **80** 并反代到本机；会安装 `nginx`、写入站点配置、禁用默认 `default` 站点（避免与 80 端口冲突）、`nginx -t` 后 reload。若需自定义应用端口，可再加 `--listen :9090`（脚本会将应用绑定为 `127.0.0.1:9090` 并同步写入 Nginx 的 `proxy_pass`）。
 
 ### 后续更新 /「自己升级」（推荐流程）
 
-程序本身**不会**在运行时从互联网拉取新版本二进制；要在有新提交时自动或半自动更新，请在服务器上**保留一份 Git 克隆**（例如 `/opt/SimpleTask/SimpleTask`），使用仓库里的 **`upgrade.sh`**：
+程序本身**不会**在运行时从互联网拉取新版本二进制；要在有新提交时自动或半自动更新，请在服务器上**保留一份 Git 克隆**（例如 `/opt/Citus/Citus`），使用仓库里的 **`upgrade.sh`**：
 
 ```bash
-cd /path/to/SimpleTask   # 与首次 git clone 的目录一致
+cd /path/to/Citus   # 与首次 git clone 的目录一致
 chmod +x upgrade.sh
 sudo ./upgrade.sh
 ```
 
-脚本会：`git fetch` / `git pull`（默认 `origin main`）→ 按 `go.mod` 编译 → 将 `SimpleTask` 安装到 **`PREFIX`**（默认 `/opt/SimpleTask`）→ **`systemctl restart SimpleTask`**（若已启用该服务）。环境变量 **`GIT_BRANCH`**、**`GIT_REMOTE`**、**`GOTOOLCHAIN`**、**`PREFIX`** 可覆盖默认行为；仅编译不装服务时可用普通用户执行，脚本会提示 `sudo` 命令。
+脚本会：`git fetch` / `git pull`（默认 `origin main`）→ 按 `go.mod` 编译 → 将 `Citus` 安装到 **`PREFIX`**（默认 `/opt/Citus`）→ **`systemctl restart Citus`**（若已启用该服务）。环境变量 **`GIT_BRANCH`**、**`GIT_REMOTE`**、**`GOTOOLCHAIN`**、**`PREFIX`** 可覆盖默认行为；仅编译不装服务时可用普通用户执行，脚本会提示 `sudo` 命令。
 
 **升级同时刷新 Nginx（可选）**：仓库内 **`deploy/`** 模板更新后，可在升级时一并写回 Nginx 配置（需 **root**）：
 
@@ -113,7 +113,7 @@ sudo ./upgrade.sh
 **定时检查更新（示例）**：用 root 的 crontab 每周拉一次 main（生产环境请谨慎：**直接跟踪 main 可能引入未充分测试的提交**，更稳妥的是打 **Git tag**，在 CI 里发布再部署，或只拉指定 tag/分支）：
 
 ```cron
-0 4 * * 0 cd /opt/SimpleTask/SimpleTask && sudo ./upgrade.sh >>/var/log/SimpleTask-upgrade.log 2>&1
+0 4 * * 0 cd /opt/Citus/Citus && sudo ./upgrade.sh >>/var/log/Citus-upgrade.log 2>&1
 ```
 
 也可用 **systemd timer** 调用同一脚本，思路与 cron 相同。
@@ -147,45 +147,45 @@ go version   # 应显示 go1.22.2 或更高
 ### 2. 获取代码并编译
 
 ```bash
-git clone https://github.com/imlei/TaskTracker.git SimpleTask
-cd SimpleTask
-go build -o SimpleTask .
+git clone https://github.com/imlei/TaskTracker.git Citus
+cd Citus
+go build -o Citus .
 ```
 
 也可在本地 Windows/macOS 交叉编译后只上传二进制（见下节「仅上传二进制」）。
 
 ### 3. 目录与权限
 
-建议使用专用用户与固定数据目录（便于备份 **`SimpleTask.db`** 或旧版 **`biztracker.db`**）：
+建议使用专用用户与固定数据目录（便于备份 **`Citus.db`** 或旧版 **`biztracker.db`**）：
 
 ```bash
-sudo useradd --system --home /opt/SimpleTask --shell /usr/sbin/nologin SimpleTask || true
-sudo mkdir -p /opt/SimpleTask
-sudo cp SimpleTask /opt/SimpleTask/
-sudo chown -R SimpleTask:SimpleTask /opt/SimpleTask
+sudo useradd --system --home /opt/Citus --shell /usr/sbin/nologin Citus || true
+sudo mkdir -p /opt/Citus
+sudo cp Citus /opt/Citus/
+sudo chown -R Citus:Citus /opt/Citus
 ```
 
-数据将写入 `/opt/SimpleTask/data`（通过 `DATA_DIR` 指定）。
+数据将写入 `/opt/Citus/data`（通过 `DATA_DIR` 指定）。
 
 ### 4. systemd 服务（开机自启）
 
-创建 `/etc/systemd/system/SimpleTask.service`：
+创建 `/etc/systemd/system/Citus.service`：
 
 ```ini
 [Unit]
-Description=SimpleTask
+Description=Citus
 After=network.target
 
 [Service]
 Type=simple
-User=SimpleTask
-Group=SimpleTask
-WorkingDirectory=/opt/SimpleTask
-Environment=DATA_DIR=/opt/SimpleTask/data
+User=Citus
+Group=Citus
+WorkingDirectory=/opt/Citus
+Environment=DATA_DIR=/opt/Citus/data
 Environment=LISTEN_ADDR=:8088
 # 若前面有 Nginx 终止 TLS，可设为 true
 # Environment=AUTH_SECURE_COOKIE=true
-ExecStart=/opt/SimpleTask/SimpleTask
+ExecStart=/opt/Citus/Citus
 Restart=on-failure
 
 [Install]
@@ -196,20 +196,20 @@ WantedBy=multi-user.target
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now SimpleTask
-sudo systemctl status SimpleTask
+sudo systemctl enable --now Citus
+sudo systemctl status Citus
 ```
 
-查看日志：`journalctl -u SimpleTask -f`。
+查看日志：`journalctl -u Citus -f`。
 
 ### 5. Nginx 反向代理（手动配置）
 
-若未使用 `install.sh --with-nginx`，可自行安装 Nginx，并将模板 **`deploy/SimpleTask.nginx.conf`** 中的 `@PORT@` 替换为应用端口（与 `LISTEN_ADDR` 一致，默认 `8088`），放到 `/etc/nginx/sites-available/SimpleTask` 并启用：
+若未使用 `install.sh --with-nginx`，可自行安装 Nginx，并将模板 **`deploy/Citus.nginx.conf`** 中的 `@PORT@` 替换为应用端口（与 `LISTEN_ADDR` 一致，默认 `8088`），放到 `/etc/nginx/sites-available/Citus` 并启用：
 
 ```bash
 sudo apt install -y nginx
-sudo sed "s/@PORT@/8088/g" deploy/SimpleTask.nginx.conf | sudo tee /etc/nginx/sites-available/SimpleTask >/dev/null
-sudo ln -sf /etc/nginx/sites-available/SimpleTask /etc/nginx/sites-enabled/SimpleTask
+sudo sed "s/@PORT@/8088/g" deploy/Citus.nginx.conf | sudo tee /etc/nginx/sites-available/Citus >/dev/null
+sudo ln -sf /etc/nginx/sites-available/Citus /etc/nginx/sites-enabled/Citus
 sudo rm -f /etc/nginx/sites-enabled/default   # 若与默认站点冲突
 sudo nginx -t && sudo systemctl reload nginx
 ```
@@ -217,14 +217,14 @@ sudo nginx -t && sudo systemctl reload nginx
 同时把 **systemd** 里的 `LISTEN_ADDR` 改为仅本机，例如 **`127.0.0.1:8088`**（或与你替换的端口一致），避免外网直连应用：
 
 ```bash
-sudo systemctl edit SimpleTask
+sudo systemctl edit Citus
 # 在 [Service] 下写入：
 # Environment=LISTEN_ADDR=127.0.0.1:8088
 sudo systemctl daemon-reload
-sudo systemctl restart SimpleTask
+sudo systemctl restart Citus
 ```
 
-HTTPS 详见上文「**HTTPS（SSL）**」；Nginx 示例见 **`deploy/SimpleTask.nginx-https.example.conf`**。
+HTTPS 详见上文「**HTTPS（SSL）**」；Nginx 示例见 **`deploy/Citus.nginx-https.example.conf`**。
 
 ### 6. 防火墙（Ubuntu）
 
@@ -258,10 +258,10 @@ sudo ufw enable
 在开发机上：
 
 ```bash
-GOOS=linux GOARCH=amd64 go build -o SimpleTask .
+GOOS=linux GOARCH=amd64 go build -o Citus .
 ```
 
-将 `SimpleTask` 上传到 **Ubuntu 24.x** 服务器的 `/opt/SimpleTask/`，再按上文配置 systemd 与权限即可。
+将 `Citus` 上传到 **Ubuntu 24.x** 服务器的 `/opt/Citus/`，再按上文配置 systemd 与权限即可。
 
 ## 许可证
 

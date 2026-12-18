@@ -140,11 +140,11 @@ func main() {
 	}
 	switch {
 	case authCfg.Disabled:
-		log.Printf("SimpleTask %s listening on %s (DATA_DIR=%s, auth disabled via AUTH_DISABLE)%s", Version, addr, dataDir, tlsNote)
+		log.Printf("Citus Core %s listening on %s (DATA_DIR=%s, auth disabled via AUTH_DISABLE)%s", Version, addr, dataDir, tlsNote)
 	case authCfg.NeedsSetup():
-		log.Printf("SimpleTask %s listening on %s (DATA_DIR=%s) — no user yet, open /setup.html to create admin%s", Version, addr, dataDir, tlsNote)
+		log.Printf("Citus Core %s listening on %s (DATA_DIR=%s) — no user yet, open /setup.html to create admin%s", Version, addr, dataDir, tlsNote)
 	default:
-		log.Printf("SimpleTask %s listening on %s (DATA_DIR=%s, user=%s)%s", Version, addr, dataDir, authCfg.Store.Username(), tlsNote)
+		log.Printf("Citus Core %s listening on %s (DATA_DIR=%s, user=%s)%s", Version, addr, dataDir, authCfg.Store.Username(), tlsNote)
 	}
 	var errListen error
 	if useTLS {

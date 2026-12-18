@@ -1,0 +1,310 @@
+/* Financial statements — Wave-style report UI.
+   All colors are derived from `currentColor` via color-mix so the same
+   stylesheet works with both DaisyUI light and dark themes. No hardcoded
+   theme colors. */
+
+/* ---- Filter / toolbar row ------------------------------------------------ */
+.fr-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1rem;
+}
+.fr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.fr-field > label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 600;
+  opacity: 0.6;
+}
+.fr-field select,
+.fr-field input {
+  height: 2rem;
+  padding: 0 0.55rem;
+  font-size: 0.82rem;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 0.35rem;
+  background: transparent;
+  color: inherit;
+}
+.fr-seg {
+  display: inline-flex;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 0.35rem;
+  overflow: hidden;
+}
+.fr-seg button {
+  padding: 0.32rem 0.7rem;
+  font-size: 0.8rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.fr-seg button.active {
+  background: hsl(var(--p, 152 69% 36%));
+  color: hsl(var(--pc, 0 0% 100%));
+}
+
+/* ---- Statement sheet ----------------------------------------------------- */
+.fr-sheet {
+  max-width: 760px;
+  margin: 0 auto;
+}
+.fr-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.7rem;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 0.8rem;
+}
+.fr-sheet-title {
+  text-align: center;
+  padding: 1.25rem 1rem 1rem;
+}
+.fr-company {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  font-size: 0.88rem;
+}
+.fr-name {
+  font-size: 1.05rem;
+  font-weight: 500;
+  margin-top: 0.35rem;
+}
+.fr-period {
+  font-style: italic;
+  font-size: 0.8rem;
+  opacity: 0.65;
+  margin-top: 0.15rem;
+}
+
+/* ---- Statement table ----------------------------------------------------- */
+.fr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.fr-table thead th {
+  font-weight: 600;
+  font-size: 0.74rem;
+  text-transform: none;
+  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.5);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+}
+.fr-table td {
+  padding: 0.25rem 0.65rem;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.12);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+  vertical-align: baseline;
+}
+.fr-account {
+  display: flex;
+  gap: 0.55rem;
+  align-items: baseline;
+}
+.fr-code {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.77rem;
+  opacity: 0.55;
+  min-width: 88px;
+  flex-shrink: 0;
+}
+.fr-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fr-group td {
+  font-weight: 600;
+  background: rgba(128, 128, 128, 0.08);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.fr-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fr-toggle .fr-caret {
+  display: inline-block;
+  width: 0.7rem;
+  transition: transform 0.15s ease;
+}
+.fr-group.collapsed .fr-caret {
+  transform: rotate(-90deg);
+}
+.fr-subtotal td {
+  font-weight: 600;
+  border-top: 1px solid rgba(128, 128, 128, 0.5);
+  border-top: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+}
+.fr-total td {
+  font-weight: 700;
+  border-top: 2px solid rgba(128, 128, 128, 0.65);
+  border-top: 2px solid color-mix(in srgb, currentColor 60%, transparent);
+  border-bottom: 0;
+}
+.fr-hidden {
+  display: none !important;
+}
+
+/* ---- Export menu --------------------------------------------------------- */
+.fr-actions {
+  position: relative;
+}
+.fr-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.25rem);
+  z-index: 30;
+  min-width: 220px;
+  padding: 0.3rem;
+  border-radius: 0.4rem;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  background: hsl(var(--b1, 0 0% 100%));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.fr-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  font-size: 0.82rem;
+  border: 0;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fr-menu button:hover {
+  background: rgba(128, 128, 128, 0.12);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+/* ---- Report library ------------------------------------------------------ */
+.fr-search {
+  max-width: 420px;
+}
+.fr-group-block {
+  border-top: 1px solid rgba(128, 128, 128, 0.25);
+  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  padding: 0.9rem 0 0.4rem;
+  margin-top: 0.6rem;
+}
+.fr-group-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+  margin-bottom: 0.35rem;
+  cursor: pointer;
+}
+.fr-report-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 1.5rem;
+}
+.fr-report-item {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.42rem 0.25rem;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.1);
+  border-bottom: 1px solid color-mix(in srgb, currentColor 7%, transparent);
+  font-size: 0.84rem;
+}
+.fr-report-item a {
+  flex: 1;
+  text-decoration: none;
+  color: inherit;
+}
+.fr-report-item a:hover {
+  text-decoration: underline;
+}
+.fr-star {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  opacity: 0.35;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0.15rem;
+}
+.fr-star.on {
+  opacity: 1;
+  color: hsl(var(--su, 142 71% 45%));
+}
+.fr-more {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  opacity: 0.55;
+  padding: 0.15rem 0.3rem;
+}
+@media (max-width: 768px) {
+  .fr-report-list { grid-template-columns: 1fr; }
+}
+
+/* ---- Toast --------------------------------------------------------------- */
+.fr-toast {
+  position: fixed;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  padding: 0.5rem 0.9rem;
+  border-radius: 2rem;
+  font-size: 0.78rem;
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  transition: opacity 0.3s ease;
+}
+
+/* ---- Print --------------------------------------------------------------- */
+@media print {
+  .navbar,
+  aside,
+  .fr-toolbar,
+  .fr-sheet-head,
+  .fr-banner,
+  .fr-toast {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  .fr-sheet {
+    max-width: none;
+  }
+  .fr-table td,
+  .fr-table thead th {
+    color: #000 !important;
+  }
+  .fr-group td {
+    background: #f2f2f2 !important;
+  }
+}

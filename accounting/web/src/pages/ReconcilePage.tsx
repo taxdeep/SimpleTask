@@ -1,0 +1,447 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import {
+  completeReconciliation,
+  discardReconciliation,
+  getReconciliation,
+  listBankAccounts,
+  listChartAccounts,
+  listReconciliations,
+  reopenReconciliation,
+  setReconciliationCleared,
+  startReconciliation,
+  updateReconciliation,
+} from '../lib/api';
+import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { useLang } from '../lib/i18n';
+import { todayStr } from '../lib/fiscalYear';
+import type { ComboOption } from '../components/Combobox';
+import type { BankAccount, ChartAccount, RecLine, RecReport, Reconciliation } from '../lib/types';
+
+/** Last day of the month before `iso` (a typical statement date). */
+function lastMonthEnd(iso: string): string {
+  const d = new Date(`${iso.slice(0, 7)}-01T00:00:00Z`);
+  d.setUTCDate(0);
+  return d.toISOString().slice(0, 10);
+}
+
+const money = (s: string) => fmtUnits(toUnits(s));
+const moneyU = (u: bigint) => fmtUnits(u);
+
+/** localStorage key: last reconciled account, isolated per company. */
+const lastAccountKey = (companyID: string) => `citus.recon.lastAccount.${companyID}`;
+
+/**
+ * Standalone bank reconciliation page — Sage-style two-step flow:
+ *   1) Begin: pick an account and enter the statement's ending balance plus
+ *      any bank-side adjustments (service charge / interest earned).
+ *   2) Reconcile: tick the cleared withdrawals and deposits side by side
+ *      until the difference is zero, then finish.
+ *
+ * The last used account is remembered per company so returning users land on
+ * the same account.
+ */
+export default function ReconcilePage() {
+  const { companyID = '' } = useParams();
+  const [params] = useSearchParams();
+  const { t } = useLang();
+
+  const [accounts, setAccounts] = useState<BankAccount[]>([]);
+  const [chart, setChart] = useState<ChartAccount[]>([]);
+  const [accountID, setAccountID] = useState(params.get('account') ?? '');
+
+  // Begin form
+  const [stmtDate, setStmtDate] = useState(lastMonthEnd(todayStr()));
+  const [stmtBal, setStmtBal] = useState('');
+  const [serviceCharge, setServiceCharge] = useState('');
+  const [serviceAccount, setServiceAccount] = useState('');
+  const [interest, setInterest] = useState('');
+  const [interestAccount, setInterestAccount] = useState('');
+
+  const [history, setHistory] = useState<Reconciliation[]>([]);
+  const [report, setReport] = useState<RecReport | null>(null);
+  const [hideAfter, setHideAfter] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [ok, setOk] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const account = accounts.find((a) => a.id === accountID);
+  const editing = report?.status === 'draft';
+  const latestCompleted = history.find((r) => r.status === 'completed');
+
+  const toOptions = (type: ChartAccount['type']): ComboOption[] =>
+    chart.filter((a) => a.type === type && a.is_postable).map((a) => ({
+      value: a.code,
+      label: `${a.code} · ${a.name}`,
+      keywords: a.name,
+    }));
+  const expenseAccounts = useMemo(() => toOptions('expense'), [chart]);
+  const incomeAccounts = useMemo(() => toOptions('income'), [chart]);
+
+  async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
+    setBusy(true); setError(''); setOk('');
+    try {
+      return await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Load accounts + chart; remember the last account for this company.
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    Promise.all([listBankAccounts(companyID), listChartAccounts(companyID)])
+      .then(([accs, ch]) => {
+        if (!alive) return;
+        setAccounts(accs ?? []);
+        setChart(ch ?? []);
+        const wanted = params.get('account') || localStorage.getItem(lastAccountKey(companyID)) || '';
+        const pick = accs?.find((a) => a.id === wanted) ?? accs?.[0];
+        if (pick) setAccountID(pick.id);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : '加载失败'))
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyID]);
+
+  // Remember account selection.
+  useEffect(() => {
+    if (accountID) localStorage.setItem(lastAccountKey(companyID), accountID);
+  }, [accountID, companyID]);
+
+  // Load the account's reconciliation history; open a draft if present.
+  async function reload(openID?: string) {
+    const list = await listReconciliations(companyID, accountID);
+    setHistory(list);
+    const id = openID ?? list.find((r) => r.status === 'draft')?.id;
+    if (id) {
+      const rep = await getReconciliation(companyID, id);
+      setReport(rep);
+      setStmtDate(rep.statement_date);
+      setStmtBal(plainUnits(toUnits(rep.statement_balance)));
+      setServiceCharge(rep.service_charge && toUnits(rep.service_charge) !== 0n ? plainUnits(toUnits(rep.service_charge)) : '');
+      setServiceAccount(rep.service_charge_account ?? '');
+      setInterest(rep.interest_earned && toUnits(rep.interest_earned) !== 0n ? plainUnits(toUnits(rep.interest_earned)) : '');
+      setInterestAccount(rep.interest_account ?? '');
+    } else {
+      setReport(null);
+    }
+  }
+
+  useEffect(() => {
+    setReport(null); setError(''); setOk('');
+    setStmtDate(lastMonthEnd(todayStr())); setStmtBal('');
+    setServiceCharge(''); setServiceAccount('');
+    setInterest(''); setInterestAccount('');
+    if (accountID) run(() => reload());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyID, accountID]);
+
+  function input() {
+    return {
+      statement_date: stmtDate,
+      statement_balance: stmtBal.trim() || '0',
+      service_charge: serviceCharge.trim() || '0',
+      service_charge_account: serviceAccount,
+      interest_earned: interest.trim() || '0',
+      interest_account: interestAccount,
+    };
+  }
+
+  async function begin() {
+    await run(async () => {
+      const r = await startReconciliation(companyID, accountID, input());
+      await reload(r.id);
+    });
+  }
+
+  async function saveStatement() {
+    if (!report) return;
+    await run(async () => {
+      await updateReconciliation(companyID, report.id, input());
+      await reload(report.id);
+    });
+  }
+
+  async function tick(ids: string[], cleared: boolean) {
+    if (!report || ids.length === 0) return;
+    await run(async () => {
+      await setReconciliationCleared(companyID, report.id, ids, cleared);
+      await reload(report.id);
+    });
+  }
+
+  async function complete() {
+    if (!report) return;
+    await run(async () => {
+      await completeReconciliation(companyID, report.id);
+      await reload(report.id);
+      setOk(t('recon.completed'));
+    });
+  }
+
+  async function discard() {
+    if (!report || !window.confirm(t('recon.discardConfirm'))) return;
+    await run(async () => {
+      await discardReconciliation(companyID, report.id);
+      await reload();
+    });
+  }
+
+  async function undoLast() {
+    if (!latestCompleted || !window.confirm(t('recon.reopenConfirm').replace('{date}', latestCompleted.statement_date))) return;
+    await run(async () => {
+      await reopenReconciliation(companyID, latestCompleted.id);
+      await reload(latestCompleted.id);
+    });
+  }
+
+  // Draft lines split into withdrawals (negative) and deposits (positive).
+  // The backend already limits candidates to the statement date; hideAfter is
+  // kept as a view toggle for parity with the reference UI.
+  const lines = useMemo<RecLine[]>(() => {
+    if (!report) return [];
+    const all = editing ? [...report.lines, ...report.outstanding] : report.lines;
+    const filtered = hideAfter ? all.filter((l) => l.date <= report.statement_date) : all;
+    return filtered.slice().sort((a, b) => a.date.localeCompare(b.date) || a.entry_no - b.entry_no);
+  }, [report, editing, hideAfter]);
+  const withdrawals = lines.filter((l) => toUnits(l.amount) < 0n);
+  const deposits = lines.filter((l) => toUnits(l.amount) > 0n);
+
+  const diff = report ? toUnits(report.difference) : 0n;
+  const statementChanged = !!report && editing &&
+    (stmtDate !== report.statement_date ||
+      toUnits(stmtBal) !== toUnits(report.statement_balance) ||
+      toUnits(serviceCharge || '0') !== toUnits(report.service_charge || '0') ||
+      toUnits(interest || '0') !== toUnits(report.interest_earned || '0'));
+
+  if (loading) {
+    return <div className="page"><main className="content"><p className="muted">{t('common.loading')}</p></main></div>;
+  }
+
+  const base = `/c/${companyID}`;
+
+  return (
+    <div className="page">
+      <main className="content recon-page">
+        <div className="list-head">
+          <div>
+            <h1>{report ? `${t('recon.title')} — ${account?.name ?? ''}` : t('recon.begin.title')}</h1>
+            {report && <p className="muted">{t('recon.forPeriod').replace('{date}', report.statement_date)}</p>}
+          </div>
+          <Link to={`${base}/bank`} className="ghost">← {t('nav.bank')}</Link>
+        </div>
+
+        {!report && (
+          /* ── Begin Reconciliation ──────────────────────────────────── */
+          <section className="card recon-begin">
+            <p className="muted">{t('recon.begin.intro')}</p>
+            <div className="form-row">
+              <label className="grow">
+                {t('recon.selectAccount')}
+                <select value={accountID} onChange={(e) => setAccountID(e.target.value)}>
+                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.account_number} · {a.name}</option>)}
+                </select>
+              </label>
+              {latestCompleted && (
+                <span className="muted small">{t('recon.lastReconciled').replace('{date}', latestCompleted.statement_date)}</span>
+              )}
+            </div>
+
+            <div className="recon-begin-grid">
+              <div className="card recon-begin-fields">
+                <label>
+                  {t('recon.statementDate')}
+                  <input type="date" value={stmtDate} onChange={(e) => setStmtDate(e.target.value)} />
+                </label>
+                <div className="recon-money-row">
+                  <span className="muted">{t('recon.beginning')}</span>
+                  <b>{account ? money(account.balance ?? '0') : '0.00'} {account?.currency ?? ''}</b>
+                </div>
+                <label>
+                  {t('recon.ending')} ({account?.currency ?? ''})
+                  <input className="num" value={stmtBal} onChange={(e) => setStmtBal(e.target.value)} placeholder="0.00" inputMode="decimal" />
+                </label>
+              </div>
+
+              <div className="card recon-adjust">
+                <label>
+                  {t('recon.serviceCharge')} ({account?.currency ?? ''})
+                  <input className="num" value={serviceCharge} onChange={(e) => setServiceCharge(e.target.value)} placeholder="0.00" inputMode="decimal" />
+                </label>
+                <select value={serviceAccount} onChange={(e) => setServiceAccount(e.target.value)} title={t('recon.serviceChargeHint')}>
+                  <option value="">—</option>
+                  {expenseAccounts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+                <label>
+                  {t('recon.interestEarned')} ({account?.currency ?? ''})
+                  <input className="num" value={interest} onChange={(e) => setInterest(e.target.value)} placeholder="0.00" inputMode="decimal" />
+                </label>
+                <select value={interestAccount} onChange={(e) => setInterestAccount(e.target.value)} title={t('recon.interestHint')}>
+                  <option value="">—</option>
+                  {incomeAccounts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+                <p className="muted small">{t('recon.serviceChargeHint')} · {t('recon.interestHint')}</p>
+              </div>
+            </div>
+
+            <div className="entry-actions">
+              {latestCompleted && <button className="ghost" disabled={busy} onClick={undoLast}>{t('recon.undoLast')}</button>}
+              <button className="ghost" disabled={busy} onClick={() => setStmtBal('')}>{t('recon.locateDiff')}</button>
+              <div className="totals" />
+              <button className="primary" disabled={busy || !stmtDate || !accountID} onClick={begin}>{t('recon.continue')}</button>
+            </div>
+          </section>
+        )}
+
+        {report && (
+          /* ── Reconcile: two columns of tickable lines ─────────────── */
+          <section className="card recon-sheet">
+            <div className="recon-toolbar">
+              <label className="recon-check-inline">
+                <input type="checkbox" checked={hideAfter} onChange={(e) => setHideAfter(e.target.checked)} />
+                {t('recon.hideAfter')}
+              </label>
+              {editing && (
+                <div className="scope-tabs">
+                  <button className="pill" disabled={busy} onClick={() => tick(withdrawals.concat(deposits).map((l) => l.line_id), true)}>{t('recon.markAll')}</button>
+                  <button className="pill" disabled={busy} onClick={() => tick(withdrawals.concat(deposits).map((l) => l.line_id), false)}>{t('recon.unmarkAll')}</button>
+                </div>
+              )}
+            </div>
+
+            {editing && (
+              <div className="form-row recon-statement-edit">
+                <label>{t('recon.statementDate')}<input type="date" value={stmtDate} onChange={(e) => setStmtDate(e.target.value)} /></label>
+                <label>{t('recon.ending')} ({account?.currency ?? ''})<input className="num" value={stmtBal} onChange={(e) => setStmtBal(e.target.value)} /></label>
+                <button className="ghost" disabled={busy || !statementChanged} onClick={saveStatement}>{t('recon.saveStatement')}</button>
+              </div>
+            )}
+
+            <div className="recon-columns">
+              <ReconColumn
+                title={t('recon.chequesPayments')}
+                lines={withdrawals}
+                editing={!!editing}
+                busy={busy}
+                onTick={(id, v) => tick([id], v)}
+                amountOf={(l) => moneyU(toUnits(l.amount) < 0n ? -toUnits(l.amount) : toUnits(l.amount))}
+              />
+              <ReconColumn
+                title={t('recon.depositsCredits')}
+                lines={deposits}
+                editing={!!editing}
+                busy={busy}
+                onTick={(id, v) => tick([id], v)}
+                amountOf={(l) => moneyU(toUnits(l.amount))}
+              />
+            </div>
+
+            {/* ── Summary / proof ───────────────────────────────────── */}
+            <div className="recon-bottom">
+              <div className="recon-totals">
+                <div><span>{t('recon.beginning')}</span><b>{money(report.opening_balance)}</b></div>
+                <div><span>{t('recon.itemsCleared')}</span><b>{moneyU(toUnits(report.cleared_deposits) - toUnits(report.cleared_withdrawals))}</b></div>
+                <div><span>{t('recon.serviceCharge')}</span><b>{money(report.service_charge)}</b></div>
+                <div><span>{t('recon.interestEarned')}</span><b>{money(report.interest_earned)}</b></div>
+                <div><span>{t('recon.clearedBalanceShort')}</span><b>{money(report.cleared_balance)}</b></div>
+                <div className={diff === 0n ? 'ok-cell' : 'bad-cell'}><span>{t('recon.differenceShort')}</span><b>{money(report.difference)}</b></div>
+              </div>
+              <div className="recon-actions">
+                {editing && diff === 0n && !statementChanged && <p className="ok small">{t('recon.balanced')}</p>}
+                {editing ? (
+                  <>
+                    <button className="ghost" disabled={busy} onClick={discard}>{t('recon.discard')}</button>
+                    <button className="primary" disabled={busy || diff !== 0n || statementChanged} onClick={complete}>{t('recon.reconcileNow')}</button>
+                  </>
+                ) : (
+                  <button className="ghost" onClick={() => run(() => reload())}>{t('recon.leave')}</button>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {history.length > 0 && !report && (
+          <section className="card recon-history">
+            <h3>{t('recon.history')}</h3>
+            <table className="report">
+              <thead><tr><th>{t('recon.statementDate')}</th><th className="num">{t('recon.statementBalance')}</th><th>{t('doc.status')}</th><th /></tr></thead>
+              <tbody>
+                {history.map((r) => (
+                  <tr key={r.id}>
+                    <td>{r.statement_date}</td>
+                    <td className="num">{money(r.statement_balance)}</td>
+                    <td>{r.status === 'draft' ? <span className="badge-warn">{t('recon.draft')}</span> : <span className="badge-ok">{t('recon.done')}</span>}</td>
+                    <td><button className="link" disabled={busy} onClick={() => run(() => reload(r.id))}>{r.status === 'draft' ? t('recon.continue') : t('recon.view')}</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        {error && <div className="error">{error}</div>}
+        {ok && <div className="ok">{ok}</div>}
+      </main>
+    </div>
+  );
+}
+
+/** One tickable column (withdrawals or deposits). */
+function ReconColumn({
+  title, lines, editing, busy, onTick, amountOf,
+}: {
+  title: string;
+  lines: RecLine[];
+  editing: boolean;
+  busy: boolean;
+  onTick: (id: string, cleared: boolean) => void;
+  amountOf: (l: RecLine) => string;
+}) {
+  const { t } = useLang();
+  const uncleared = lines.filter((l) => !l.cleared).map((l) => l.line_id);
+  return (
+    <div className="recon-column">
+      <h4>{title}</h4>
+      <table className="report recon-grid">
+        <thead>
+          <tr>
+            {editing && (
+              <th className="check">
+                <input type="checkbox" disabled={busy || lines.length === 0}
+                  checked={uncleared.length === 0 && lines.length > 0}
+                  onChange={(e) => {
+                    const targets = e.target.checked ? uncleared : lines.map((l) => l.line_id);
+                    targets.forEach((id) => onTick(id, e.target.checked));
+                  }} />
+              </th>
+            )}
+            <th>{t('bank.date')}</th>
+            <th>{t('recon.entry')}</th>
+            <th>{t('bank.desc')}</th>
+            <th className="num">{t('bank.amount')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.length === 0 && <tr><td colSpan={editing ? 5 : 4} className="muted">{t('recon.noLines')}</td></tr>}
+          {lines.map((l) => (
+            <tr key={l.line_id} className={l.cleared && editing ? 'row-active' : ''}>
+              {editing && <td className="check"><input type="checkbox" checked={l.cleared} disabled={busy} onChange={(e) => onTick(l.line_id, e.target.checked)} /></td>}
+              <td>{l.date}</td>
+              <td>{l.fiscal_year}-{l.entry_no}</td>
+              <td>{l.memo}</td>
+              <td className="num">{amountOf(l)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

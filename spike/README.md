@@ -2,7 +2,7 @@
 
 这是 [ADR](../docs/accounting-system-tech-decisions.md) 第八节第 0 步的验证工程。它只有引擎的最小实现和自动化测试，没有 HTTP 接口和界面。结果见 [RESULTS.md](RESULTS.md)。
 
-这是一个独立的 Go 模块（`acctspike`），不影响仓库根目录的 `simpletask` 模块。
+这是一个独立的 Go 模块（`acctspike`），不影响仓库根目录的 `citus` 模块。
 
 ## 运行
 

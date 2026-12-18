@@ -1,0 +1,412 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { listARInvoices, listARReceipts, listParties, listTaxCodes, postARInvoice, postARReceipt, trialBalance } from '../lib/api';
+import { addMonths, todayStr } from '../lib/fiscalYear';
+import { useFiscalYear } from '../lib/useFiscalYear';
+import type { BalanceRow, ARLine, InvoiceListItem, Party, ReceiptListItem } from '../lib/types';
+import type { TaxCode } from '../lib/api';
+import { useLang } from '../lib/i18n';
+import { accountOptions, partyOptions, taxOptions } from '../lib/partyLabel';
+import { currencyOptions, normCurrency } from '../lib/currencies';
+import { rank } from '../lib/search';
+import Combobox from '../components/Combobox';
+import ListFilter, { useListFilter } from '../components/ListFilter';
+import LineGrid, { fmtAmount, parseAmount } from '../components/LineGrid';
+import AllocationPanel, { type OpenDoc } from '../components/AllocationPanel';
+import { AllocStatusBadge, DocStatusBadge } from '../components/StatusBadge';
+import { fmtUnits, toUnits } from '../lib/money';
+
+/** One editable AR invoice line. */
+interface DraftLine {
+  id: number;
+  account: string;
+  description: string;
+  qty: string;
+  unit_price: string;
+  tax: string;
+}
+let nextId = 1;
+function mkLine(): DraftLine {
+  return { id: nextId++, account: '4000', description: '', qty: '1', unit_price: '', tax: '' };
+}
+
+/** Excel-style AR entry screen (QuickBooks/Sage-like dense invoice grid). */
+export default function ArPage(_props: { userId?: string }) {
+  const { companyID = '' } = useParams();
+  const { t } = useLang();
+  const { year } = useFiscalYear(companyID);
+  const [rows, setRows] = useState<BalanceRow[]>([]);
+  const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceListItem[]>([]);
+  const [receipts, setReceipts] = useState<ReceiptListItem[]>([]);
+  const [customers, setCustomers] = useState<Party[]>([]);
+  const [contactId, setContactId] = useState('');
+  const [invNo, setInvNo] = useState('');
+  const [invDate, setInvDate] = useState(() => todayStr());
+  const [dueDate, setDueDate] = useState(() => addMonths(todayStr(), 1));
+  const [currency, setCurrency] = useState('CAD');
+  const [lines, setLines] = useState<DraftLine[]>([mkLine()]);
+  const [lastInvoiceID, setLastInvoiceID] = useState('');
+  const [rcptNo, setRcptNo] = useState('');
+  const [rcptContactId, setRcptContactId] = useState('');
+  const [rcptAmount, setRcptAmount] = useState('');
+  const [rcptDate, setRcptDate] = useState(() => todayStr());
+  const [error, setError] = useState('');
+  const [okMsg, setOkMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  // Allocation panel: which receipt, whether to pre-fill a suggestion.
+  const [allocFor, setAllocFor] = useState('');
+  const [allocAuto, setAllocAuto] = useState(false);
+  const allocRef = useRef<HTMLDivElement>(null);
+
+  const incomeAccounts = rows.filter((r) => r.AccountType === 'income' || r.AccountType === 'expense');
+  const incomeOptions = useMemo(() => accountOptions(incomeAccounts), [rows]);
+  const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
+  const customersOpts = useMemo(() => partyOptions(customers), [customers]);
+  // List filter (?q=), also how the global search lands on a document.
+  const [q, setQ, listRef] = useListFilter<HTMLElement>();
+  const shownInvoices = useMemo(() => rank(invoices, q, (i) => [i.invoice_no, i.contact_name, i.issue_date, i.due_date, i.status, i.total]), [invoices, q]);
+  const shownReceipts = useMemo(() => rank(receipts, q, (r) => [r.payment_no, r.contact_name, r.payment_date, r.status, r.amount]), [receipts, q]);
+
+  /** Reload invoices and receipts (balances change with every allocation). */
+  function reloadDocs() {
+    return Promise.all([
+      listARInvoices(companyID).then((x) => setInvoices(x ?? [])).catch(() => {}),
+      listARReceipts(companyID).then((x) => setReceipts(x ?? [])).catch(() => {}),
+    ]);
+  }
+
+  useEffect(() => {
+    trialBalance(companyID, year).then((x) => setRows(x ?? [])).catch((e) => setError(String(e)));
+    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
+    listParties(companyID, 'customer').then((x) => setCustomers(x ?? [])).catch(() => {});
+    reloadDocs();
+    setAllocFor('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyID, year]);
+
+  const openDocs = useMemo<OpenDoc[]>(() => invoices.map((i) => ({
+    id: i.id, no: i.invoice_no, date: i.issue_date, due: i.due_date, partyId: i.contact_id,
+    partyName: i.contact_name, currency: i.currency, total: i.total, balance: i.balance,
+  })), [invoices]);
+  const allocReceipt = receipts.find((r) => r.id === allocFor);
+  // The invoice just posted, if the receipt being entered can be applied to it.
+  const lastInvoice = invoices.find((i) => i.id === lastInvoiceID);
+  const applyToLast = !!lastInvoice && toUnits(lastInvoice.balance) > 0n &&
+    lastInvoice.currency === currency && (lastInvoice.contact_id || '') === rcptContactId;
+
+  function openAlloc(id: string, auto: boolean) {
+    setAllocFor(id);
+    setAllocAuto(auto);
+    setTimeout(() => allocRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  }
+
+  const total = lines.reduce((s, l) => s + parseAmount(l.unit_price) * parseAmount(l.qty), 0);
+
+  function update(id: number, patch: Partial<DraftLine>) {
+    setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  }
+
+  function addLine() {
+    setLines((ls) => [...ls, mkLine()]);
+  }
+
+  /**
+   * Paste a clipboard grid (TSV) anchored at `startRow`. Column order matches
+   * the visual grid: account, description, qty, unit_price, tax. The grid is
+   * grown so every pasted row lands on its own line.
+   */
+  function pasteGrid(startRow: number, data: string[][]) {
+    setLines((ls) => {
+      const need = startRow + data.length;
+      const next = ls.slice();
+      while (next.length < need) next.push(mkLine());
+      data.forEach((rowVals, i) => {
+        const target = next[startRow + i];
+        if (!target) return;
+        if (rowVals[0] !== undefined) target.account = rowVals[0].trim() || target.account;
+        if (rowVals[1] !== undefined) target.description = rowVals[1].trim();
+        if (rowVals[2] !== undefined) target.qty = rowVals[2].trim() || '1';
+        if (rowVals[3] !== undefined) target.unit_price = rowVals[3].trim();
+        if (rowVals[4] !== undefined) target.tax = rowVals[4].trim();
+      });
+      return next;
+    });
+  }
+
+  /** Fill handle: copy `value` into the same column from startRow+1..endRow.
+   *  Rows beyond the current grid are appended (drag down to add many lines). */
+  function fillDown(startRow: number, col: number, value: string, endRow: number) {
+    const field = ['account', 'description', 'qty', 'unit_price', 'tax'][col];
+    if (!field) return;
+    setLines((ls) => {
+      const next = ls.slice();
+      while (next.length <= endRow) next.push(mkLine());
+      for (let i = startRow + 1; i <= endRow; i++) {
+        next[i] = { ...next[i], [field]: value };
+      }
+      return next;
+    });
+  }
+
+  async function handleInvoice() {
+    setError(''); setOkMsg('');
+    if (!invNo) { setError('请填写发票号'); return; }
+    if (lines.some((l) => !l.account || !l.unit_price)) { setError('每行需要科目与单价'); return; }
+    setBusy(true);
+    try {
+      const res = await postARInvoice(companyID, {
+        invoice_no: invNo,
+        contact_id: contactId || undefined,
+        currency,
+        issue_date: invDate,
+        due_date: dueDate,
+        idempotency_key: `ar:inv:${invNo}`,
+        lines: lines.map<ARLine>((l) => ({
+          account_code: l.account,
+          description: l.description,
+          qty: l.qty || '1',
+          unit_price: l.unit_price || '0',
+          tax_code_id: l.tax || undefined,
+        })),
+      });
+      setOkMsg(`发票 ${res.InvoiceNo} 已过账 · 合计 ${res.Total} · GL ${res.GLEntryID.slice(0, 8)}…`);
+      setLastInvoiceID(res.ID);
+      setRcptContactId(contactId);
+      setRcptAmount(res.Total);
+      setRcptNo(`RCPT-${res.InvoiceNo}`);
+      setInvNo('');
+      setLines([mkLine()]);
+      reloadDocs();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '过账失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReceipt() {
+    setError(''); setOkMsg('');
+    if (!rcptNo || !rcptAmount) { setError('请填写收款单号与金额'); return; }
+    setBusy(true);
+    try {
+      const res = await postARReceipt(companyID, {
+        payment_no: rcptNo,
+        contact_id: rcptContactId || undefined,
+        currency,
+        payment_date: rcptDate,
+        amount: rcptAmount,
+        // Apply straight to the invoice just posted (the server caps it at its
+        // balance); anything left is offered in the allocation panel.
+        invoice_id: applyToLast ? lastInvoiceID : undefined,
+        idempotency_key: `ar:rcpt:${rcptNo}`,
+      });
+      const left = toUnits(res.Amount) - toUnits(res.Allocated);
+      setOkMsg(`收款 ${res.PaymentNo} 已过账 · ${fmtUnits(toUnits(res.Amount))} · ${t('alloc.allocated')} ${fmtUnits(toUnits(res.Allocated))}` +
+        (left > 0n ? ` · ${t('alloc.leftAfter').replace('{amt}', fmtUnits(left))}` : ''));
+      setRcptNo(''); setRcptAmount(''); setLastInvoiceID('');
+      await reloadDocs();
+      if (left > 0n) openAlloc(res.ID, true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '收款失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="page">
+      <main className="content ledger-grid">
+        <section className="card entry-card">
+          <div className="entry-head">
+            <div className="fld">
+              <span>{t('inv.no')}</span>
+              <input value={invNo} onChange={(e) => setInvNo(e.target.value)} placeholder="INV-001" className="w-120" />
+            </div>
+            <div className="fld grow">
+              <span>{t('party.customer')}</span>
+              <Combobox value={contactId} onChange={setContactId} options={customersOpts} emptyLabel={t('party.select')} placeholder={t('search.typeParty')} noMatchText={t('search.noMatch')} />
+            </div>
+            <div className="fld">
+              <span>{t('doc.date')}</span>
+              <input type="date" value={invDate} onChange={(e) => setInvDate(e.target.value)} className="w-120" />
+            </div>
+            <div className="fld">
+              <span>{t('doc.due')}</span>
+              <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="w-120" />
+            </div>
+            <div className="fld">
+              <span>{t('ledger.currency')}</span>
+              <Combobox value={currency} onChange={(x) => setCurrency(normCurrency(x))} options={currencyOptions} freeText className="w-80" />
+            </div>
+          </div>
+
+          <LineGrid
+            rows={lines}
+            keyOf={(l) => String(l.id)}
+            onRemove={(idx) => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.id !== lines[idx].id) : ls))}
+            onEnterNewLine={addLine}
+            onPasteGrid={pasteGrid}
+            onFillDown={fillDown}
+            cols={[
+              {
+                title: t('ar.incomeAcct'),
+                width: 220,
+                get: (l) => l.account,
+                render: (l) => (
+                  <Combobox className="cell" arrowOpens={false} value={l.account} onChange={(v) => update(l.id, { account: v })} options={incomeOptions} noMatchText={t('search.noMatch')} placeholder={t('search.typeAcct')} />
+                ),
+              },
+              {
+                title: t('ar.desc'),
+                className: 'grow',
+                get: (l) => l.description,
+                set: (l, v) => update(l.id, { description: v }),
+                kind: 'text',
+              },
+              {
+                title: t('doc.qty'),
+                className: 'num',
+                width: 70,
+                get: (l) => l.qty,
+                set: (l, v) => update(l.id, { qty: v }),
+                kind: 'int',
+                placeholder: '1',
+              },
+              {
+                title: t('doc.price'),
+                className: 'num',
+                width: 110,
+                get: (l) => l.unit_price,
+                set: (l, v) => update(l.id, { unit_price: v }),
+                kind: 'amount',
+                placeholder: '0.00',
+              },
+              {
+                title: t('doc.tax'),
+                width: 140,
+                get: (l) => l.tax,
+                render: (l) => (
+                  <Combobox className="cell" arrowOpens={false} value={l.tax} onChange={(v) => update(l.id, { tax: v })} options={taxOpts} noMatchText={t('search.noMatch')} emptyLabel={t('doc.noTax')} placeholder={t('doc.noTax')} />
+                ),
+              },
+              {
+                title: t('doc.amount'),
+                className: 'num',
+                width: 100,
+                get: (l) => fmtAmount(parseAmount(l.unit_price) * parseAmount(l.qty)),
+              },
+            ]}
+            footer={(col) => {
+              if (col.title === t('doc.amount')) return fmtAmount(total);
+              if (col.title === t('ar.incomeAcct')) return `${t('doc.total')}:`;
+              return null;
+            }}
+          />
+
+          <div className="entry-actions">
+            <button className="ghost" onClick={addLine}>+ {t('ledger.addLine')}</button>
+            <span className="muted small">可从 Excel 直接粘贴多行 · 拖单元格右下角小方块向下可批量填充</span>
+            <div className="totals">
+              <span className="lbl">{t('doc.total')}</span>
+              <b>{fmtAmount(total)} {currency}</b>
+            </div>
+            <button className="primary" onClick={handleInvoice} disabled={busy}>
+              {busy ? '过账中…' : t('ar.postInvoice')}
+            </button>
+          </div>
+        </section>
+
+        <section className="card">
+          <h2>{t('ar.registerReceipt')}</h2>
+          <div className="form-row">
+            <label>{t('ar.receiptNo')}<input value={rcptNo} onChange={(e) => setRcptNo(e.target.value)} placeholder="RCPT-001" /></label>
+            <label className="grow">{t('party.customer')}
+              <Combobox value={rcptContactId} onChange={setRcptContactId} options={customersOpts} emptyLabel={t('party.select')} placeholder={t('search.typeParty')} noMatchText={t('search.noMatch')} />
+            </label>
+            <label>{t('ar.receiptDate')}<input type="date" value={rcptDate} onChange={(e) => setRcptDate(e.target.value)} /></label>
+            <label>{t('doc.amount')}<input value={rcptAmount} onChange={(e) => setRcptAmount(e.target.value)} placeholder="0.00" /></label>
+          </div>
+          {applyToLast && <p className="muted">{t('alloc.applyTo').replace('{doc}', lastInvoice!.invoice_no)}</p>}
+          <div className="form-row">
+            <button className="primary" onClick={handleReceipt} disabled={busy}>{t('ar.postReceipt')}</button>
+          </div>
+
+          {error && <div className="error">{error}</div>}
+          {okMsg && <div className="ok">{okMsg}</div>}
+        </section>
+
+        <div ref={allocRef}>
+          {allocReceipt && (
+            <AllocationPanel
+              companyID={companyID}
+              mod="ar"
+              payment={{
+                id: allocReceipt.id, no: allocReceipt.payment_no, partyId: allocReceipt.contact_id,
+                partyName: allocReceipt.contact_name, currency: allocReceipt.currency,
+                amount: allocReceipt.amount, unallocated: allocReceipt.unallocated,
+              }}
+              docs={openDocs}
+              autoFill={allocAuto}
+              onChanged={reloadDocs}
+              onClose={() => setAllocFor('')}
+            />
+          )}
+        </div>
+
+        <section className="card list-card" ref={listRef}>
+          <div className="list-head">
+            <h2>{t('ar.invoiceList')}</h2>
+            <ListFilter value={q} onChange={setQ} shown={shownInvoices.length + shownReceipts.length} total={invoices.length + receipts.length} />
+          </div>
+          <table className="report">
+            <thead>
+              <tr><th>{t('inv.no')}</th><th>{t('party.customer')}</th><th>{t('doc.date')}</th><th>{t('ar.due')}</th><th>{t('doc.status')}</th><th className="num">{t('ar.total')}</th><th className="num">{t('doc.paid')}</th><th className="num">{t('doc.owing')}</th></tr>
+            </thead>
+            <tbody>
+              {shownInvoices.length === 0 && <tr><td colSpan={8} className="muted">{t(q ? 'search.noMatch' : 'ar.noInvoices')}</td></tr>}
+              {shownInvoices.map((i) => (
+                <tr key={i.id}>
+                  <td>{i.invoice_no}</td>
+                  <td>{i.contact_name || '—'}</td>
+                  <td>{i.issue_date}</td>
+                  <td>{i.due_date || '—'}</td>
+                  <td><DocStatusBadge status={i.status} /></td>
+                  <td className="num">{i.total}</td>
+                  <td className="num">{i.amount_paid}</td>
+                  <td className="num">{i.balance}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <h3 className="list-sub">{t('ar.receipts')}</h3>
+          <table className="report">
+            <thead>
+              <tr><th>{t('ar.receipt')}</th><th>{t('party.customer')}</th><th>{t('ar.receiptDate')}</th><th>{t('doc.status')}</th><th className="num">{t('doc.amount')}</th><th className="num">{t('alloc.allocated')}</th><th className="num">{t('alloc.unallocated')}</th><th /></tr>
+            </thead>
+            <tbody>
+              {shownReceipts.length === 0 && <tr><td colSpan={8} className="muted">{t(q ? 'search.noMatch' : 'ar.noReceipts')}</td></tr>}
+              {shownReceipts.map((r) => (
+                <tr key={r.id} className={r.id === allocFor ? 'row-active' : ''}>
+                  <td>{r.payment_no}</td>
+                  <td>{r.contact_name || '—'}</td>
+                  <td>{r.payment_date}</td>
+                  <td><AllocStatusBadge status={r.status} amount={r.amount} unallocated={r.unallocated} /></td>
+                  <td className="num">{fmtUnits(toUnits(r.amount))}</td>
+                  <td className="num">{fmtUnits(toUnits(r.allocated))}</td>
+                  <td className="num">{fmtUnits(toUnits(r.unallocated))}</td>
+                  <td className="num">
+                    {r.status === 'posted' && (
+                      <button className="link" onClick={() => openAlloc(r.id, false)}>{t('alloc.title')}</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      </main>
+    </div>
+  );
+}
+

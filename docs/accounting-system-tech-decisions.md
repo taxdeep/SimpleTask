@@ -620,7 +620,7 @@ func (s *InvoiceService) PostInvoice(ctx context.Context, companyID platform.Com
 
 - 部署形态：自托管单机、托管 SaaS，还是两者都要？
 - 是否需要代账机构视角的功能（跨公司待办面板、批量结账）？
-- 现有 SimpleTask 的任务与 Payroll 数据是否迁移，还是两个系统并行？
+- 现有 Citus 的任务与 Payroll 数据是否迁移，还是两个系统并行？
 - 报表准则：首发按哪一套准则的报表格式（如 ASPE 或 IFRS）？
 
 ### v2 相对 v1 的变更

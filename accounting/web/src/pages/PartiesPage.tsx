@@ -1,0 +1,203 @@
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import {
+  createParty,
+  deleteParty,
+  listParties,
+  updateParty,
+} from '../lib/api';
+import { useLang } from '../lib/i18n';
+import { rank } from '../lib/search';
+import { currencyOptions, normCurrency } from '../lib/currencies';
+import Combobox from '../components/Combobox';
+import ListFilter, { useListFilter } from '../components/ListFilter';
+import type { Party, PartyInput } from '../lib/types';
+
+type Kind = 'customer' | 'vendor';
+
+const emptyForm: PartyInput = {
+  type: 'customer', name: '', email: '', phone: '', address: '',
+  tax_reg_no: '', currency: 'CAD', notes: '',
+};
+
+export default function PartiesPage({ kind }: { kind: Kind }) {
+  const { companyID = '' } = useParams();
+  const { t } = useLang();
+  const [parties, setParties] = useState<Party[]>([]);
+  const [form, setForm] = useState<PartyInput>(emptyForm);
+  const [editingId, setEditingId] = useState('');
+  const [q, setQ, listRef] = useListFilter<HTMLElement>();
+  const shownParties = useMemo(() => rank(parties, q, (p) => [p.name, p.email, p.phone, p.tax_reg_no, p.address, p.notes]), [parties, q]);
+  const [error, setError] = useState('');
+  const [ok, setOk] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function refresh() {
+    try {
+      const list = await listParties(companyID, kind);
+      setParties(list ?? []);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '加载失败');
+    }
+  }
+
+  useEffect(() => {
+    refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyID, kind]);
+
+  function resetForm() {
+    setForm({ ...emptyForm, type: kind, currency: 'CAD' });
+    setEditingId('');
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    setOk('');
+    setBusy(true);
+    try {
+      const payload: PartyInput = { ...form, type: kind };
+      if (editingId) {
+        await updateParty(companyID, editingId, payload);
+        setOk(t('common.save') + ' ✓');
+      } else {
+        await createParty(companyID, payload);
+        setOk(t('party.add') + ' ✓');
+      }
+      resetForm();
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '操作失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleEdit(p: Party) {
+    setError('');
+    setEditingId(p.id);
+    setForm({
+      type: p.type, name: p.name, email: p.email, phone: p.phone,
+      address: p.address, tax_reg_no: p.tax_reg_no, currency: p.currency,
+      notes: p.notes,
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function handleDelete(p: Party) {
+    if (!window.confirm(`${t('party.delete')}? ${p.name}`)) return;
+    setError('');
+    try {
+      await deleteParty(companyID, p.id);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '删除失败');
+    }
+  }
+
+  const set = (k: keyof PartyInput) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  return (
+    <div className="page">
+      <main className="content">
+        <div className="list-head">
+          <h2>{kind === 'customer' ? t('nav.customers') : t('nav.vendors')}</h2>
+          <span className="muted">{parties.length}</span>
+        </div>
+
+        <section className="card">
+          <h3>{editingId ? t('party.edit') : t('party.add')}</h3>
+          <form onSubmit={handleSubmit} className="party-form">
+            <div className="form-row">
+              <label className="grow">
+                {t('party.name')}
+                <input value={form.name} onChange={set('name')} required placeholder={t('party.namePh')} />
+              </label>
+              <label>
+                {t('party.currency')}
+                <Combobox value={form.currency} onChange={(x) => setForm((f) => ({ ...f, currency: normCurrency(x) }))} options={currencyOptions} freeText className="w-60" />
+              </label>
+            </div>
+            <div className="form-row">
+              <label className="grow">
+                {t('party.email')}
+                <input type="email" value={form.email} onChange={set('email')} />
+              </label>
+              <label className="grow">
+                {t('party.phone')}
+                <input value={form.phone} onChange={set('phone')} />
+              </label>
+            </div>
+            <div className="form-row">
+              <label className="grow">
+                {t('party.taxNo')}
+                <input value={form.tax_reg_no} onChange={set('tax_reg_no')} />
+              </label>
+              <label className="grow">
+                {t('party.address')}
+                <input value={form.address} onChange={set('address')} />
+              </label>
+            </div>
+            <label>
+              {t('party.notes')}
+              <textarea value={form.notes} onChange={set('notes')} rows={2} />
+            </label>
+            <div className="form-row">
+              <button className="primary" type="submit" disabled={busy}>
+                {editingId ? t('common.save') : t('party.add')}
+              </button>
+              {editingId && (
+                <button className="ghost" type="button" onClick={resetForm}>{t('common.cancel')}</button>
+              )}
+            </div>
+          </form>
+        </section>
+
+        <section className="card list-card" ref={listRef}>
+          <ListFilter value={q} onChange={setQ} shown={shownParties.length} total={parties.length} />
+          <table className="report">
+            <thead>
+              <tr>
+                <th>{t('party.name')}</th>
+                <th>{t('party.type')}</th>
+                <th>{t('party.email')}</th>
+                <th>{t('party.phone')}</th>
+                <th>{t('party.currency')}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {shownParties.length === 0 && (
+                <tr><td colSpan={6} className="muted">{t(q ? 'search.noMatch' : 'party.empty')}</td></tr>
+              )}
+              {shownParties.map((p) => (
+                <tr key={p.id}>
+                  <td>{p.name}</td>
+                  <td>
+                    {p.type === 'both' ? t('party.both')
+                      : p.type === 'vendor' ? t('party.vendor')
+                      : t('party.customer')}
+                  </td>
+                  <td>{p.email || '—'}</td>
+                  <td>{p.phone || '—'}</td>
+                  <td>{p.currency}</td>
+                  <td>
+                    <button className="ghost" onClick={() => handleEdit(p)}>{t('party.edit')}</button>
+                    <button className="ghost danger" onClick={() => handleDelete(p)}>{t('party.delete')}</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+
+        <div className="admin-msgs">
+          {error && <div className="error">{error}</div>}
+          {ok && <div className="ok">{ok}</div>}
+        </div>
+      </main>
+    </div>
+  );
+}
