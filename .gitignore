@@ -1,17 +1,19 @@
-/data/
-/SimpleTask
-/SimpleTask.new
+# Build output
+/citus
+/citus.exe
 *.exe
-.env
-.DS_Store
-*.db
-.claude/
+web/dist/
+web/.tmpcheck/
+*.tsbuildinfo
 node_modules/
 
-# Local agent workspaces / caches
+# Local PostgreSQL binaries for tests (see README)
+.tmp-pg/
+
+# Local data, secrets, editor and agent workspaces
+/data/
+*.db
+.env
+.DS_Store
+.claude/
 .workbuddy/
-# Accounting: local PostgreSQL binaries, build output, scratch
-accounting/.tmp-pg/
-accounting/web/dist/
-accounting/web/.tmpcheck/
-*.tsbuildinfo

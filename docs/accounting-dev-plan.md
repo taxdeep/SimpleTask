@@ -25,7 +25,7 @@
 
 1. **触发器 RLS 干扰**：`fn_check_balance_on_post` 在 `posted` 状态更新时读不到 lines（RLS 生效导致），报"少于两行"。
    → 给 0002 全部触发器函数加 `SECURITY DEFINER`，让内部一致性校验以 owner 权限读取。
-2. 修完重跑 `TEST_DATABASE_URL=... go test ./internal/engine/gl/store/...` 至 4/4。
+2. 修完重跑 `TEST_DATABASE_URL=... go test ./core/gl/store/...` 至 4/4。
 
 ---
 

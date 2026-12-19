@@ -1,0 +1,8 @@
+// Package migrations exposes the gl engine's goose migration files as an
+// embedded filesystem so cmd/citus can apply them via goose.
+package migrations
+
+import "embed"
+
+//go:embed *.sql
+var FS embed.FS

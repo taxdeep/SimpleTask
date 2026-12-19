@@ -1,0 +1,283 @@
+import { useEffect, useState } from 'react';
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { me, myCompanies, needsSetup, setCompanyLanguage } from './lib/api';
+import { LanguageProvider, useLang } from './lib/i18n';
+import type { Company } from './lib/types';
+import AppShell from './components/AppShell';
+import LoginPage from './pages/LoginPage';
+import SetupPage from './pages/SetupPage';
+import CompanyPage from './pages/CompanyPage';
+import DashboardPage from './pages/DashboardPage';
+import LedgerPage from './pages/LedgerPage';
+import ArPage from './pages/ArPage';
+import ApPage from './pages/ApPage';
+import AdminPage from './pages/AdminPage';
+import PartiesPage from './pages/PartiesPage';
+import BankPage from './pages/BankPage';
+import ChartAccountPage from './pages/ChartAccountPage';
+import ReportsPage from './pages/ReportsPage';
+import PeriodsPage from './pages/PeriodsPage';
+import MembersPage from './pages/MembersPage';
+import ProfilePage from './pages/ProfilePage';
+import HomePage from './pages/HomePage';
+import ReconcilePage from './pages/ReconcilePage';
+import PayrollPage from './pages/PayrollPage';
+
+/**
+ * CompanyRoute wraps each company page in the AppShell and loads the company's
+ * language so the "账户为多语言" setting drives the UI. The language is stored
+ * on the company row (not per user); switching persists to the backend.
+ */
+function CompanyRoute({
+  isSysadmin,
+  children,
+}: {
+  isSysadmin: boolean;
+  children: React.ReactNode;
+}) {
+  const [company, setCompany] = useState<Company | null>(null);
+  const { setLang } = useLang();
+
+  useEffect(() => {
+    myCompanies()
+      .then((r) => {
+        // companyID is in the URL; find the matching company.
+        const id = window.location.pathname.split('/')[2];
+        const c = (r.companies ?? []).find((x) => x.ID === id);
+        if (c) {
+          setCompany(c);
+          if (c.Language) setLang(c.Language);
+        }
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleLanguageChange(l: 'zh' | 'en') {
+    if (!company) return;
+    try {
+      const updated = await setCompanyLanguage(company.ID, l);
+      setCompany(updated);
+    } catch {
+      // Keep the local switch even if the backend write fails (still usable).
+    }
+  }
+
+  return (
+    <AppShell
+      company={company ?? undefined}
+      isSysadmin={isSysadmin}
+      onLanguageChange={handleLanguageChange}
+    >
+      {children}
+    </AppShell>
+  );
+}
+
+function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean }) {
+  return (
+    <Routes>
+      <Route
+        path="/"
+        element={
+          <AppShell isSysadmin={isSysadmin}>
+            <HomePage isSysadmin={isSysadmin} />
+          </AppShell>
+        }
+      />
+      <Route
+        path="/companies"
+        element={
+          <AppShell isSysadmin={isSysadmin}>
+            <CompanyPage isSysadmin={isSysadmin} />
+          </AppShell>
+        }
+      />
+      <Route
+        path="/c/:companyID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DashboardPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ar"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <ArPage userId={userId} />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/entries"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <LedgerPage userId={userId} />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ap"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <ApPage userId={userId} />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/members"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <MembersPage userId={userId} />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/profile"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <ProfilePage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/customers"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <PartiesPage kind="customer" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/vendors"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <PartiesPage kind="vendor" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/bank"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <BankPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/reconcile"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <ReconcilePage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/payroll"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <PayrollPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/chart"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <ChartAccountPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/reports"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <ReportsPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/periods"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <PeriodsPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/admin"
+        element={
+          isSysadmin ? (
+            <AppShell isSysadmin={isSysadmin}>
+              <AdminPage userId={userId} />
+            </AppShell>
+          ) : (
+            <Navigate to="/companies" replace />
+          )
+        }
+      />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
+export default function App() {
+  const [userId, setUserId] = useState<string | null>(null);
+  const [isSysadmin, setIsSysadmin] = useState(false);
+  const [needsFirstRun, setNeedsFirstRun] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const u = await me();
+        setUserId(u.user_id);
+        setIsSysadmin(!!u.is_sysadmin);
+      } catch {
+        setUserId(null);
+        try {
+          const s = await needsSetup();
+          setNeedsFirstRun(s.needs_setup);
+        } catch {
+          setNeedsFirstRun(false);
+        }
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  async function handleLogin() {
+    const u = await me();
+    setUserId(u.user_id);
+    setIsSysadmin(!!u.is_sysadmin);
+    setNeedsFirstRun(false);
+  }
+
+  if (loading) {
+    return <div className="center">加载中…</div>;
+  }
+
+  if (!userId && needsFirstRun) {
+    return (
+      <LanguageProvider>
+        <SetupPage onDone={handleLogin} />
+      </LanguageProvider>
+    );
+  }
+
+  if (!userId) {
+    return (
+      <LanguageProvider>
+        <LoginPage onLogin={handleLogin} />
+      </LanguageProvider>
+    );
+  }
+
+  return (
+    <LanguageProvider>
+      <AppRoutes userId={userId} isSysadmin={isSysadmin} />
+    </LanguageProvider>
+  );
+}

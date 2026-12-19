@@ -244,15 +244,18 @@
 系统分两层，依赖方向只能从功能模块指向引擎：
 
 ```text
-internal/
-  engine/                核心引擎：不 import 任何功能模块
-    platform/            事务入口 InTx、事件总线与 outbox、money、HTTP 中间件
-    identity/  tenancy/  audit/
-    currency/            币种、汇率表、折算、汇兑损益计算
-    gl/                  总账引擎：科目、期间、过账、余额
-    contracts/           扩展点：引擎定义接口，功能模块提供实现
-  modules/               功能模块：只 import engine
-    ar/  ap/  tax/  banking/  fx/  reporting/  payroll/
+core/                    核心（平台 + 总账）：不 import 任何功能模块，不可停用
+  platform/              事务入口 InTx、事件总线与 outbox、money、HTTP 中间件
+  identity/  tenancy/  audit/
+  currency/              币种、汇率表、折算、汇兑损益计算
+  gl/                    总账引擎：科目、期间、过账、余额
+  parties/               往来单位：各模块共用的主数据
+  contracts/             扩展点：核心定义接口，功能模块提供实现
+modules/                 功能模块：只 import core，可按公司启用 / 停用
+  accounting/            会计：ar  ap  settle  bank  tax  reporting
+  payroll/               工资（计划中）
+  inventory/             库存（计划中）
+cmd/citus/               唯一的服务程序，装配 core 与启用的模块
 ```
 
 - **引擎负责所有"必须对"的事**：事务、公司隔离、权限、审计、过账、余额、期间。第二、三节的不变量全部在引擎内实现，功能模块无法绕过。
@@ -428,7 +431,7 @@ func (s *InvoiceService) PostInvoice(ctx context.Context, companyID platform.Com
 
 ### 4.6 新增功能模块的标准步骤
 
-1. 建包 `internal/modules/<name>`，内部结构按 4.7 选择。
+1. 建包 `modules/<name>`，内部结构按 4.7 选择。
 2. 写迁移：所有表建在与模块同名的 schema 里，并启用 RLS。schema 本身由引擎在跑迁移前创建并授权，迁移里不写 `CREATE SCHEMA`（迁移工具的版本表要先于第一条迁移存在于该 schema 中）。
 3. 实现 `Module` 接口，在 `Register` 里挂路由、订阅事件、声明 `Require` 和 `Provide`。
 4. 在 `cmd/server` 的 `eng.Use(...)` 里加一行。
@@ -662,3 +665,4 @@ func (s *InvoiceService) PostInvoice(ctx context.Context, companyID platform.Com
 | GST/HST 从未决问题移入决策（D8） | v1 已按结论书写 |
 | PostgreSQL 与 Go 版本从固定值改为下限 | 避免文档写死旧版本 |
 | 新增第七节演进路径、第六节性能目标与并发验收 | 明确何时升级、升级到什么 |
+| 目录改为 `core/` + `modules/<功能>/` + `cmd/citus`，原 `accounting/internal/engine` 成为 `core`，会计功能归入 `modules/accounting`；旧主程序（SimpleTask，SQLite）移除 | 会计、工资、库存作为同一核心下的并列模块；总账留在核心，工资和库存才能记账 |

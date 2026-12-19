@@ -1,0 +1,215 @@
+// Package payroll is the Canadian payroll module: employees, pay runs and the
+// statutory deductions computed by modules/payroll/calc (CRA T4127, Quebec
+// excluded). A finalized pay run is posted to the GL through glapi.Poster as
+// source module "payroll"; reopening it reverses that entry as the same
+// module. The module never writes gl rows itself.
+package payroll
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"regexp"
+	"strings"
+
+	"github.com/shopspring/decimal"
+
+	"citus/core/engineapi"
+	glapi "citus/core/gl/api"
+	"citus/core/platform"
+	"citus/modules/payroll/calc"
+	payrollmig "citus/modules/payroll/migrations"
+)
+
+// ModuleName is the schema name, route prefix and GL source module.
+const ModuleName = "payroll"
+
+// Module returns the payroll functional module.
+func Module() engineapi.Module { return payrollModule{} }
+
+type payrollModule struct{}
+
+func (payrollModule) Name() string { return ModuleName }
+
+func (payrollModule) Migrations() fs.FS { return payrollmig.FS }
+
+func (payrollModule) Permissions() []platform.Permission {
+	return []platform.Permission{
+		{Key: "payroll.read", Description: "Read employees, pay runs and pay amounts"},
+		{Key: "payroll.write", Description: "Manage employees and run payroll"},
+	}
+}
+
+func (payrollModule) Register(reg engineapi.Registrar) error {
+	_ = reg
+	return nil
+}
+
+// Service implements payroll operations against the engine.
+type Service struct {
+	eng engineapi.Engine
+}
+
+// NewService constructs the payroll service.
+func NewService(eng engineapi.Engine) *Service { return &Service{eng: eng} }
+
+// Error is a payroll rule violation. Code is stable (payroll.<area>.<reason>)
+// and Message is for people.
+type Error struct {
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+func fail(code, format string, args ...any) error {
+	return &Error{Code: "payroll." + code, Message: fmt.Sprintf(format, args...)}
+}
+
+// ── Settings ────────────────────────────────────────────────────────────────
+
+// Settings is the company's GL account mapping for payroll postings.
+type Settings struct {
+	WagesExpenseAccount      string   `json:"wages_expense_account"`
+	EmployerExpenseAccount   string   `json:"employer_expense_account"`
+	RemittancePayableAccount string   `json:"remittance_payable_account"`
+	NetPayPayableAccount     string   `json:"net_pay_payable_account"`
+	Version                  int64    `json:"version"`
+	Editions                 []string `json:"editions"` // CRA T4127 editions shipped
+}
+
+// defaultAccounts are created on first use, so a new company can run payroll
+// without touching the chart first. Existing codes are left alone.
+var defaultAccounts = []struct{ code, name, typ string }{
+	{"2300", "Payroll Remittances Payable", "liability"},
+	{"2310", "Net Pay Payable", "liability"},
+	{"6100", "Wages and Salaries", "expense"},
+	{"6110", "Employer Payroll Contributions", "expense"},
+}
+
+// ensureSetup creates the settings row and the default GL accounts if they do
+// not exist yet. Idempotent.
+func (s *Service) ensureSetup(ctx context.Context, tx platform.Tx) error {
+	cid := string(tx.CompanyID())
+	var base string
+	if err := tx.QueryRowContext(ctx,
+		`SELECT base_currency FROM tenancy.companies WHERE id = $1`, cid).Scan(&base); err != nil {
+		return fmt.Errorf("payroll: read company: %w", err)
+	}
+	for _, a := range defaultAccounts {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable, control_module)
+			VALUES ($1, $2, $3, $4, $5, TRUE, '')
+			ON CONFLICT (company_id, code) DO NOTHING`, cid, a.code, a.name, a.typ, base); err != nil {
+			return fmt.Errorf("payroll: create account %s: %w", a.code, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO payroll.settings (company_id) VALUES ($1)
+		ON CONFLICT (company_id) DO NOTHING`, cid); err != nil {
+		return fmt.Errorf("payroll: create settings: %w", err)
+	}
+	return nil
+}
+
+// GetSettings returns the GL mapping, creating the defaults on first use.
+func (s *Service) GetSettings(ctx context.Context, tx platform.Tx) (Settings, error) {
+	if err := s.ensureSetup(ctx, tx); err != nil {
+		return Settings{}, err
+	}
+	var st Settings
+	err := tx.QueryRowContext(ctx, `
+		SELECT wages_expense_account, employer_expense_account,
+		       remittance_payable_account, net_pay_payable_account, version
+		FROM payroll.settings WHERE company_id = $1`, string(tx.CompanyID())).
+		Scan(&st.WagesExpenseAccount, &st.EmployerExpenseAccount,
+			&st.RemittancePayableAccount, &st.NetPayPayableAccount, &st.Version)
+	if err != nil {
+		return Settings{}, fmt.Errorf("payroll: read settings: %w", err)
+	}
+	st.Editions = calc.Editions()
+	return st, nil
+}
+
+// UpdateSettings validates and stores a new GL mapping (optimistic lock on
+// Version).
+func (s *Service) UpdateSettings(ctx context.Context, tx platform.Tx, in Settings) (Settings, error) {
+	if err := s.ensureSetup(ctx, tx); err != nil {
+		return Settings{}, err
+	}
+	in.WagesExpenseAccount = strings.TrimSpace(in.WagesExpenseAccount)
+	in.EmployerExpenseAccount = strings.TrimSpace(in.EmployerExpenseAccount)
+	in.RemittancePayableAccount = strings.TrimSpace(in.RemittancePayableAccount)
+	in.NetPayPayableAccount = strings.TrimSpace(in.NetPayPayableAccount)
+	if err := validateMapping(ctx, tx, in); err != nil {
+		return Settings{}, err
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE payroll.settings
+		SET wages_expense_account = $2, employer_expense_account = $3,
+		    remittance_payable_account = $4, net_pay_payable_account = $5,
+		    updated_at = now(), version = version + 1
+		WHERE company_id = $1 AND version = $6`,
+		string(tx.CompanyID()), in.WagesExpenseAccount, in.EmployerExpenseAccount,
+		in.RemittancePayableAccount, in.NetPayPayableAccount, in.Version)
+	if err != nil {
+		return Settings{}, fmt.Errorf("payroll: update settings: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Settings{}, fail("settings.version_conflict", "settings were changed by someone else; reload and try again")
+	}
+	return s.GetSettings(ctx, tx)
+}
+
+// validateMapping checks every mapped account is an active, postable,
+// non-control account of the right type. A control account would refuse the
+// posting (or, for the payables, the bank payment that clears them).
+func validateMapping(ctx context.Context, tx platform.Tx, st Settings) error {
+	checks := []struct {
+		code  string
+		want  glapi.AccountType
+		label string
+	}{
+		{st.WagesExpenseAccount, glapi.AccountExpense, "wages expense"},
+		{st.EmployerExpenseAccount, glapi.AccountExpense, "employer contributions expense"},
+		{st.RemittancePayableAccount, glapi.AccountLiability, "remittances payable"},
+		{st.NetPayPayableAccount, glapi.AccountLiability, "net pay payable"},
+	}
+	for _, c := range checks {
+		if c.code == "" {
+			return fail("settings.account_required", "the %s account is required", c.label)
+		}
+		var typ, control string
+		var postable, active bool
+		err := tx.QueryRowContext(ctx, `
+			SELECT type::text, is_postable, is_active, COALESCE(control_module, '')
+			FROM gl.accounts WHERE company_id = $1 AND code = $2`,
+			string(tx.CompanyID()), c.code).Scan(&typ, &postable, &active, &control)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail("settings.account_not_found", "%s account %s not found", c.label, c.code)
+		}
+		if err != nil {
+			return fmt.Errorf("payroll: read %s account: %w", c.label, err)
+		}
+		if !postable || !active || control != "" || glapi.AccountType(typ) != c.want {
+			return fail("settings.bad_account", "%s account %s must be an active, postable, non-control %s account",
+				c.label, c.code, c.want)
+		}
+	}
+	return nil
+}
+
+// ── helpers ─────────────────────────────────────────────────────────────────
+
+func money(d decimal.Decimal) platform.Money {
+	m, _ := platform.NewMoneyFromString(d.StringFixed(2))
+	return m
+}
+
+func round2(d decimal.Decimal) decimal.Decimal { return d.Round(2) }
+
+var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+func isUUID(s string) bool { return uuidRE.MatchString(s) }

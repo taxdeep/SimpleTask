@@ -1,0 +1,513 @@
+// Types for the accounting API.
+//
+// Amounts are ALWAYS strings on the wire (ADR D2): the backend serialises
+// platform.Money as a JSON string so no float can ever reach the UI.
+
+/** A single currency code (ISO 4217). */
+export type CurrencyCode = string;
+
+/** A company (set of books) the user belongs to. */
+export interface Company {
+  ID: string;
+  Name: string;
+  BaseCurrency: CurrencyCode;
+  Locale: string;
+  RequireApproval: boolean;
+  /** The acting user's role in THIS company: owner/admin/accountant/viewer,
+      or "sysadmin" for a system administrator who is not a member. */
+  Role?: string;
+  /** UI language of the account: zh (default) or en. */
+  Language?: 'zh' | 'en';
+  /** First day of the accounting year, e.g. "2026-01-01". */
+  FiscalYearStart?: string;
+  /** Company legal mailing address. */
+  Address?: string;
+  /** Tax registration number (e.g. Business Number). */
+  TaxID?: string;
+  /** Additional currencies allowed besides BaseCurrency. */
+  AllowedCurrencies?: string[];
+}
+
+/** One line of a trial balance / report row. */
+export interface BalanceRow {
+  AccountCode: string;
+  AccountName: string;
+  AccountType: 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+  /** Cumulative base debit (string, never a number). */
+  Debit: string;
+  /** Cumulative base credit (string, never a number). */
+  Credit: string;
+  /**
+   * Set on a derived row that is not a GL account (AccountCode is empty):
+   * income/expense not yet closed into equity, which a report needs to
+   * balance. Not selectable, no detail.
+   */
+  Computed?: 'unclosed_earnings' | 'prior_unclosed_earnings';
+}
+
+/** One fiscal period of an account's history (account detail report). */
+export interface AccountPeriodRow {
+  FiscalYear: number;
+  PeriodNo: number;
+  StartDate: string;
+  EndDate: string;
+  /** Activity in the period, closing entries excluded. */
+  Debit: string;
+  Credit: string;
+  /** Month-end / year-end closing entries in the period. */
+  ClosingDebit: string;
+  ClosingCredit: string;
+  /** Running balance (debit - credit) at period end, everything included. */
+  Balance: string;
+}
+
+export interface AccountDetail {
+  AccountCode: string;
+  AccountName: string;
+  AccountType: BalanceRow['AccountType'];
+  Periods: AccountPeriodRow[];
+}
+
+/** Result of posting or reversing an entry. */
+export interface PostedEntry {
+  entry_id: string;
+  entry_no: string;
+}
+
+/** One journal entry line as sent to the API. Amounts are strings. */
+export interface JournalLine {
+  account_code: string;
+  /** Debit amount in the line currency (string). "" means zero. */
+  debit: string;
+  /** Credit amount in the line currency (string). "" means zero. */
+  credit: string;
+  /** Debit amount in the company base currency (string). */
+  base_debit: string;
+  /** Credit amount in the company base currency (string). */
+  base_credit: string;
+  currency: CurrencyCode;
+  /** Exchange rate (base per 1 foreign unit), string. "1" for base currency. */
+  rate: string;
+  contact_id?: string;
+  tax_code_id?: string;
+}
+
+/** A journal entry as sent to the API. */
+export interface CreateEntryRequest {
+  entry_date: string; // YYYY-MM-DD
+  entry_type: 'normal' | 'adjusting' | 'closing' | 'reversal' | 'opening';
+  memo: string;
+  idempotency_key: string;
+  lines: JournalLine[];
+}
+
+/** Error payload returned by the API. */
+export interface ApiError {
+  code: string;
+  message: string;
+}
+
+// ── AR / AP ──────────────────────────────────────────────────────────────────
+
+/** Result of posting an AR invoice. */
+export interface ARInvoice {
+  ID: string;
+  InvoiceNo: string;
+  Total: string;
+  Status: string;
+  GLEntryID: string;
+}
+
+/** Result of recording an AR receipt. */
+export interface ARReceipt {
+  ID: string;
+  PaymentNo: string;
+  Amount: string;
+  Status: string;
+  GLEntryID: string;
+}
+
+/** Result of posting an AP bill. */
+export interface APBill {
+  ID: string;
+  BillNo: string;
+  Total: string;
+  Status: string;
+  GLEntryID: string;
+}
+
+/** Result of recording an AP payment. */
+export interface APPayment {
+  ID: string;
+  PaymentNo: string;
+  Amount: string;
+  Status: string;
+  GLEntryID: string;
+}
+
+/** One AR invoice line. */
+export interface ARLine {
+  account_code: string;
+  description: string;
+  qty: string;
+  unit_price: string;
+  /** Tax code from the tax module, e.g. GST5. Omit for no tax. */
+  tax_code_id?: string;
+}
+
+/** One AP bill line. */
+export interface APLine {
+  account_code: string;
+  description: string;
+  qty: string;
+  unit_price: string;
+  /** Tax code from the tax module, e.g. GST5 or PST7_BC. Omit for no tax. */
+  tax_code_id?: string;
+}
+
+/** One AR invoice in the list. */
+export interface InvoiceListItem {
+  id: string;
+  invoice_no: string;
+  contact_id: string;
+  /** Customer name resolved from parties ("" when none was set). */
+  contact_name: string;
+  currency: string;
+  issue_date: string;
+  due_date: string;
+  /** posted (nothing settled) | partial | paid | void */
+  status: string;
+  total: string;
+  amount_paid: string;
+  balance: string;
+}
+
+/** One AR receipt in the list. */
+export interface ReceiptListItem {
+  id: string;
+  payment_no: string;
+  contact_id: string;
+  /** Customer name resolved from parties ("" when none was set). */
+  contact_name: string;
+  currency: string;
+  payment_date: string;
+  status: string;
+  amount: string;
+  /** Applied to invoices. */
+  allocated: string;
+  /** Not yet applied: a customer credit. */
+  unallocated: string;
+}
+
+/** One AP bill in the list. */
+export interface BillListItem {
+  id: string;
+  bill_no: string;
+  vendor_id: string;
+  /** Vendor name resolved from parties ("" when none was set). */
+  vendor_name: string;
+  currency: string;
+  bill_date: string;
+  due_date: string;
+  /** posted (nothing settled) | partial | paid | void */
+  status: string;
+  total: string;
+  amount_paid: string;
+  balance: string;
+}
+
+/** One AP payment in the list. */
+export interface PaymentListItem {
+  id: string;
+  payment_no: string;
+  vendor_id: string;
+  /** Vendor name resolved from parties ("" when none was set). */
+  vendor_name: string;
+  currency: string;
+  payment_date: string;
+  status: string;
+  amount: string;
+  /** Applied to bills. */
+  allocated: string;
+  /** Not yet applied: a vendor prepayment. */
+  unallocated: string;
+}
+
+/** One allocation (核销) of a receipt/payment to an invoice/bill. */
+export interface Allocation {
+  id: string;
+  payment_id: string;
+  payment_no: string;
+  doc_id: string;
+  doc_no: string;
+  doc_date: string;
+  amount: string;
+  created_at: string;
+}
+
+// ── Parties (customers / vendors) ─────────────────────────────────────────────
+
+/** A customer (AR), vendor (AP) or both. */
+export interface Party {
+  id: string;
+  type: 'customer' | 'vendor' | 'both';
+  name: string;
+  email: string;
+  phone: string;
+  address: string;
+  tax_reg_no: string;
+  currency: string;
+  is_active: boolean;
+  notes: string;
+}
+
+/** Wire input for creating/editing a party. */
+export interface PartyInput {
+  type: 'customer' | 'vendor' | 'both';
+  name: string;
+  email: string;
+  phone: string;
+  address: string;
+  tax_reg_no: string;
+  currency: string;
+  notes: string;
+}
+
+// ── Bank ──────────────────────────────────────────────────────────────────────
+
+/** A bank account. Balance is opening + posted transactions. */
+export interface BankAccount {
+  id: string;
+  name: string;
+  account_number: string;
+  currency: string;
+  gl_entry_id: string;
+  is_active: boolean;
+  opening_balance: string;
+  balance: string;
+  /** Code of the bank's own GL account (1010, 1011, …). */
+  gl_code: string;
+}
+
+/** A bank reconciliation (银行对账) with its running totals. */
+export interface Reconciliation {
+  id: string;
+  account_id: string;
+  statement_date: string;
+  statement_balance: string;
+  /** Previous statement's ending balance. */
+  opening_balance: string;
+  status: 'draft' | 'completed';
+  cleared_deposits: string;
+  /** Positive number. */
+  cleared_withdrawals: string;
+  cleared_count: number;
+  cleared_balance: string;
+  /** Bank statement adjustments already applied, not yet in the books. */
+  service_charge: string;
+  service_charge_account: string;
+  interest_earned: string;
+  interest_account: string;
+  /** cleared - service charge + interest earned. */
+  adjusted_balance: string;
+  /** statement - adjusted balance; must be 0 to complete. */
+  difference: string;
+  completed_at: string;
+}
+
+/** Input for starting / updating a reconciliation (statement adjustments). */
+export interface ReconciliationInput {
+  statement_date: string;
+  statement_balance: string;
+  service_charge?: string;
+  service_charge_account?: string;
+  interest_earned?: string;
+  interest_account?: string;
+}
+
+/** A ledger line on the bank's GL account. */
+export interface RecLine {
+  line_id: string;
+  entry_id: string;
+  entry_no: number;
+  fiscal_year: number;
+  date: string;
+  memo: string;
+  source: string;
+  /** Signed: + deposit, - withdrawal. */
+  amount: string;
+  cleared: boolean;
+}
+
+/**
+ * A reconciliation with its lines: `lines` are cleared by it; `outstanding`
+ * were not cleared as of its statement date (for a draft: the tickable ones).
+ */
+export interface RecReport extends Reconciliation {
+  lines: RecLine[];
+  outstanding: RecLine[];
+  outstanding_deposits: string;
+  outstanding_withdrawals: string;
+  /** Ledger balance at the statement date. */
+  book_balance: string;
+}
+
+/** A bank transaction. amount is signed: + deposit, - withdrawal. */
+export interface BankTransaction {
+  id: string;
+  account_id: string;
+  date: string;
+  description: string;
+  amount: string;
+  status: string;
+  gl_entry_id: string;
+}
+
+// ── Chart of accounts ──────────────────────────────────────────────────────────
+
+/** One node of the chart of accounts. Totals are the current fiscal year. */
+export interface ChartAccount {
+  id: string;
+  code: string;
+  name: string;
+  type: 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+  currency: string;
+  is_postable: boolean;
+  control_module: string;
+  is_active: boolean;
+  debit: string;
+  credit: string;
+}
+
+/** Wire input for creating / updating an account. */
+export interface ChartInput {
+  code: string;
+  name: string;
+  type: ChartAccount['type'];
+  currency: string;
+  is_postable: boolean;
+}
+
+// ── Accounting periods ─────────────────────────────────────────────────────────
+
+/** One accounting period with its lifecycle status. */
+export interface PeriodInfo {
+  id: string;
+  fiscal_year: number;
+  period_no: number;
+  start_date: string;
+  end_date: string;
+  status: 'open' | 'locked' | 'closed';
+}
+
+// ── Year-end close ─────────────────────────────────────────────────────────────
+
+/** One closing row: an income/expense account and its net balance to zero out. */
+export interface YearEndLine {
+  account_code: string;
+  account_name: string;
+  type: 'income' | 'expense';
+  net: string;
+}
+
+/** What the year-end close reads before posting. */
+export interface YearEndData {
+  fiscal_year: number;
+  lines: YearEndLine[];
+  retained_code: string;
+  retained_name: string;
+}
+
+// ── Payroll ─────────────────────────────────────────────────────────────────
+
+export interface PayrollSettings {
+  wages_expense_account: string;
+  employer_expense_account: string;
+  remittance_payable_account: string;
+  net_pay_payable_account: string;
+  version: number;
+  /** CRA T4127 editions the calculator ships. */
+  editions: string[];
+}
+
+export interface YTDOpening {
+  tax_year: number;
+  gross: string;
+  pensionable: string;
+  insurable: string;
+  cpp: string;
+  cpp2: string;
+  ei: string;
+  federal_tax: string;
+  provincial_tax: string;
+}
+
+export interface Employee {
+  id: string;
+  employee_no: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  province: string;
+  pay_frequency: number;
+  pay_type: 'salary' | 'hourly';
+  annual_salary: string;
+  hourly_rate: string;
+  default_hours: string;
+  /** TD1 claim amount; null = not filed (CRA basic amount). */
+  federal_claim: string | null;
+  provincial_claim: string | null;
+  ontario_dependants: number;
+  cpp_exempt: boolean;
+  ei_exempt: boolean;
+  hire_date: string;
+  termination_date: string;
+  status: 'active' | 'terminated';
+  version: number;
+  ytd_openings?: YTDOpening[];
+}
+
+export interface PayLine {
+  id: string;
+  employee_id: string;
+  employee_no: string;
+  employee_name: string;
+  province: string;
+  pay_type: 'salary' | 'hourly';
+  hours: string;
+  gross: string;
+  cpp: string;
+  cpp2: string;
+  ei: string;
+  federal_tax: string;
+  provincial_tax: string;
+  net: string;
+  employer_cpp: string;
+  employer_cpp2: string;
+  employer_ei: string;
+  edition: string;
+}
+
+export interface PayRunTotals {
+  employees: number;
+  gross: string;
+  employee_deductions: string;
+  net: string;
+  employer_cost: string;
+  remittance: string;
+}
+
+export interface PayRun {
+  id: string;
+  pay_frequency: number;
+  period_start: string;
+  period_end: string;
+  pay_date: string;
+  memo: string;
+  status: 'draft' | 'finalized';
+  gl_entry_id: string;
+  finalized_at: string;
+  version: number;
+  totals: PayRunTotals;
+  lines?: PayLine[];
+}

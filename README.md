@@ -1,268 +1,69 @@
 # Citus
 
-本指南仅供开发参考，实际发薪前建议咨询会计师或通过 CRA PDOC 官方工具进行校验。
+Citus 是一套多公司的业务系统：一个核心（Core）加若干可按公司开关的功能模块。
+目前包含会计模块和工资模块（payroll）；库存（inventory）将作为新模块加入。
 
-Go 实现的业务任务与价目表管理，单二进制 + 内嵌 Web，便于部署在服务器上。
+设计依据见 [docs/accounting-system-tech-decisions.md](docs/accounting-system-tech-decisions.md)（ADR）。
 
-**编译要求：Go 1.22.2 或更高**（`go version` 查看；`go.mod` 中 `toolchain go1.22.2`）。**生产部署以 Ubuntu 24.04 LTS 为准**（见下文）。若仅用 `apt install golang-go` 且版本偏旧，请从 [Go 官方下载页](https://go.dev/dl/) 安装 **1.22.2+**，并把 `/usr/local/go/bin` 放在 `PATH` 最前（或卸载/忽略系统自带的旧 `go`）。
+## 结构
 
-## 功能
+```text
+core/                  平台层，所有模块共用（不 import 任何功能模块）
+  platform/            事务入口 InTx / Tx、Money（decimal）、事件、HTTP 契约
+  identity/ tenancy/   账号、会话、公司、成员与角色
+  http/                登录、公司、资料等平台路由，CompanyGuard 鉴权中间件
+  gl/                  总账引擎：科目、期间、过账（Poster）、余额、报表查询
+  currency/            币种与汇率
+  parties/             往来单位（客户 / 供应商），各模块共用的主数据
+  engine/ engineapi/   引擎装配，以及模块依赖的能力面和 Module / Registrar 契约
+  contracts/           扩展点接口（由模块提供实现）
+  migrate/ provision/ setup/ audit/ outbox/ testdb/
+modules/
+  accounting/          会计模块：ar 应收、ap 应付、settle 核销、bank 银行与对账、
+                       tax 税、reporting 报表
+  payroll/             工资模块（加拿大，魁北克除外）：员工、工资单，定稿时经 Poster 过账
+    calc/              纯计算：CPP/CPP2/EI、联邦/省所得税，按 CRA T4127 各版扣缴表
+cmd/
+  citus/               唯一的服务程序：装配 core 和启用的模块，提供 API 和前端
+  migrate/ seed/       开发工具：单独跑迁移、写入演示数据（SEED_PASSWORD 必填）
+web/                   前端（React + TypeScript + Vite）
+docs/                  ADR、开发计划、各功能设计说明
+spike/                 ADR 第 0 步技术验证（独立 Go module）
+```
 
-- **任务**：公司、日期、业务、价格、价目表多选、完成状态与完成日期、月度报表与 CSV 导出
-- **Invoice**：可由任务快速生成发票，打开独立页面打印/导出 PDF
-- **价目表**：服务项目与价格（多币种）
-- **登录**：默认需要登录；**首次启动若无账户**在浏览器打开 **`/setup.html`** 创建管理员；账户信息存于 SQLite 表 `app_user`（密码 bcrypt）
-- **存储**：SQLite 数据库文件 **`DATA_DIR/Citus.db`**（新安装）；若目录下仅有旧版 **`biztracker.db`**，启动时会**自动沿用**。若仍有旧版 **`data.json`** / **`users.json`**，首次在空库启动时会**自动导入一次**
+依赖方向只能是 `modules → core`；模块之间不直接调用，只经过总账接口、扩展点和事件。
 
-## 运行
+## 关键约定
+
+- **金额不用浮点数**：数据库 `NUMERIC`，Go 用 `platform.Money`（shopspring/decimal），API 传字符串。
+- **事务唯一入口**：`InTx(ctx, companyID, fn)`；`Tx` 不暴露 Commit / Rollback。
+- **公司隔离**：每张业务表带 `company_id`，并启用 `FORCE ROW LEVEL SECURITY`。
+- **账务不变量**：借贷平衡、凭证不可变、期间状态、可过账科目、统驭科目（`control_module`），
+  在 Go 和数据库触发器两处同时校验。
+- **迁移**：每个 schema 一个 goose 迁移目录和版本表，服务启动时自动执行。
+
+## 开发
 
 ```bash
-go build -o Citus .
-./Citus
+go build ./...
+go vet ./...
+
+# 集成测试需要 PostgreSQL 16（本地可把 PostgreSQL 二进制放在 .tmp-pg/pgsql）
+TEST_DATABASE_URL="postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable" go test -p 1 ./...
+
+# 前端
+cd web && npm ci && npx tsc -b && npx vite build
 ```
 
-默认监听 `:8088`，数据目录 `./data`（可用 `DATA_DIR` 指定）。
-
-### 环境变量
-
-| 变量 | 说明 |
-|------|------|
-| `LISTEN_ADDR` | 监听地址，默认 `:8088` |
-| `DATA_DIR` | 数据目录，默认 `./data` |
-| `AUTH_DISABLE` | 设为 `1` 或 `true` 时**关闭**登录（仅建议本机调试） |
-| `AUTH_USER` / `AUTH_PASSWORD` | 可选：在**数据库中尚无用户**时自动创建首个用户（密码至少 6 位） |
-| `AUTH_SECURE_COOKIE` | 使用 **HTTPS**（Nginx TLS 或下方 `TLS_*`）时设为 `true`，登录 Cookie 带 `Secure` |
-| `BASE_URL` | 对外访问根 URL（如 `https://example.com`），用于邮件内链接等 |
-| `TLS_CERT_FILE` | PEM 证书路径；与 `TLS_KEY_FILE` **同时设置**时，进程用 **HTTPS** 监听 `LISTEN_ADDR`（不设则仅 HTTP） |
-| `TLS_KEY_FILE` | TLS 私钥 PEM 路径 |
-
-### HTTPS（SSL）
-
-**方式 A：Nginx 终止 TLS（推荐，与 `install.sh --with-nginx` 搭配）**
-
-**一键脚本（推荐）**：DNS 已指向服务器且已执行 `sudo ./install.sh --with-nginx` 后，在**仓库根目录**执行：
+运行服务：
 
 ```bash
-sudo ./enable-ssl.sh 你的域名
-# 或非交互申请证书（需邮箱）：
-sudo CERTBOT_EMAIL=you@example.com ./enable-ssl.sh 你的域名
+DATABASE_URL=postgres://... LISTEN_ADDR=:8081 WEB_DIST=web/dist go run ./cmd/citus
 ```
 
-脚本会安装 certbot、申请 Let's Encrypt 证书、用 **`deploy/Citus.nginx-https.example.conf`** 写入 Nginx 站点、重载 Nginx，并为 systemd 增加 **`AUTH_SECURE_COOKIE=true`** 与 **`BASE_URL=https://你的域名`**。详见 `./enable-ssl.sh --help`。
+`GET /api/version` 返回当前版本，`GET /healthz` 用于健康检查。
 
-**手动**（与 `upgrade.sh --nginx-ssl 域名` 类似，但证书需自行先申请）：
+## 旧程序
 
-1. 应用仅监听本机：`LISTEN_ADDR=127.0.0.1:8088`，并设置 **`AUTH_SECURE_COOKIE=true`**（以及 **`BASE_URL=https://你的域名`**）。
-2. 参考仓库 **`deploy/Citus.nginx-https.example.conf`**，将 `example.com`、证书路径改为你的域名与 Let's Encrypt 路径。
-3. 安装证书（示例）：`sudo apt install -y certbot python3-certbot-nginx`，然后 `sudo certbot --nginx -d your.domain`（按提示操作）。
-4. 防火墙放行 443（见下文「防火墙」）。
-
-**方式 B：由 Go 进程直接提供 HTTPS**
-
-同时设置 **`TLS_CERT_FILE`**、**`TLS_KEY_FILE`** 与 **`LISTEN_ADDR`**（例如 `:8443`；监听 **`:443`** 在 Linux 上通常需 root 或 `setcap`）。若未手动设置 **`AUTH_SECURE_COOKIE`**，程序会自动启用安全 Cookie。
-
-## 在 Ubuntu 24 服务器部署
-
-以下步骤针对 **Ubuntu 24.04 LTS**（`VERSION_ID` 为 `24.x`）。仓库自带的 **`install.sh`** 在 **root 一键安装**时也会校验系统为官方 Ubuntu 24.x。
-
-### 一键脚本 `install.sh`（推荐）
-
-在 **Ubuntu 24.x** 上克隆仓库后，在仓库根目录执行：
-
-```bash
-
-sudo apt update
-sudo apt install -y git wget ca-certificates
-
-git clone https://github.com/imlei/TaskTracker.git Citus
-cd Citus
-
-chmod +x install.sh
-sudo ./install.sh --with-nginx
-```
-
-脚本会在 **Go 版本低于 1.22.2 或未安装** 时从官方下载并安装到 `/usr/local/go`，随后编译、将二进制安装到 `/opt/Citus`、创建 `Citus` 用户并启用 **systemd** 服务。非 root 执行时**仅**在当前目录执行 `go build`（需本机已有 **Go 1.22.2+**，不校验发行版）。完整参数见 `./install.sh --help`。
-
-**一键附带 Nginx 反向代理（推荐生产）**：在同一 Ubuntu 24.x 上执行：
-
-```bash
-sudo ./install.sh --with-nginx
-```
-
-效果：`Citus` 仅监听 **`127.0.0.1:8088`**（不对外网暴露应用端口），**Nginx** 监听 **80** 并反代到本机；会安装 `nginx`、写入站点配置、禁用默认 `default` 站点（避免与 80 端口冲突）、`nginx -t` 后 reload。若需自定义应用端口，可再加 `--listen :9090`（脚本会将应用绑定为 `127.0.0.1:9090` 并同步写入 Nginx 的 `proxy_pass`）。
-
-### 后续更新 /「自己升级」（推荐流程）
-
-程序本身**不会**在运行时从互联网拉取新版本二进制；要在有新提交时自动或半自动更新，请在服务器上**保留一份 Git 克隆**（例如 `/opt/Citus/Citus`），使用仓库里的 **`upgrade.sh`**：
-
-```bash
-cd /path/to/Citus   # 与首次 git clone 的目录一致
-chmod +x upgrade.sh
-sudo ./upgrade.sh
-```
-
-脚本会：`git fetch` / `git pull`（默认 `origin main`）→ 按 `go.mod` 编译 → 将 `Citus` 安装到 **`PREFIX`**（默认 `/opt/Citus`）→ **`systemctl restart Citus`**（若已启用该服务）。环境变量 **`GIT_BRANCH`**、**`GIT_REMOTE`**、**`GOTOOLCHAIN`**、**`PREFIX`** 可覆盖默认行为；仅编译不装服务时可用普通用户执行，脚本会提示 `sudo` 命令。
-
-**升级同时刷新 Nginx（可选）**：仓库内 **`deploy/`** 模板更新后，可在升级时一并写回 Nginx 配置（需 **root**）：
-
-- 仅 HTTP 反代：`sudo ./upgrade.sh --nginx` 或 `sudo UPGRADE_NGINX=1 ./upgrade.sh`
-- HTTPS（需已存在 Let's Encrypt 证书，域名与 `server_name`、证书目录一致）：`sudo ./upgrade.sh --nginx-ssl your.domain.com`
-
-若当前 **已是最新提交**，仍会执行 Nginx 刷新（便于只同步配置）。`./upgrade.sh --help` 可查看全部选项。
-
-**定时检查更新（示例）**：用 root 的 crontab 每周拉一次 main（生产环境请谨慎：**直接跟踪 main 可能引入未充分测试的提交**，更稳妥的是打 **Git tag**，在 CI 里发布再部署，或只拉指定 tag/分支）：
-
-```cron
-0 4 * * 0 cd /opt/Citus/Citus && sudo ./upgrade.sh >>/var/log/Citus-upgrade.log 2>&1
-```
-
-也可用 **systemd timer** 调用同一脚本，思路与 cron 相同。
-
-### 1. 安装 Go（用于在服务器上编译）
-
-**不要**只依赖 `apt install golang-go`（版本可能低于 1.22.2）。在 [go.dev/dl](https://go.dev/dl/) 下载 **Linux** 对应架构的 **1.22.2 或更高** 的 `.tar.gz`，然后安装到 `/usr/local/go`，例如：
-
-```bash
-sudo apt update
-sudo apt install -y git wget ca-certificates
-cd /tmp
-wget -O go.tgz "在此处粘贴官网提供的 .tar.gz 完整链接"
-sudo rm -rf /usr/local/go
-sudo tar -C /usr/local -xzf go.tgz
-echo 'export PATH=/usr/local/go/bin:$PATH' >> ~/.profile
-source ~/.profile
-go version   # 应显示 go1.22.2 或更高
-```
-
-若已用 `apt` 装过旧版 `go`，请确保 `which go` 指向 `/usr/local/go/bin/go`。
-
-**检查 Go 版本（建议在编译前执行）：**
-
-| 命令 | 说明 |
-|------|------|
-| `go version` | 应出现 **go1.22.2** 或更高（如 `go version go1.22.2 linux/amd64`）；若低于 1.22.2，说明需升级或 `PATH` 未指向新安装。 |
-| `which go` | 建议为 `/usr/local/go/bin/go`；若为 `/usr/bin/go`，多半是系统旧包，需把 `/usr/local/go/bin` 放在 `PATH` 前面或新开终端。 |
-| `go env GOROOT` | 确认标准库来自新安装目录（一般为 `/usr/local/go`），避免混用旧 GOROOT。 |
-
-### 2. 获取代码并编译
-
-```bash
-git clone https://github.com/imlei/TaskTracker.git Citus
-cd Citus
-go build -o Citus .
-```
-
-也可在本地 Windows/macOS 交叉编译后只上传二进制（见下节「仅上传二进制」）。
-
-### 3. 目录与权限
-
-建议使用专用用户与固定数据目录（便于备份 **`Citus.db`** 或旧版 **`biztracker.db`**）：
-
-```bash
-sudo useradd --system --home /opt/Citus --shell /usr/sbin/nologin Citus || true
-sudo mkdir -p /opt/Citus
-sudo cp Citus /opt/Citus/
-sudo chown -R Citus:Citus /opt/Citus
-```
-
-数据将写入 `/opt/Citus/data`（通过 `DATA_DIR` 指定）。
-
-### 4. systemd 服务（开机自启）
-
-创建 `/etc/systemd/system/Citus.service`：
-
-```ini
-[Unit]
-Description=Citus
-After=network.target
-
-[Service]
-Type=simple
-User=Citus
-Group=Citus
-WorkingDirectory=/opt/Citus
-Environment=DATA_DIR=/opt/Citus/data
-Environment=LISTEN_ADDR=:8088
-# 若前面有 Nginx 终止 TLS，可设为 true
-# Environment=AUTH_SECURE_COOKIE=true
-ExecStart=/opt/Citus/Citus
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-```
-
-启用并启动：
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now Citus
-sudo systemctl status Citus
-```
-
-查看日志：`journalctl -u Citus -f`。
-
-### 5. Nginx 反向代理（手动配置）
-
-若未使用 `install.sh --with-nginx`，可自行安装 Nginx，并将模板 **`deploy/Citus.nginx.conf`** 中的 `@PORT@` 替换为应用端口（与 `LISTEN_ADDR` 一致，默认 `8088`），放到 `/etc/nginx/sites-available/Citus` 并启用：
-
-```bash
-sudo apt install -y nginx
-sudo sed "s/@PORT@/8088/g" deploy/Citus.nginx.conf | sudo tee /etc/nginx/sites-available/Citus >/dev/null
-sudo ln -sf /etc/nginx/sites-available/Citus /etc/nginx/sites-enabled/Citus
-sudo rm -f /etc/nginx/sites-enabled/default   # 若与默认站点冲突
-sudo nginx -t && sudo systemctl reload nginx
-```
-
-同时把 **systemd** 里的 `LISTEN_ADDR` 改为仅本机，例如 **`127.0.0.1:8088`**（或与你替换的端口一致），避免外网直连应用：
-
-```bash
-sudo systemctl edit Citus
-# 在 [Service] 下写入：
-# Environment=LISTEN_ADDR=127.0.0.1:8088
-sudo systemctl daemon-reload
-sudo systemctl restart Citus
-```
-
-HTTPS 详见上文「**HTTPS（SSL）**」；Nginx 示例见 **`deploy/Citus.nginx-https.example.conf`**。
-
-### 6. 防火墙（Ubuntu）
-
-**未使用 Nginx** 时，若使用 `ufw`，放行应用端口（默认 8088）：
-
-```bash
-sudo apt install -y ufw
-sudo ufw allow 8088/tcp
-sudo ufw enable
-```
-
-**已使用 Nginx 反代**（`install.sh --with-nginx` 或按上一节配置）时，对外只需 **80/443**，不必再对公网开放 8088：
-
-```bash
-sudo ufw allow 'Nginx HTTP'
-sudo ufw allow 'Nginx HTTPS'   # 配置 TLS 后
-# 若曾放行过 8088，可删除：sudo ufw delete allow 8088/tcp
-sudo ufw enable
-```
-
-### 7. 首次访问
-
-- **直连应用端口**：浏览器打开 `http://服务器IP:8088`（若配置了 TLS，则为 `https://…` 与对应端口）。
-- **经 Nginx（HTTP）**：打开 `http://服务器IP/` 或你的域名。
-- **经 Nginx（HTTPS）**：打开 `https://你的域名/`。
-
-按提示在 **`/setup.html`** 创建管理员；若已用环境变量预置 `AUTH_USER` / `AUTH_PASSWORD` 且数据库中已写入首个用户，则直接登录即可。
-
-### 8. 仅上传二进制（交叉编译示例）
-
-在开发机上：
-
-```bash
-GOOS=linux GOARCH=amd64 go build -o Citus .
-```
-
-将 `Citus` 上传到 **Ubuntu 24.x** 服务器的 `/opt/Citus/`，再按上文配置 systemd 与权限即可。
-
-## 许可证
-
-按仓库所有者约定使用。
+原主程序（SimpleTask / Citus Core，SQLite，含旧版工资功能）已从仓库移除。
+最后一版保存在 git 标签 `legacy-simpletask-v0.02`，工资模块迁移时从那里取参考代码。
