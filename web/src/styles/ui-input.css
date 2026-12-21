@@ -1,0 +1,68 @@
+/* C-INPUT · Input — shared control appearance (components/02 UI-INPUT-001/002). */
+
+.ui-input {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 var(--control-px);
+  font-family: inherit;
+  font-size: var(--text-base);
+  line-height: 20px; /* UI-FONT-012: --text-base伴随行高 20px */
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-none);
+  outline: none;
+}
+
+.ui-input--right {
+  text-align: right;
+}
+
+.ui-input::placeholder {
+  color: var(--color-text-placeholder);
+}
+
+/* Hover — not when Disabled (UI-INPUT-002). */
+.ui-input:hover:not(.is-disabled):not(.is-readonly) {
+  border-color: var(--n-400);
+}
+
+/* Read-only — UI-STATE-002. */
+.ui-input.is-readonly {
+  background: var(--color-surface-alt);
+}
+
+/* Disabled — UI-STATE-009. */
+.ui-input.is-disabled {
+  background: var(--color-surface-alt);
+  color: var(--color-text-disabled);
+  border-color: var(--color-border);
+  cursor: not-allowed;
+}
+
+/* Invalid — UI-STATE-010. */
+.ui-input.is-invalid {
+  background: var(--color-error-bg);
+  border-color: var(--color-error-solid);
+}
+
+/* Focus — UI-STATE-008; Invalid+Focus switches the ring colour (UI-INPUT-002). */
+.ui-input:focus {
+  outline: var(--focus-width) solid var(--color-focus-ring);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+.ui-input.is-invalid:focus {
+  outline-color: var(--color-error-solid);
+}
+
+/* Multiline form (C-INPUT item 5): height = rows × line-height + 2×padding + 2px border. */
+.ui-input--multiline {
+  height: auto;
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+  resize: none;
+  overflow-y: auto;
+}

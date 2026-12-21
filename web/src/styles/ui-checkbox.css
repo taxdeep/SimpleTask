@@ -1,0 +1,67 @@
+/* C-CHECKBOX · Checkbox — visually hidden native input + drawn box. */
+
+.ui-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: var(--control-h-sm);
+  color: var(--color-text);
+  font-size: var(--text-base);
+  cursor: pointer;
+}
+
+.ui-checkbox.is-disabled {
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+/* Keep the input focusable and its label association, but hide it visually. */
+.ui-checkbox-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+}
+
+.ui-checkbox-box {
+  flex: 0 0 var(--checkbox-size);
+  width: var(--checkbox-size);
+  height: var(--checkbox-size);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--n-0);
+}
+
+.ui-checkbox-box svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+}
+
+.ui-checkbox:hover:not(.is-disabled) .ui-checkbox-box {
+  border-color: var(--color-primary);
+}
+
+.ui-checkbox.is-checked .ui-checkbox-box,
+.ui-checkbox.is-indeterminate .ui-checkbox-box {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+/* Focus ring drawn on the box (item 6 / UI-STATE-008). */
+.ui-checkbox-input:focus-visible + .ui-checkbox-box {
+  outline: var(--focus-width) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+/* Disabled — UI-STATE-009. */
+.ui-checkbox.is-disabled .ui-checkbox-box {
+  background: var(--color-surface-alt);
+  border-color: var(--color-border);
+}

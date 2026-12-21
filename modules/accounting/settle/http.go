@@ -1,8 +1,10 @@
 package settle
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -10,22 +12,40 @@ import (
 	"citus/core/platform"
 )
 
+// Source is one kind of allocating document mounted by Mount.
+type Source struct {
+	Spec  Spec
+	Path  string // collection path, e.g. receipts, credits
+	Param string // its id query parameter on GET /allocations, e.g. credit_id
+}
+
 // Mount adds the allocation routes to a module's route group
 // (/api/c/{companyID}/ar or /ap):
 //
-//	GET    /allocations?payment_id=…  or  ?doc_id=…
+//	GET    /allocations?payment_id=…  or  ?doc_id=…  (or ?credit_id=… with more)
 //	POST   /{paymentsPath}/{id}/allocations   {"allocations":[{"doc_id","amount"}]}
 //	DELETE /allocations/{allocationID}
 //
+// more adds other allocating documents (credit notes) to the same routes:
+// their own POST path, their GET parameter, and in doc_id / DELETE lookups.
 // Writes need the accountant role (the company guard's default for writes).
-func Mount(r chi.Router, db *platform.DB, s Spec, paymentsPath string) {
+func Mount(r chi.Router, db *platform.DB, s Spec, paymentsPath string, more ...Source) {
+	sources := append([]Source{{Spec: s, Path: paymentsPath, Param: "payment_id"}}, more...)
+
 	r.Get("/allocations", func(w http.ResponseWriter, req *http.Request) {
 		cid := platform.CompanyID(chi.URLParam(req, "companyID"))
 		q := req.URL.Query()
-		var out []Allocation
+		out := make([]Allocation, 0)
 		err := db.InTx(req.Context(), cid, func(tx platform.Tx) error {
+			for _, src := range sources {
+				if id := q.Get(src.Param); id != "" {
+					l, err := List(req.Context(), tx, src.Spec, id, "")
+					out = append(out, l...)
+					return err
+				}
+			}
 			var err error
-			out, err = List(req.Context(), tx, s, q.Get("payment_id"), q.Get("doc_id"))
+			out, err = ListForDoc(req.Context(), tx, sources, q.Get("doc_id"))
 			return err
 		})
 		if err != nil {
@@ -35,49 +55,63 @@ func Mount(r chi.Router, db *platform.DB, s Spec, paymentsPath string) {
 		writeJSON(w, http.StatusOK, out)
 	})
 
-	r.Post("/"+paymentsPath+"/{paymentID}/allocations", func(w http.ResponseWriter, req *http.Request) {
-		cid := platform.CompanyID(chi.URLParam(req, "companyID"))
-		pid := chi.URLParam(req, "paymentID")
-		var body struct {
-			Allocations []struct {
-				DocID  string `json:"doc_id"`
-				Amount string `json:"amount"`
-			} `json:"allocations"`
-		}
-		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "bad_request", "message": err.Error()})
-			return
-		}
-		items := make([]Item, 0, len(body.Allocations))
-		for _, a := range body.Allocations {
-			m, ok := platform.NewMoneyFromString(strings.TrimSpace(a.Amount))
-			if !ok {
-				writeErr(w, s, fail("bad_amount", "invalid amount %q", a.Amount))
+	for _, src := range sources {
+		src := src
+		r.Post("/"+src.Path+"/{paymentID}/allocations", func(w http.ResponseWriter, req *http.Request) {
+			cid := platform.CompanyID(chi.URLParam(req, "companyID"))
+			pid := chi.URLParam(req, "paymentID")
+			var body struct {
+				Allocations []struct {
+					DocID  string `json:"doc_id"`
+					Amount string `json:"amount"`
+				} `json:"allocations"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"code": "bad_request", "message": err.Error()})
 				return
 			}
-			items = append(items, Item{DocID: a.DocID, Amount: m})
-		}
-		var out []Allocation
-		err := db.InTx(req.Context(), cid, func(tx platform.Tx) error {
-			if err := Allocate(req.Context(), tx, s, pid, items); err != nil {
-				return err
+			items := make([]Item, 0, len(body.Allocations))
+			for _, a := range body.Allocations {
+				m, ok := platform.NewMoneyFromString(strings.TrimSpace(a.Amount))
+				if !ok {
+					writeErr(w, src.Spec, fail("bad_amount", "invalid amount %q", a.Amount))
+					return
+				}
+				items = append(items, Item{DocID: a.DocID, Amount: m})
 			}
-			var err error
-			out, err = List(req.Context(), tx, s, pid, "")
-			return err
+			var out []Allocation
+			err := db.InTx(req.Context(), cid, func(tx platform.Tx) error {
+				if err := Allocate(req.Context(), tx, src.Spec, pid, items); err != nil {
+					return err
+				}
+				var err error
+				out, err = List(req.Context(), tx, src.Spec, pid, "")
+				return err
+			})
+			if err != nil {
+				writeErr(w, src.Spec, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, out)
 		})
-		if err != nil {
-			writeErr(w, s, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, out)
-	})
+	}
 
 	r.Delete("/allocations/{allocationID}", func(w http.ResponseWriter, req *http.Request) {
 		cid := platform.CompanyID(chi.URLParam(req, "companyID"))
 		aid := chi.URLParam(req, "allocationID")
 		err := db.InTx(req.Context(), cid, func(tx platform.Tx) error {
-			return Unallocate(req.Context(), tx, s, aid)
+			var err error
+			for _, src := range sources {
+				// An allocation id lives in exactly one table; a miss is a
+				// plain not_found that leaves the transaction usable.
+				if err = Unallocate(req.Context(), tx, src.Spec, aid); err == nil {
+					return nil
+				}
+				if e, ok := AsError(err); !ok || e.Code != "alloc.not_found" {
+					return err
+				}
+			}
+			return err
 		})
 		if err != nil {
 			writeErr(w, s, err)
@@ -85,6 +119,21 @@ func Mount(r chi.Router, db *platform.DB, s Spec, paymentsPath string) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+// ListForDoc returns every allocation to a document from all sources
+// (receipts and credit notes), oldest first.
+func ListForDoc(ctx context.Context, tx platform.Tx, sources []Source, docID string) ([]Allocation, error) {
+	out := make([]Allocation, 0)
+	for _, src := range sources {
+		l, err := List(ctx, tx, src.Spec, "", docID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, l...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt < out[j].CreatedAt })
+	return out, nil
 }
 
 // HTTPError maps an error from this package (or any other) to a status and

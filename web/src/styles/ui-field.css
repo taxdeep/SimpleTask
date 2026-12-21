@@ -1,0 +1,73 @@
+/* C-FIELD · Field — label + control + hint/error, with token-driven width. */
+
+.ui-field {
+  display: flex;
+  min-width: 0;
+}
+
+.ui-field--top {
+  flex-direction: column;
+  gap: var(--label-gap);
+}
+
+.ui-field--left {
+  flex-direction: row;
+  align-items: flex-start;
+}
+
+.ui-field-label {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.ui-field--top .ui-field-label {
+  display: block;
+}
+
+.ui-field--left .ui-field-label {
+  flex: 0 0 var(--label-w);
+  width: var(--label-w);
+  /* Align the label to the first line of the control (03 §10 UI-LAYOUT-091). */
+  height: var(--control-h);
+  line-height: var(--control-h);
+}
+
+.ui-field.is-disabled > .ui-field-label {
+  color: var(--color-text-disabled);
+}
+
+.ui-field-req {
+  margin-left: var(--space-0-5);
+  color: var(--color-error);
+}
+
+.ui-field-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Error line is always reserved so showing/clearing it never shifts layout. */
+.ui-field--left .ui-field-msg {
+  height: 16px;
+  line-height: 16px;
+  font-size: var(--text-sm);
+  color: var(--color-error);
+}
+
+/* Width tiers — UI-SIZE-050～055. */
+.ui-field--w-xs > .ui-field-body { width: var(--w-xs); }
+.ui-field--w-sm > .ui-field-body { width: var(--w-sm); }
+.ui-field--w-md > .ui-field-body { width: var(--w-md); }
+.ui-field--w-lg > .ui-field-body { width: var(--w-lg); }
+.ui-field--w-xl > .ui-field-body { width: var(--w-xl); }
+.ui-field--w-fill > .ui-field-body { flex: var(--w-fill); min-width: 200px; }
+
+/* FormGrid — vertical stack, row gap --field-gap-y (03 §10). */
+.ui-formgrid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--field-gap-y);
+}

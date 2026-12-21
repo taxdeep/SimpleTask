@@ -1,0 +1,29 @@
+/* C-TOOLTIP — components/06-overlays.md. Only token values (UI-TOKEN-001). */
+
+.ui-tooltip-target {
+  display: inline-flex;
+}
+
+.ui-tooltip {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  max-width: 280px;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+  line-height: 16px;
+  color: var(--n-0);
+  background: var(--n-800);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-popover);
+  pointer-events: none;
+}
+
+.ui-tooltip--error {
+  background: var(--color-error);
+}
+
+.ui-tooltip-shortcut {
+  margin-left: var(--space-2);
+  font-size: var(--text-xs);
+  opacity: 0.7;
+}

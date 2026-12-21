@@ -1,0 +1,227 @@
+package ap
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sort"
+
+	glapi "citus/core/gl/api"
+	"citus/core/platform"
+	"citus/modules/accounting/bizdoc"
+	"citus/modules/accounting/settle"
+)
+
+// CreditSettle describes vendor credits to the shared allocation logic: a
+// vendor credit is allocated to bills exactly like a payment.
+var CreditSettle = settle.Spec{
+	Module: "ap", Payments: "ap.credits", PayParty: "vendor_id",
+	Docs: "ap.bills", DocParty: "vendor_id", DocNo: "bill_no", DocDate: "bill_date",
+	Allocs: "ap.credit_allocations", DocFK: "bill_id",
+	PayNo: "credit_no", PayAmount: "total", PayFK: "credit_id", Kind: "vcredit",
+}
+
+// CreditInput is the wire input for a vendor credit (BL-01 §2.6).
+type CreditInput struct {
+	// CreditNo may be empty: the next number of the credit sequence is used.
+	CreditNo  string
+	VendorID  string
+	Currency  string
+	IssueDate platform.Date
+	IdemKey   string
+	Lines     []BillLineInput
+	VendorRef string
+	Memo      string
+	// SourceID is the bill the credit is issued against: the credit is
+	// allocated to it at once, up to its open balance. Vendor and currency
+	// default to the bill's and must match it.
+	SourceID string
+}
+
+// Credit is a posted vendor credit.
+type Credit struct {
+	ID        string         `json:"id"`
+	CreditNo  string         `json:"credit_no"`
+	Total     platform.Money `json:"total"`
+	Allocated platform.Money `json:"allocated"`
+	Status    string         `json:"status"`
+	GLEntryID string         `json:"gl_entry_id"`
+}
+
+// PostCredit posts a vendor credit: debit AP control, credit expense
+// (+ input tax) — the bill entry the other way round.
+func (s *Service) PostCredit(ctx context.Context, tx platform.Tx, in CreditInput) (Credit, error) {
+	if len(in.Lines) == 0 {
+		return Credit{}, &bizdoc.InputError{Code: "no_lines", Msg: "vendor credit has no lines"}
+	}
+	if in.SourceID != "" {
+		var contact, currency, status string
+		err := tx.QueryRowContext(ctx, `
+			SELECT COALESCE(vendor_id::text, ''), currency, status FROM ap.bills
+			WHERE id = $1::uuid AND company_id = $2::uuid`, in.SourceID, string(tx.CompanyID())).
+			Scan(&contact, &currency, &status)
+		if errors.Is(err, sql.ErrNoRows) || !settle.IsUUID(in.SourceID) {
+			return Credit{}, &bizdoc.InputError{Code: "bad_source", Msg: "source bill not found"}
+		}
+		if err != nil {
+			return Credit{}, err
+		}
+		if status == "void" {
+			return Credit{}, &bizdoc.InputError{Code: "bad_source", Msg: "source bill is void"}
+		}
+		if in.VendorID == "" {
+			in.VendorID = contact
+		}
+		if in.Currency == "" {
+			in.Currency = currency
+		}
+		if in.VendorID != contact || in.Currency != currency {
+			return Credit{}, &bizdoc.InputError{Code: "bad_source",
+				Msg: "a vendor credit must have the vendor and currency of its source bill"}
+		}
+	}
+	no, err := Numbers.Consume(ctx, tx, "vcredit", in.CreditNo)
+	if err != nil {
+		return Credit{}, err
+	}
+	in.CreditNo = no
+	if taken, err := Numbers.Taken(ctx, tx, "vcredit", no); err != nil {
+		return Credit{}, err
+	} else if taken {
+		return Credit{}, &bizdoc.NumberTakenError{Number: no}
+	}
+	rate, err := s.resolveRate(ctx, tx, in.Currency, in.IssueDate)
+	if err != nil {
+		return Credit{}, err
+	}
+	sl, err := s.buildPurchase(ctx, tx, in.Currency, in.IssueDate, in.Lines, rate, true)
+	if err != nil {
+		return Credit{}, err
+	}
+	if sl.gross.Cmp(platform.ZeroMoney()) <= 0 {
+		return Credit{}, &bizdoc.InputError{Code: "bad_amount", Msg: "vendor credit total must be greater than 0"}
+	}
+	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
+		IdempotencyKey: in.IdemKey,
+		Source:         glapi.SourceRef{Module: "ap", ID: in.CreditNo},
+		EntryDate:      in.IssueDate,
+		EntryType:      glapi.EntryNormal,
+		Memo:           "AP vendor credit " + in.CreditNo,
+		Lines:          sl.gl,
+	})
+	if err != nil {
+		return Credit{}, fmt.Errorf("ap: post vendor credit to gl: %w", err)
+	}
+	srcType := ""
+	if in.SourceID != "" {
+		srcType = "bill"
+	}
+	var id string
+	if err := tx.QueryRowContext(ctx, `
+		INSERT INTO ap.credits
+		  (company_id, credit_no, vendor_id, currency, issue_date, status, vendor_ref, memo,
+		   source_type, source_id, subtotal, tax_total, total, gl_entry_id, idempotency_key, created_by)
+		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, 'posted', $6, $7,
+		        NULLIF($8,''), NULLIF($9,'')::uuid, $10, $11, $12, $13, NULLIF($14,''), NULLIF($15,'')::uuid)
+		RETURNING id::text`,
+		string(tx.CompanyID()), in.CreditNo, in.VendorID, in.Currency, string(in.IssueDate),
+		in.VendorRef, in.Memo, srcType, in.SourceID, sl.net.String(), sl.tax.String(), sl.gross.String(),
+		post.EntryID, in.IdemKey, string(tx.UserID())).Scan(&id); err != nil {
+		if bizdoc.IsUniqueViolation(err, "ux_ap_credits_no") {
+			return Credit{}, &bizdoc.NumberTakenError{Number: in.CreditNo}
+		}
+		return Credit{}, fmt.Errorf("ap: insert vendor credit: %w", err)
+	}
+	if err := insertLines(ctx, tx, "ap.credit_lines", "ap.credit_taxes", "credit_id", id, in.Lines, sl); err != nil {
+		return Credit{}, err
+	}
+	allocated := platform.ZeroMoney()
+	if in.SourceID != "" {
+		if allocated, err = settle.AllocateUpTo(ctx, tx, CreditSettle, id, in.SourceID, sl.gross); err != nil {
+			return Credit{}, err
+		}
+	}
+	return Credit{ID: id, CreditNo: in.CreditNo, Total: sl.gross, Allocated: allocated,
+		Status: "posted", GLEntryID: post.EntryID}, nil
+}
+
+// CreditApplication applies part of a vendor credit to a bill, inside a
+// payment request (BL-01 §2.9).
+type CreditApplication struct {
+	CreditID string
+	DocID    string
+	Amount   platform.Money
+}
+
+// applyCredits allocates vendor credits to bills for a payment of the given
+// vendor and currency. Credits are locked in id order before their bills,
+// the same order as any other credit allocation.
+func applyCredits(ctx context.Context, tx platform.Tx, contact, currency string, apps []CreditApplication) (platform.Money, error) {
+	total := platform.ZeroMoney()
+	by := map[string][]settle.Item{}
+	for _, a := range apps {
+		by[a.CreditID] = append(by[a.CreditID], settle.Item{DocID: a.DocID, Amount: a.Amount})
+		total = total.Add(a.Amount)
+	}
+	ids := make([]string, 0, len(by))
+	for id := range by {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if settle.IsUUID(id) {
+			var party, cur string
+			err := tx.QueryRowContext(ctx, `SELECT COALESCE(vendor_id::text,''), currency FROM ap.credits
+				WHERE id = $1::uuid AND company_id = $2::uuid`, id, string(tx.CompanyID())).Scan(&party, &cur)
+			if err == nil && ((contact != "" && party != "" && party != contact) || cur != currency) {
+				return platform.ZeroMoney(), &bizdoc.InputError{Code: "credit_mismatch",
+					Msg: "vendor credit belongs to another vendor or currency than the payment"}
+			}
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return platform.ZeroMoney(), err
+			}
+		}
+		if err := settle.Allocate(ctx, tx, CreditSettle, id, by[id]); err != nil {
+			return platform.ZeroMoney(), err
+		}
+	}
+	return total, nil
+}
+
+// Void specs (BL-01 §2.5): a document with any allocation cannot be voided.
+var (
+	billVoid = bizdoc.VoidSpec{Module: "ap", Table: "ap.bills", NumberCol: "bill_no", DateCol: "bill_date",
+		AllocTables: []string{"ap.payment_allocations.bill_id", "ap.credit_allocations.bill_id"}}
+	paymentVoid = bizdoc.VoidSpec{Module: "ap", Table: "ap.payments", NumberCol: "payment_no", DateCol: "payment_date",
+		AllocTables: []string{"ap.payment_allocations.payment_id"}}
+	creditVoid = bizdoc.VoidSpec{Module: "ap", Table: "ap.credits", NumberCol: "credit_no", DateCol: "issue_date",
+		AllocTables: []string{"ap.credit_allocations.credit_id"}}
+)
+
+// VoidBill, VoidPayment and VoidCredit void a document by reversing its gl
+// entry on its own date.
+func (s *Service) VoidBill(ctx context.Context, tx platform.Tx, id, reason string) error {
+	return bizdoc.Void(ctx, tx, s.eng.GL().Poster(), billVoid, id, reason)
+}
+
+// VoidPayment voids a payment with no allocations.
+func (s *Service) VoidPayment(ctx context.Context, tx platform.Tx, id, reason string) error {
+	return bizdoc.Void(ctx, tx, s.eng.GL().Poster(), paymentVoid, id, reason)
+}
+
+// VoidCredit voids a vendor credit with no allocations.
+func (s *Service) VoidCredit(ctx context.Context, tx platform.Tx, id, reason string) error {
+	return bizdoc.Void(ctx, tx, s.eng.GL().Poster(), creditVoid, id, reason)
+}
+
+// Settings are AP's settings (BL-01 §2.11).
+var Settings = bizdoc.SettingsSpec{
+	Module: "ap", Table: "ap.settings", Numbers: Numbers,
+	Fields: []bizdoc.SettingField{
+		{Name: "default_terms_days", Int: true, Min: 0, Max: 365, Default: 30},
+		{Name: "default_account", MaxLen: 40, Default: "6000", Check: "account"},
+		{Name: "default_tax_code", MaxLen: 80, Default: ""},
+		{Name: "default_bank_account", MaxLen: 40, Default: DefaultCashAccount, Check: "cash_account"},
+	},
+}

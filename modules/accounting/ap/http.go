@@ -3,12 +3,15 @@
 package ap
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"citus/core/platform"
+	"citus/modules/accounting/bizdoc"
 	"citus/modules/accounting/settle"
 )
 
@@ -28,11 +31,29 @@ func (s *Server) Register(r chi.Router) {
 	r.Route("/api/c/{companyID}/ap", func(r chi.Router) {
 		r.Post("/bills", s.postBill)
 		r.Get("/bills", s.listBills)
+		r.Get("/bills/{id}", s.getBill)
 		r.Post("/payments", s.postPayment)
 		r.Get("/payments", s.listPayments)
-		// Allocation (核销): GET /allocations, POST /payments/{id}/allocations,
+		r.Get("/payments/{id}", s.getPayment)
+		r.Get("/next-number", s.nextNumber)
+		r.Get("/vendors", s.listVendors)
+		r.Get("/vendors/{id}/summary", s.vendorSummary)
+		r.Post("/credits", s.postCredit)
+		r.Get("/credits", s.listCredits)
+		r.Get("/credits/{id}", s.getCredit)
+		// Void (BL-01 §2.5) and the gl entries of a document (§2.10).
+		r.Post("/bills/{id}/void", s.voidHandler(s.svc.VoidBill))
+		r.Post("/payments/{id}/void", s.voidHandler(s.svc.VoidPayment))
+		r.Post("/credits/{id}/void", s.voidHandler(s.svc.VoidCredit))
+		r.Get("/bills/{id}/gl", s.glHandler("ap.bills"))
+		r.Get("/payments/{id}/gl", s.glHandler("ap.payments"))
+		r.Get("/credits/{id}/gl", s.glHandler("ap.credits"))
+		r.Get("/settings", s.settings)
+		r.Put("/settings", s.settings)
+		// Allocation (核销): GET /allocations?payment_id|credit_id|doc_id,
+		// POST /payments/{id}/allocations, POST /credits/{id}/allocations,
 		// DELETE /allocations/{id}.
-		settle.Mount(r, s.db, Settle, "payments")
+		settle.Mount(r, s.db, Settle, "payments", creditSource)
 	})
 }
 
@@ -49,43 +70,37 @@ type BillListItem struct {
 	Total      string `json:"total"`
 	AmountPaid string `json:"amount_paid"`
 	Balance    string `json:"balance"`
+	VendorRef  string `json:"vendor_ref"`
+	Memo       string `json:"memo"`
+}
+
+// billList is the AP bill list (BL-01 §2.1).
+var billList = bizdoc.Spec{
+	From: "ap.bills d LEFT JOIN parties.parties p ON p.id = d.vendor_id",
+	Select: `d.id::text, d.bill_no, COALESCE(d.vendor_id::text,''), COALESCE(p.name,''), d.currency,
+	         d.bill_date::text, COALESCE(d.due_date::text,''), ` + settle.DisplayStatusSQL("d") + `,
+	         d.total::text, d.amount_paid::text, d.vendor_ref, d.memo`,
+	ID: "d.bill_no", Date: "d.bill_date", Due: "d.due_date", Party: "d.vendor_id", Currency: "d.currency",
+	Total: "d.total", Balance: "(d.total - d.amount_paid)", Status: settle.DisplayStatusSQL("d"),
+	Search: []string{"d.bill_no", "p.name", "d.memo", "d.vendor_ref"},
+	Sorts: map[string]string{"date": "d.bill_date", "number": "d.bill_no", "due": "d.due_date",
+		"total": "d.total", "balance": "(d.total - d.amount_paid)", "party": "lower(p.name)"},
+	SortDef:   "-date",
+	Statuses:  []string{"posted", "partial", "paid", "void"},
+	Derived:   map[string]string{"overdue": "d.status <> 'void' AND d.due_date < current_date AND d.total > d.amount_paid"},
+	VoidValue: "void",
+}
+
+func scanBill(rows *sql.Rows) (BillListItem, error) {
+	var it BillListItem
+	err := rows.Scan(&it.ID, &it.BillNo, &it.VendorID, &it.VendorName, &it.Currency,
+		&it.BillDate, &it.DueDate, &it.Status, &it.Total, &it.AmountPaid, &it.VendorRef, &it.Memo)
+	it.Balance = balanceOf(it.Total, it.AmountPaid)
+	return it, err
 }
 
 func (s *Server) listBills(w http.ResponseWriter, req *http.Request) {
-	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
-	out := make([]BillListItem, 0)
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
-		rows, err := tx.QueryContext(req.Context(), `
-			SELECT b.id::text, b.bill_no, COALESCE(b.vendor_id::text,''), COALESCE(p.name,''), b.currency,
-			       b.bill_date::text, COALESCE(b.due_date::text,''),
-			       `+settle.DisplayStatusSQL("b")+`, b.total::text, b.amount_paid::text
-			FROM ap.bills b
-			LEFT JOIN parties.parties p ON p.id = b.vendor_id
-			WHERE b.company_id = $1
-			ORDER BY b.bill_date DESC, b.bill_no DESC`, string(companyID))
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var it BillListItem
-			var total, paid string
-			if err := rows.Scan(&it.ID, &it.BillNo, &it.VendorID, &it.VendorName, &it.Currency,
-				&it.BillDate, &it.DueDate, &it.Status, &total, &paid); err != nil {
-				return err
-			}
-			it.Total = total
-			it.AmountPaid = paid
-			it.Balance = balanceOf(total, paid)
-			out = append(out, it)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "ap.list_failed", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+	bizdoc.ServeList(w, req, s.db, "ap", Settle, billList, scanBill)
 }
 
 // PaymentListItem is one row of the AP payment list.
@@ -102,41 +117,102 @@ type PaymentListItem struct {
 	// left as a vendor prepayment.
 	Allocated   string `json:"allocated"`
 	Unallocated string `json:"unallocated"`
+	AccountCode string `json:"account_code"`
+	Reference   string `json:"reference"`
+	Method      string `json:"method"`
+	Memo        string `json:"memo"`
+}
+
+// paymentList is the AP payment list (BL-01 §2.1). Its balance is the
+// unallocated amount.
+var paymentList = bizdoc.Spec{
+	From: `ap.payments d LEFT JOIN parties.parties p ON p.id = d.vendor_id
+	       LEFT JOIN LATERAL (SELECT COALESCE(sum(amount), 0) AS amt FROM ap.payment_allocations
+	                          WHERE payment_id = d.id) al ON true`,
+	Select: `d.id::text, d.payment_no, COALESCE(d.vendor_id::text,''), COALESCE(p.name,''), d.currency,
+	         d.payment_date::text, d.status, d.amount::text, al.amt::text, (d.amount - al.amt)::text,
+	         d.account_code, d.reference, d.method, d.memo`,
+	ID: "d.payment_no", Date: "d.payment_date", Party: "d.vendor_id", Currency: "d.currency",
+	Total: "d.amount", Balance: "(d.amount - al.amt)", Status: "d.status",
+	Search: []string{"d.payment_no", "p.name", "d.memo", "d.reference"},
+	Sorts: map[string]string{"date": "d.payment_date", "number": "d.payment_no", "total": "d.amount",
+		"balance": "(d.amount - al.amt)", "party": "lower(p.name)"},
+	SortDef:  "-date",
+	Statuses: []string{"posted", "void"},
+	Derived: map[string]string{
+		"unallocated": "d.status <> 'void' AND d.amount > al.amt",
+		"allocated":   "d.status <> 'void' AND d.amount = al.amt",
+	},
+	VoidValue: "void",
+}
+
+func scanPayment(rows *sql.Rows) (PaymentListItem, error) {
+	var it PaymentListItem
+	err := rows.Scan(&it.ID, &it.PaymentNo, &it.VendorID, &it.VendorName, &it.Currency,
+		&it.PaymentDate, &it.Status, &it.Amount, &it.Allocated, &it.Unallocated,
+		&it.AccountCode, &it.Reference, &it.Method, &it.Memo)
+	return it, err
 }
 
 func (s *Server) listPayments(w http.ResponseWriter, req *http.Request) {
-	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
-	out := make([]PaymentListItem, 0)
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
-		rows, err := tx.QueryContext(req.Context(), `
-			SELECT p.id::text, p.payment_no, COALESCE(p.vendor_id::text,''), COALESCE(pt.name,''), p.currency,
-			       p.payment_date::text, p.status, p.amount::text,
-			       COALESCE(a.allocated, 0)::text, (p.amount - COALESCE(a.allocated, 0))::text
-			FROM ap.payments p
-			LEFT JOIN parties.parties pt ON pt.id = p.vendor_id
-			LEFT JOIN LATERAL (SELECT sum(amount) AS allocated FROM ap.payment_allocations
-			                   WHERE payment_id = p.id) a ON true
-			WHERE p.company_id = $1
-			ORDER BY p.payment_date DESC, p.payment_no DESC`, string(companyID))
+	bizdoc.ServeList(w, req, s.db, "ap", Settle, paymentList, scanPayment)
+}
+
+// billDetail is the AP bill for the detail view (BL-01 §2.2).
+var billDetail = bizdoc.DocSpec{
+	Docs: "ap.bills", Lines: "ap.bill_lines", LineFK: "bill_id", Taxes: "ap.bill_taxes",
+	NumberCol: "bill_no", PartyCol: "vendor_id", DateCol: "bill_date", RefCol: "vendor_ref",
+	NumberKey: "bill_no", PartyKey: "vendor_id", PartyName: "vendor_name", DateKey: "bill_date", RefKey: "vendor_ref",
+	Recoverable: true,
+}
+
+func (s *Server) getBill(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeDoc(w, req, s.db, "ap", Settle, func(ctx context.Context, tx platform.Tx, id string) (map[string]any, error) {
+		out, err := bizdoc.DocDetail(ctx, tx, billDetail, settle.DisplayStatusSQL("d"), id)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var it PaymentListItem
-			if err := rows.Scan(&it.ID, &it.PaymentNo, &it.VendorID, &it.VendorName, &it.Currency,
-				&it.PaymentDate, &it.Status, &it.Amount, &it.Allocated, &it.Unallocated); err != nil {
-				return err
-			}
-			out = append(out, it)
-		}
-		return rows.Err()
+		out["allocations"], err = settle.ListForDoc(ctx, tx, allocSources, id)
+		return out, err
 	})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "ap.list_failed", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+}
+
+var paymentDetail = bizdoc.PaymentSpec{
+	Payments: "ap.payments", Allocs: "ap.payment_allocations", PartyCol: "vendor_id",
+	PartyKey: "vendor_id", PartyName: "vendor_name",
+}
+
+func (s *Server) getPayment(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeDoc(w, req, s.db, "ap", Settle, func(ctx context.Context, tx platform.Tx, id string) (map[string]any, error) {
+		out, err := bizdoc.PaymentDetail(ctx, tx, paymentDetail, id)
+		if err != nil {
+			return nil, err
+		}
+		out["allocations"], err = settle.List(ctx, tx, Settle, id, "")
+		return out, err
+	})
+}
+
+func (s *Server) nextNumber(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeNextNumber(w, req, s.db, "ap", Settle, Numbers)
+}
+
+// vendors is AP's side of the parties (BL-01 §2.8).
+var vendors = bizdoc.PartySpec{
+	Types: []string{"vendor", "both"},
+	Docs:  "ap.bills", DocParty: "vendor_id", DocNo: "bill_no", DocDate: "bill_date",
+	Payments: "ap.payments", PayParty: "vendor_id", Allocs: "ap.payment_allocations",
+	Credits: "ap.credits", CreditParty: "vendor_id", CreditAllocs: "ap.credit_allocations",
+}
+
+// listVendors: GET /vendors — vendors with balance and overdue.
+func (s *Server) listVendors(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeParties(w, req, s.db, "ap", Settle, vendors)
+}
+
+// vendorSummary: GET /vendors/{id}/summary?as_of=.
+func (s *Server) vendorSummary(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeSummary(w, req, s.db, "ap", Settle, vendors)
 }
 
 func balanceOf(total, paid string) string {
@@ -154,6 +230,8 @@ type billLineJSON struct {
 	Qty         string `json:"qty"`
 	UnitPrice   string `json:"unit_price"`
 	TaxCodeID   string `json:"tax_code_id"`
+	// SourceLineID is the converted-from document line (optional).
+	SourceLineID string `json:"source_line_id"`
 }
 
 type billJSON struct {
@@ -164,6 +242,11 @@ type billJSON struct {
 	DueDate  string         `json:"due_date"`
 	IdemKey  string         `json:"idempotency_key"`
 	Lines    []billLineJSON `json:"lines"`
+	// Optional (BL-01 §2.1); old callers omit them.
+	VendorRef  string `json:"vendor_ref"`
+	Memo       string `json:"memo"`
+	SourceType string `json:"source_type"`
+	SourceID   string `json:"source_id"`
 }
 
 func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
@@ -181,6 +264,8 @@ func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
 			Qty:         mustMoney(l.Qty),
 			UnitPrice:   mustMoney(l.UnitPrice),
 			TaxCodeID:   l.TaxCodeID,
+
+			SourceLineID: l.SourceLineID,
 		})
 	}
 	var out Bill
@@ -194,10 +279,19 @@ func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
 			DueDate:  platform.Date(body.DueDate),
 			IdemKey:  body.IdemKey,
 			Lines:    lines,
+
+			VendorRef:  body.VendorRef,
+			Memo:       body.Memo,
+			SourceType: body.SourceType,
+			SourceID:   body.SourceID,
 		})
 		return err
 	})
 	if err != nil {
+		if status, code, msg, ok := bizdoc.HTTPError("ap", err); ok {
+			writeErr(w, status, code, msg)
+			return
+		}
 		writeErr(w, http.StatusUnprocessableEntity, "ap.post_failed", err.Error())
 		return
 	}
@@ -216,6 +310,18 @@ type paymentJSON struct {
 		Amount string `json:"amount"`
 	} `json:"allocations"`
 	IdemKey string `json:"idempotency_key"`
+	// CreditApplications apply vendor credits to bills in the same
+	// transaction (BL-01 §2.9); with amount 0 nothing else happens.
+	CreditApplications []struct {
+		CreditID string `json:"credit_id"`
+		DocID    string `json:"doc_id"`
+		Amount   string `json:"amount"`
+	} `json:"credit_applications"`
+	// Optional (BL-01 §2.9): account_code defaults to the settings' bank account (1000).
+	AccountCode string `json:"account_code"`
+	Reference   string `json:"reference"`
+	Method      string `json:"method"`
+	Memo        string `json:"memo"`
 }
 
 func (s *Server) postPayment(w http.ResponseWriter, req *http.Request) {
@@ -234,6 +340,18 @@ func (s *Server) postPayment(w http.ResponseWriter, req *http.Request) {
 		}
 		allocs = append(allocs, settle.Item{DocID: a.DocID, Amount: m})
 	}
+	apps := make([]CreditApplication, 0, len(body.CreditApplications))
+	for _, a := range body.CreditApplications {
+		m, ok := platform.NewMoneyFromString(a.Amount)
+		if !ok {
+			writeErr(w, http.StatusUnprocessableEntity, "ap.alloc.bad_amount", "invalid credit application amount "+a.Amount)
+			return
+		}
+		apps = append(apps, CreditApplication{CreditID: a.CreditID, DocID: a.DocID, Amount: m})
+	}
+	if body.Amount == "" && len(apps) > 0 {
+		body.Amount = "0"
+	}
 	var out Payment
 	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var err error
@@ -246,10 +364,20 @@ func (s *Server) postPayment(w http.ResponseWriter, req *http.Request) {
 			BillID:      body.BillID,
 			Allocations: allocs,
 			IdemKey:     body.IdemKey,
+			AccountCode: body.AccountCode,
+			Reference:   body.Reference,
+			Method:      body.Method,
+			Memo:        body.Memo,
+
+			CreditApplications: apps,
 		})
 		return err
 	})
 	if err != nil {
+		if status, code, msg, ok := bizdoc.HTTPError("ap", err); ok {
+			writeErr(w, status, code, msg)
+			return
+		}
 		if _, ok := settle.AsError(err); ok {
 			status, code, msg := settle.HTTPError(Settle, err)
 			writeErr(w, status, code, msg)

@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"io/fs"
 
-	"citus/core/contracts"
 	"citus/core/engineapi"
 	glapi "citus/core/gl/api"
 	"citus/core/platform"
 	apmig "citus/modules/accounting/ap/migrations"
+	"citus/modules/accounting/bizdoc"
 	"citus/modules/accounting/settle"
 )
 
@@ -21,7 +21,19 @@ import (
 var Settle = settle.Spec{
 	Module: "ap", Payments: "ap.payments", PayParty: "vendor_id",
 	Docs: "ap.bills", DocParty: "vendor_id", DocNo: "bill_no", DocDate: "bill_date",
-	Allocs: "ap.payment_allocations", DocFK: "bill_id",
+	Allocs: "ap.payment_allocations", DocFK: "bill_id", Kind: "payment",
+}
+
+// Numbers are AP's document number sequences (BL-01 §2.4). Types not yet
+// implemented (po) are added with their documents.
+var Numbers = bizdoc.Sequences{
+	Table: "ap.doc_sequences",
+	Types: map[string]bizdoc.SeqType{
+		"bill":    {Prefix: "BILL-", Docs: "ap.bills", NumberCol: "bill_no"},
+		"payment": {Prefix: "PAY-", Docs: "ap.payments", NumberCol: "payment_no"},
+		"vcredit": {Prefix: "VC-", Docs: "ap.credits", NumberCol: "credit_no"},
+	},
+	Order: []string{"bill", "payment", "vcredit"},
 }
 
 // Default account codes for the AP module.
@@ -34,7 +46,6 @@ const (
 
 var (
 	errNoLines  = errors.New("ap: bill has no lines")
-	errNoNumber = errors.New("ap: bill_no/payment_no required")
 	errNoAmount = errors.New("ap: amount must be greater than 0")
 )
 
@@ -70,6 +81,8 @@ func NewService(eng engineapi.Engine) *Service { return &Service{eng: eng} }
 
 // BillInput is the wire input for posting an AP bill.
 type BillInput struct {
+	// BillNo may be empty: the next number of the bill sequence is used.
+	// Posting the sequence's current number advances the sequence.
 	BillNo   string
 	VendorID string
 	Currency string
@@ -77,6 +90,13 @@ type BillInput struct {
 	DueDate  platform.Date
 	IdemKey  string
 	Lines    []BillLineInput
+	// VendorRef is the vendor's own invoice number; Memo is free text.
+	VendorRef string
+	Memo      string
+	// SourceType / SourceID link the bill to the document it was converted
+	// from (po); stored only, no conversion logic yet.
+	SourceType string
+	SourceID   string
 }
 
 // BillLineInput is one AP bill line.
@@ -86,6 +106,8 @@ type BillLineInput struct {
 	Qty         platform.Money
 	UnitPrice   platform.Money
 	TaxCodeID   string
+	// SourceLineID is the converted-from document line, if any.
+	SourceLineID string
 }
 
 // Bill is the posted AP bill.
@@ -110,6 +132,16 @@ type PaymentInput struct {
 	// Allocations applies the payment to bills with explicit amounts.
 	Allocations []settle.Item
 	IdemKey     string
+	// AccountCode is the bank / cash account credited; empty means
+	// DefaultCashAccount (1000), as before.
+	AccountCode string
+	Reference   string // cheque or transfer number
+	Method      string // cash | cheque | transfer | card | other, or empty
+	Memo        string
+	// CreditApplications apply vendor credits to bills in the same
+	// transaction. With Amount 0 the request only applies credits: no
+	// payment is created.
+	CreditApplications []CreditApplication
 }
 
 // Payment is the posted AP payment.
@@ -119,8 +151,10 @@ type Payment struct {
 	Amount    platform.Money
 	// Allocated is how much of Amount was applied to bills.
 	Allocated platform.Money
-	Status    string
-	GLEntryID string
+	// CreditApplied is how much vendor-credit value was applied with it.
+	CreditApplied platform.Money
+	Status        string
+	GLEntryID     string
 }
 
 // PostBill posts an AP bill: debit expense, credit AP control.
@@ -128,82 +162,33 @@ func (s *Service) PostBill(ctx context.Context, tx platform.Tx, b BillInput) (Bi
 	if len(b.Lines) == 0 {
 		return Bill{}, errNoLines
 	}
-	if b.BillNo == "" {
-		return Bill{}, errNoNumber
+	no, err := Numbers.Consume(ctx, tx, "bill", b.BillNo)
+	if err != nil {
+		return Bill{}, err
+	}
+	b.BillNo = no
+	if taken, err := Numbers.Taken(ctx, tx, "bill", no); err != nil {
+		return Bill{}, err
+	} else if taken {
+		return Bill{}, &bizdoc.NumberTakenError{Number: no}
 	}
 
-	// Build gl lines. Each bill line debits its expense account for the net
-	// amount, then the tax on that line is split:
-	//   - recoverable part (GST/HST/QST) -> debit input-tax receivable (ITC/ITR)
-	//   - non-recoverable part (PST/RST) -> debit the SAME expense account
-	//     (it becomes part of cost, not claimable)
-	// AP is credited for the gross (net + all tax).
-	lines := make([]glapi.Line, 0, len(b.Lines)*2+1)
-	var netTotal, taxTotal platform.Money
-
-	calc, taxErr := s.eng.Tax()
-
-	for _, l := range b.Lines {
-		amt := l.UnitPrice.MulNoRound(l.Qty.Decimal()).RoundToMinorUnits(2)
-		lines = append(lines, glapi.Line{
-			AccountCode: l.AccountCode,
-			Debit:       amt,
-			BaseDebit:   amt,
-			Currency:    b.Currency,
-			Rate:        platform.NewMoneyFromInt(1),
-			TaxCodeID:   l.TaxCodeID,
-		})
-		netTotal = netTotal.Add(amt)
-
-		if l.TaxCodeID == "" || taxErr != nil {
-			continue
-		}
-		res, err := calc.Calculate(ctx, tx, contracts.TaxRequest{
-			Amount:    amt,
-			TaxCodeID: l.TaxCodeID,
-			Date:      b.BillDate,
-		})
-		if err != nil {
-			return Bill{}, fmt.Errorf("ap: compute tax for line %s: %w", l.AccountCode, err)
-		}
-		for _, tl := range res.Lines {
-			if tl.Amount.IsZero() {
-				continue
-			}
-			// Recoverable portion: claimable input tax (asset).
-			if !tl.RecoverableAmount.IsZero() {
-				lines = append(lines, glapi.Line{
-					AccountCode: DefaultTaxInput,
-					Debit:       tl.RecoverableAmount,
-					BaseDebit:   tl.RecoverableAmount,
-					Currency:    b.Currency,
-					Rate:        platform.NewMoneyFromInt(1),
-					TaxCodeID:   tl.Code,
-				})
-			}
-			// Non-recoverable portion: part of the cost of the same account.
-			if !tl.NonRecoverableAmount.IsZero() {
-				lines = append(lines, glapi.Line{
-					AccountCode: l.AccountCode,
-					Debit:       tl.NonRecoverableAmount,
-					BaseDebit:   tl.NonRecoverableAmount,
-					Currency:    b.Currency,
-					Rate:        platform.NewMoneyFromInt(1),
-					TaxCodeID:   tl.Code,
-				})
-			}
-			taxTotal = taxTotal.Add(tl.Amount)
-		}
+	// Resolve the base-currency rate once for the whole bill. Each line shares
+	// the bill currency, so a single conversion factor applies. The previous
+	// day's closing rate is used (ADR 2.10: a bill dated D posts at the D-1
+	// close); ConvertToBase also handles the base-currency identity (rate 1)
+	// and backfills a missing rate from the fx source. A missing rate is a
+	// hard error: a foreign bill is refused rather than posted at rate 1.
+	rate, err := s.resolveRate(ctx, tx, b.Currency, b.BillDate)
+	if err != nil {
+		return Bill{}, err
 	}
 
-	gross := netTotal.Add(taxTotal)
-	lines = append(lines, glapi.Line{
-		AccountCode: DefaultAPControl,
-		Credit:      gross,
-		BaseCredit:  gross,
-		Currency:    b.Currency,
-		Rate:        platform.NewMoneyFromInt(1),
-	})
+	pu, err := s.buildPurchase(ctx, tx, b.Currency, b.BillDate, b.Lines, rate, false)
+	if err != nil {
+		return Bill{}, err
+	}
+	netTotal, taxTotal, gross, lines := pu.net, pu.tax, pu.gross, pu.gl
 
 	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
 		IdempotencyKey: b.IdemKey,
@@ -222,26 +207,24 @@ func (s *Service) PostBill(ctx context.Context, tx platform.Tx, b BillInput) (Bi
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO ap.bills
 		  (company_id, bill_no, vendor_id, currency, bill_date, due_date,
-		   status, subtotal, tax_total, total, gl_entry_id, idempotency_key, created_by)
+		   status, subtotal, tax_total, total, gl_entry_id, idempotency_key, created_by,
+		   vendor_ref, memo, source_type, source_id)
 		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, NULLIF($6,'')::date,
-		        'posted', $7, $8, $9, $10, NULLIF($11,''), NULLIF($12,'')::uuid)
+		        'posted', $7, $8, $9, $10, NULLIF($11,''), NULLIF($12,'')::uuid,
+		        $13, $14, NULLIF($15,''), NULLIF($16,'')::uuid)
 		RETURNING id::text`,
 		string(tx.CompanyID()), b.BillNo, b.VendorID, b.Currency,
 		string(b.BillDate), string(b.DueDate),
 		netTotal.String(), taxTotal.String(), gross.String(),
-		post.EntryID, b.IdemKey, string(tx.UserID())).Scan(&billID); err != nil {
+		post.EntryID, b.IdemKey, string(tx.UserID()),
+		b.VendorRef, b.Memo, b.SourceType, b.SourceID).Scan(&billID); err != nil {
+		if bizdoc.IsUniqueViolation(err, "ux_ap_bills_no") {
+			return Bill{}, &bizdoc.NumberTakenError{Number: b.BillNo}
+		}
 		return Bill{}, fmt.Errorf("ap: insert bill: %w", err)
 	}
-	for _, l := range b.Lines {
-		amt := l.UnitPrice.MulNoRound(l.Qty.Decimal()).RoundToMinorUnits(2)
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO ap.bill_lines
-			  (bill_id, company_id, account_code, description, qty, unit_price, amount, tax_code_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			billID, string(tx.CompanyID()), l.AccountCode, l.Description,
-			l.Qty.String(), l.UnitPrice.String(), amt.String(), l.TaxCodeID); err != nil {
-			return Bill{}, fmt.Errorf("ap: insert bill line: %w", err)
-		}
+	if err := insertLines(ctx, tx, "ap.bill_lines", "ap.bill_taxes", "bill_id", billID, b.Lines, pu); err != nil {
+		return Bill{}, err
 	}
 
 	return Bill{ID: billID, BillNo: b.BillNo, Total: gross, Status: "posted", GLEntryID: post.EntryID}, nil
@@ -252,11 +235,44 @@ func (s *Service) PostBill(ctx context.Context, tx platform.Tx, b BillInput) (Bi
 // balance of BillID. Whatever is not allocated stays on the payment as a
 // vendor prepayment that can be allocated later.
 func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentInput) (Payment, error) {
-	if p.PaymentNo == "" {
-		return Payment{}, errNoNumber
+	if p.Amount.IsZero() && len(p.CreditApplications) > 0 {
+		// Only applying vendor credits (BL-01 §2.9): nothing is paid.
+		applied, err := applyCredits(ctx, tx, p.VendorID, p.Currency, p.CreditApplications)
+		if err != nil {
+			return Payment{}, err
+		}
+		return Payment{Amount: p.Amount, Allocated: platform.ZeroMoney(), CreditApplied: applied, Status: "credit_only"}, nil
 	}
 	if p.Amount.Cmp(platform.ZeroMoney()) <= 0 {
 		return Payment{}, errNoAmount
+	}
+	if err := bizdoc.CheckMethod(p.Method); err != nil {
+		return Payment{}, err
+	}
+	if p.AccountCode == "" {
+		acct, err := bizdoc.SettingText(ctx, tx, "ap.settings", "default_bank_account", DefaultCashAccount)
+		if err != nil {
+			return Payment{}, err
+		}
+		p.AccountCode = acct
+	}
+	if err := bizdoc.CheckCashAccount(ctx, tx, p.AccountCode); err != nil {
+		return Payment{}, err
+	}
+	no, err := Numbers.Consume(ctx, tx, "payment", p.PaymentNo)
+	if err != nil {
+		return Payment{}, err
+	}
+	p.PaymentNo = no
+	if taken, err := Numbers.Taken(ctx, tx, "payment", no); err != nil {
+		return Payment{}, err
+	} else if taken {
+		return Payment{}, &bizdoc.NumberTakenError{Number: no}
+	}
+
+	rate, err := s.resolveRate(ctx, tx, p.Currency, p.PaymentDate)
+	if err != nil {
+		return Payment{}, err
 	}
 
 	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
@@ -269,16 +285,16 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 			{
 				AccountCode: DefaultAPControl,
 				Debit:       p.Amount,
-				BaseDebit:   p.Amount,
+				BaseDebit:   p.Amount.MulNoRound(rate.Decimal()).RoundToMinorUnits(2),
 				Currency:    p.Currency,
-				Rate:        platform.NewMoneyFromInt(1),
+				Rate:        rate,
 			},
 			{
-				AccountCode: DefaultCashAccount,
+				AccountCode: p.AccountCode,
 				Credit:      p.Amount,
-				BaseCredit:  p.Amount,
+				BaseCredit:  p.Amount.MulNoRound(rate.Decimal()).RoundToMinorUnits(2),
 				Currency:    p.Currency,
-				Rate:        platform.NewMoneyFromInt(1),
+				Rate:        rate,
 			},
 		},
 	})
@@ -291,13 +307,27 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO ap.payments
 		  (company_id, payment_no, vendor_id, currency, payment_date, amount,
-		   status, gl_entry_id, idempotency_key, created_by)
-		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, $6, 'posted', $7, NULLIF($8,''), NULLIF($9,'')::uuid)
+		   status, gl_entry_id, idempotency_key, created_by,
+		   account_code, reference, method, memo)
+		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, $6, 'posted', $7, NULLIF($8,''), NULLIF($9,'')::uuid,
+		        $10, $11, $12, $13)
 		RETURNING id::text`,
 		string(tx.CompanyID()), p.PaymentNo, p.VendorID, p.Currency,
 		string(p.PaymentDate), p.Amount.String(), post.EntryID,
-		p.IdemKey, string(tx.UserID())).Scan(&payID); err != nil {
+		p.IdemKey, string(tx.UserID()),
+		p.AccountCode, p.Reference, p.Method, p.Memo).Scan(&payID); err != nil {
+		if bizdoc.IsUniqueViolation(err, "ux_ap_payments_no") {
+			return Payment{}, &bizdoc.NumberTakenError{Number: p.PaymentNo}
+		}
 		return Payment{}, fmt.Errorf("ap: insert payment: %w", err)
+	}
+	// Credits first (locked credit, then bills), so that the bill balance
+	// left for the payment's own allocations is already reduced.
+	applied := platform.ZeroMoney()
+	if len(p.CreditApplications) > 0 {
+		if applied, err = applyCredits(ctx, tx, p.VendorID, p.Currency, p.CreditApplications); err != nil {
+			return Payment{}, err
+		}
 	}
 	allocated := platform.ZeroMoney()
 	switch {
@@ -316,5 +346,25 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 		allocated = amt
 	}
 
-	return Payment{ID: payID, PaymentNo: p.PaymentNo, Amount: p.Amount, Allocated: allocated, Status: "posted", GLEntryID: post.EntryID}, nil
+	return Payment{ID: payID, PaymentNo: p.PaymentNo, Amount: p.Amount, Allocated: allocated,
+		CreditApplied: applied, Status: "posted", GLEntryID: post.EntryID}, nil
+}
+
+// resolveRate returns the base-currency amount and rate for a foreign-currency
+// amount dated on. It uses the previous day's closing rate via the currency
+// engine (which backfills a missing rate from the fx source), and returns
+// amount/1 unchanged when currency is the base currency. A foreign amount with
+// no obtainable rate is a hard error (never post at rate 1).
+func (s *Service) resolveRate(ctx context.Context, tx platform.Tx, currency string, on platform.Date) (platform.Money, error) {
+	// The actual amount is applied per line; here we only need to confirm a
+	// rate is resolvable. We resolve against a 1-unit amount and return the
+	// rate; callers multiply line amounts by this rate for Base*.
+	if currency == "" {
+		return platform.NewMoneyFromInt(1), nil
+	}
+	_, rate, err := s.eng.Currency().Rates().ConvertToBase(ctx, tx, currency, platform.NewMoneyFromInt(1), on)
+	if err != nil {
+		return platform.ZeroMoney(), fmt.Errorf("ap: resolve rate for %s on %s: %w", currency, on, err)
+	}
+	return rate, nil
 }

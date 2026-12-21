@@ -1,0 +1,217 @@
+/* Design tokens — the single source of truth for colors, type, spacing and
+   sizes. Components MUST reference these via var() and MUST NOT redefine
+   values locally (UI-TOKEN-001). Values here mirror docs/ui-design/02. */
+
+:root {
+  /* ── 1.1 基础色板 ────────────────────────────────────────────────────────
+     只用于定义下方语义 Token；组件不得直接引用色板（UI-COLOR-xxx）。 */
+  --n-0: #FFFFFF;
+  --n-50: #F8FAFC;
+  --n-100: #F1F5F9;
+  --n-200: #E2E8F0;
+  --n-300: #CBD5E1;
+  --n-400: #94A3B8;
+  --n-500: #64748B;
+  --n-600: #475569;
+  --n-700: #334155;
+  --n-800: #1E293B;
+  --n-900: #0F172A;
+
+  --b-50: #EFF6FF;
+  --b-100: #DBEAFE;
+  --b-200: #BFDBFE;
+  --b-500: #3B82F6;
+  --b-600: #2563EB;
+  --b-700: #1D4ED8;
+  --b-800: #1E40AF;
+
+  --g-50: #F0FDF4;
+  --g-200: #BBF7D0;
+  --g-700: #15803D;
+
+  --y-50: #FEFCE8;
+  --y-200: #FDE68A;
+  --y-700: #A16207;
+
+  --r-50: #FEF2F2;
+  --r-200: #FECACA;
+  --r-600: #DC2626;
+  --r-700: #B91C1C;
+
+  /* ── 1.2 语义颜色 ──────────────────────────────────────────────────────── */
+  --color-primary: var(--b-600);
+  --color-primary-hover: var(--b-700);
+  --color-primary-active: var(--b-800);
+  --color-primary-soft: var(--b-50);
+  --color-primary-soft-strong: var(--b-100);
+
+  --color-bg: var(--n-100);
+  --color-surface: var(--n-0);
+  --color-surface-alt: var(--n-50);
+  --color-surface-calc: var(--n-100);
+  --color-border: var(--n-200);
+  --color-border-strong: var(--n-300);
+  --color-hover: var(--n-50);
+
+  --color-text: var(--n-900);
+  --color-text-secondary: var(--n-600);
+  --color-text-muted: var(--n-500);
+  --color-text-placeholder: var(--n-400);
+  --color-text-disabled: var(--n-400);
+  --color-text-on-primary: var(--n-0);
+
+  --color-success: var(--g-700);
+  --color-success-bg: var(--g-50);
+  --color-success-border: var(--g-200);
+  --color-warning: var(--y-700);
+  --color-warning-bg: var(--y-50);
+  --color-warning-border: var(--y-200);
+  --color-error: var(--r-700);
+  --color-error-bg: var(--r-50);
+  --color-error-border: var(--r-200);
+  --color-error-solid: var(--r-600);
+  --color-info: var(--b-700);
+  --color-info-bg: var(--b-50);
+  --color-info-border: var(--b-200);
+  --color-neutral-badge: var(--n-600);
+  --color-neutral-badge-bg: var(--n-100);
+
+  --color-focus-ring: var(--b-600);
+  --color-negative: var(--r-700);
+  --color-highlight: #FEF08A;
+
+  --color-rail-bg: var(--n-900);
+  --color-rail-text: var(--n-300);
+  --color-rail-hover: var(--n-800);
+  --color-rail-active-text: var(--n-0);
+  --color-rail-indicator: var(--b-500);
+  --color-rail-group: var(--n-500);
+
+  --color-overlay: rgba(15, 23, 42, 0.40);
+
+  /* ── 2 字体 ────────────────────────────────────────────────────────────── */
+  --font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  /* 用于 font-variant-numeric，不换字体（UI-FONT-002）。 */
+  --font-numeric: tabular-nums lining-nums;
+  --font-weight-regular: 400;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* 字号不随密度变化；括号中为规范给定的行高 / 字重。 */
+  --text-xs: 11px;  /* 16px / 400 */
+  --text-sm: 12px;  /* 16px / 400 */
+  --text-base: 13px; /* 20px / 400 */
+  --text-md: 14px;  /* 20px / 600 */
+  --text-lg: 16px;  /* 24px / 600 */
+  --text-xl: 20px;  /* 28px / 600 */
+
+  /* ── 3 间距、圆角、阴影、层级 ──────────────────────────────────────────── */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-0: 0;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+
+  --shadow-none: none;
+  --shadow-popover: 0 4px 12px rgba(15, 23, 42, 0.12);
+  --shadow-dialog: 0 12px 32px rgba(15, 23, 42, 0.20);
+
+  --border-width: 1px;
+  --focus-width: 2px;
+  --indicator-width: 3px;
+
+  --z-sticky: 10;
+  --z-shell: 20;
+  --z-popover: 100;
+  --z-drawer: 200;
+  --z-dialog: 300;
+  --z-toast: 400;
+  --z-tooltip: 500;
+
+  --motion-fast: 100ms linear;
+
+  /* ── 4 尺寸：默认 Compact ─────────────────────────────────────────────── */
+  --control-h: 28px;
+  --control-h-sm: 24px;
+  --control-px: 8px;
+  --button-px: 12px;
+  --row-h: 28px;
+  --header-row-h: 28px;
+  --cell-px: 8px;
+  --topbar-h: 40px;
+  --page-header-h: 40px;
+  --toolbar-h: 36px;
+  --actionbar-h: 44px;
+  --statusbar-h: 24px;
+  --rail-w: 176px;
+  --rail-w-collapsed: 48px;
+  --rail-item-h: 28px;
+  --page-pad: 12px;
+  --section-gap: 12px;
+  --field-gap-x: 12px;
+  --field-gap-y: 8px;
+  --label-gap: 2px;
+  --panel-pad: 12px;
+  --menu-item-h: 28px;
+
+  /* 不随密度变化的固定尺寸。 */
+  --icon-size: 16px;
+  --row-num-w: 36px;
+  --row-action-w: 32px;
+  --check-col-w: 32px;
+  --checkbox-size: 14px;
+  --label-w: 144px;
+  --side-panel-w: 360px;
+  --drawer-w: 480px;
+  --dialog-w-sm: 400px;
+  --dialog-w-md: 560px;
+  --dialog-w-lg: 800px;
+  --totals-w: 280px;
+  --menu-max-h: 280px;
+  --form-max-w: 720px;
+  --app-min-w: 1024px;
+  --app-min-h: 600px;
+
+  /* 固定字段宽度档；--w-fill 配合 min-width: 200px 使用。 */
+  --w-xs: 64px;
+  --w-sm: 96px;
+  --w-md: 128px;
+  --w-lg: 200px;
+  --w-xl: 280px;
+  --w-fill: 1 1 0;
+}
+
+/* Comfortable 只覆盖 §4 的尺寸 Token（UI-DENSITY-003）；字号、颜色、圆角、
+   布局结构、列宽、键盘行为不变。 */
+html[data-density="comfortable"] {
+  --control-h: 32px;
+  --control-h-sm: 28px;
+  --control-px: 10px;
+  --button-px: 14px;
+  --row-h: 34px;
+  --header-row-h: 34px;
+  --cell-px: 10px;
+  --topbar-h: 44px;
+  --page-header-h: 44px;
+  --toolbar-h: 40px;
+  --actionbar-h: 48px;
+  --statusbar-h: 24px;
+  --rail-w: 192px;
+  --rail-w-collapsed: 48px;
+  --rail-item-h: 32px;
+  --page-pad: 16px;
+  --section-gap: 16px;
+  --field-gap-x: 16px;
+  --field-gap-y: 12px;
+  --label-gap: 4px;
+  --panel-pad: 16px;
+  --menu-item-h: 32px;
+}

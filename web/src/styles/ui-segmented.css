@@ -1,0 +1,68 @@
+/* C-SEGMENTED · SegmentedControl — radiogroup with 1px separators. */
+
+.ui-segmented {
+  display: inline-flex;
+  height: var(--control-h-sm);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--color-surface);
+}
+
+.ui-segmented-item {
+  display: grid;
+  place-items: center;
+  padding: 0 var(--space-2);
+  height: 100%;
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border: none;
+  border-left: var(--border-width) solid var(--color-border-strong);
+  cursor: pointer;
+  outline: none;
+}
+
+.ui-segmented-item:first-child {
+  border-left: none;
+}
+
+/* Hidden bold ghost fixes the width regardless of the selected weight (item 15 ③). */
+.ui-segmented-item::after {
+  content: attr(data-label);
+  grid-area: 1 / 1;
+  font-weight: var(--font-weight-semibold);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.ui-segmented-label {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+
+.ui-segmented-item:hover:not(.is-selected):not(:disabled) {
+  background: var(--color-hover);
+}
+
+.ui-segmented-item.is-selected {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.ui-segmented-item:disabled {
+  background: var(--color-surface-alt);
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+/* Focus ring on the current segment — UI-STATE-008, shown on :focus too (UI-KEY-036). */
+.ui-segmented-item:focus {
+  outline: var(--focus-width) solid var(--color-focus-ring);
+  outline-offset: -1px;
+  position: relative;
+  z-index: 1;
+}

@@ -1,0 +1,85 @@
+/* C-ICONBUTTON — components/01-buttons.md. Only token values (UI-TOKEN-001). */
+
+.ui-iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--control-h);
+  height: var(--control-h);
+  padding: 0;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ui-iconbtn--sm {
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+}
+
+.ui-iconbtn svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.ui-iconbtn:focus {
+  outline: var(--focus-width) solid var(--color-focus-ring);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+.ui-iconbtn:disabled,
+.ui-iconbtn.is-loading {
+  cursor: not-allowed;
+}
+
+.ui-iconbtn.is-loading svg {
+  animation: ui-iconbtn-spin 1s linear infinite;
+}
+
+@keyframes ui-iconbtn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ghost */
+.ui-iconbtn--ghost {
+  color: var(--color-text-secondary);
+  border-color: transparent;
+  background: transparent;
+}
+.ui-iconbtn--ghost:hover:not(:disabled):not(.is-loading) {
+  color: var(--color-text);
+  background: var(--n-100);
+}
+.ui-iconbtn--ghost:active:not(:disabled):not(.is-loading) {
+  background: var(--n-200);
+}
+.ui-iconbtn--ghost:disabled {
+  color: var(--color-text-disabled);
+  background: transparent;
+  border-color: transparent;
+}
+
+/* danger-ghost */
+.ui-iconbtn--danger-ghost {
+  color: var(--color-error);
+  border-color: transparent;
+  background: transparent;
+}
+.ui-iconbtn--danger-ghost:hover:not(:disabled):not(.is-loading) {
+  color: var(--color-error);
+  background: var(--color-error-bg);
+}
+.ui-iconbtn--danger-ghost:active:not(:disabled):not(.is-loading) {
+  background: var(--color-error-border);
+}
+.ui-iconbtn--danger-ghost:disabled {
+  color: var(--color-text-disabled);
+  background: transparent;
+  border-color: transparent;
+}

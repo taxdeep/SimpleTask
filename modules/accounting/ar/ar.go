@@ -10,6 +10,7 @@ import (
 	"citus/core/engineapi"
 	"citus/core/platform"
 	armig "citus/modules/accounting/ar/migrations"
+	"citus/modules/accounting/bizdoc"
 	"citus/modules/accounting/settle"
 )
 
@@ -17,7 +18,19 @@ import (
 var Settle = settle.Spec{
 	Module: "ar", Payments: "ar.payments", PayParty: "contact_id",
 	Docs: "ar.invoices", DocParty: "contact_id", DocNo: "invoice_no", DocDate: "issue_date",
-	Allocs: "ar.payment_allocations", DocFK: "invoice_id",
+	Allocs: "ar.payment_allocations", DocFK: "invoice_id", Kind: "receipt",
+}
+
+// Numbers are AR's document number sequences (BL-01 §2.4). Types not yet
+// implemented (quote, so) are added with their documents.
+var Numbers = bizdoc.Sequences{
+	Table: "ar.doc_sequences",
+	Types: map[string]bizdoc.SeqType{
+		"invoice": {Prefix: "INV-", Docs: "ar.invoices", NumberCol: "invoice_no"},
+		"receipt": {Prefix: "RCPT-", Docs: "ar.payments", NumberCol: "payment_no"},
+		"credit":  {Prefix: "CN-", Docs: "ar.credits", NumberCol: "credit_no"},
+	},
+	Order: []string{"invoice", "receipt", "credit"},
 }
 
 // Module returns the AR functional module.
@@ -65,6 +78,8 @@ func (s *Service) RecordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 
 // InvoiceInput is the wire input for posting an AR invoice.
 type InvoiceInput struct {
+	// InvoiceNo may be empty: the next number of the invoice sequence is
+	// used. Posting the sequence's current number advances the sequence.
 	InvoiceNo string
 	ContactID string
 	Currency  string
@@ -72,6 +87,13 @@ type InvoiceInput struct {
 	DueDate   platform.Date
 	IdemKey   string
 	Lines     []InvoiceLineInput
+	// Reference is the customer's PO or other reference; Memo is free text.
+	Reference string
+	Memo      string
+	// SourceType / SourceID link the invoice to the document it was
+	// converted from (quote, so); stored only, no conversion logic yet.
+	SourceType string
+	SourceID   string
 }
 
 // InvoiceLineInput is one invoice line.
@@ -81,6 +103,8 @@ type InvoiceLineInput struct {
 	Qty         platform.Money
 	UnitPrice   platform.Money
 	TaxCodeID   string
+	// SourceLineID is the converted-from document line, if any.
+	SourceLineID string
 }
 
 // Invoice is the posted AR invoice.
@@ -105,6 +129,16 @@ type PaymentInput struct {
 	// Allocations applies the receipt to invoices with explicit amounts.
 	Allocations []settle.Item
 	IdemKey     string
+	// AccountCode is the bank / cash account debited; empty means
+	// DefaultCashAccount (1000), as before.
+	AccountCode string
+	Reference   string // cheque or transfer number
+	Method      string // cash | cheque | transfer | card | other, or empty
+	Memo        string
+	// CreditApplications apply credit notes to invoices in the same
+	// transaction. With Amount 0 the request only applies credits: no
+	// receipt is created.
+	CreditApplications []CreditApplication
 }
 
 // Payment is the posted AR receipt.
@@ -114,6 +148,8 @@ type Payment struct {
 	Amount    platform.Money
 	// Allocated is how much of Amount was applied to invoices.
 	Allocated platform.Money
-	Status    string
-	GLEntryID string
+	// CreditApplied is how much credit-note value was applied with it.
+	CreditApplied platform.Money
+	Status        string
+	GLEntryID     string
 }

@@ -1,0 +1,27 @@
+/* Base reset and global rules. This file is loaded BEFORE the legacy
+   styles.css so legacy pages keep their exact appearance during migration;
+   new pages opt in once html[data-shell="v2"] is set (TASK-030). */
+
+* {
+  box-sizing: border-box;
+}
+
+/* UI-FONT-001: set on html, not body — legacy styles.css declares its own
+   body font-family, so old pages keep theirs while migrated pages inherit. */
+html {
+  font-family: var(--font-family);
+}
+
+/* UI-FONT-002: numeric alignment utility (no font swap). */
+.num {
+  font-variant-numeric: var(--font-numeric);
+}
+
+/* UI-LAYOUT-001: shell fills the viewport and body never scrolls. Scoped to
+   v2 so legacy pages keep document scrolling until TASK-030 opens the shell. */
+html[data-shell="v2"],
+html[data-shell="v2"] body,
+html[data-shell="v2"] #root {
+  height: 100%;
+  overflow: hidden;
+}

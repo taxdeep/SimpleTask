@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"citus/core/contracts"
 	glapi "citus/core/gl/api"
 	"citus/core/platform"
+	"citus/modules/accounting/bizdoc"
 	"citus/modules/accounting/settle"
 )
 
@@ -27,70 +27,27 @@ func (s *Service) postInvoice(ctx context.Context, tx platform.Tx, inv InvoiceIn
 	if len(inv.Lines) == 0 {
 		return Invoice{}, fmt.Errorf("ar: invoice has no lines")
 	}
-	if inv.InvoiceNo == "" {
-		return Invoice{}, fmt.Errorf("ar: invoice_no required")
+	no, err := Numbers.Consume(ctx, tx, "invoice", inv.InvoiceNo)
+	if err != nil {
+		return Invoice{}, err
+	}
+	inv.InvoiceNo = no
+	if taken, err := Numbers.Taken(ctx, tx, "invoice", no); err != nil {
+		return Invoice{}, err
+	} else if taken {
+		return Invoice{}, &bizdoc.NumberTakenError{Number: no}
 	}
 
-	// Compute totals and build gl lines. The AR control is debited for the
-	// gross total; each line credits its income account, and any tax on the
-	// line is credited to the output-tax liability account (GST/HST collected).
-	lines := make([]glapi.Line, 0, len(inv.Lines)+2)
-	var total, taxTotal platform.Money
-
-	calc, taxErr := s.eng.Tax()
-
-	for _, l := range inv.Lines {
-		amt := l.UnitPrice.MulNoRound(l.Qty.Decimal()).RoundToMinorUnits(2)
-		lines = append(lines, glapi.Line{
-			AccountCode: l.AccountCode,
-			Credit:      amt,
-			BaseCredit:  amt,
-			Currency:    inv.Currency,
-			Rate:        platform.NewMoneyFromInt(1),
-			ContactID:   inv.ContactID,
-			TaxCodeID:   l.TaxCodeID,
-		})
-		total = total.Add(amt)
-
-		// On a sale, the whole tax is output tax payable to the authority
-		// (the recoverable/non-recoverable split only matters on purchases).
-		if l.TaxCodeID != "" && taxErr == nil {
-			res, err := calc.Calculate(ctx, tx, contracts.TaxRequest{
-				Amount:    amt,
-				TaxCodeID: l.TaxCodeID,
-				Date:      inv.IssueDate,
-			})
-			if err != nil {
-				return Invoice{}, fmt.Errorf("ar: compute tax for line %s: %w", l.AccountCode, err)
-			}
-			for _, tl := range res.Lines {
-				if tl.Amount.IsZero() {
-					continue
-				}
-				lines = append(lines, glapi.Line{
-					AccountCode: DefaultTaxOutput,
-					Credit:      tl.Amount,
-					BaseCredit:  tl.Amount,
-					Currency:    inv.Currency,
-					Rate:        platform.NewMoneyFromInt(1),
-					ContactID:   inv.ContactID,
-					TaxCodeID:   tl.Code,
-				})
-				taxTotal = taxTotal.Add(tl.Amount)
-			}
-		}
+	rate, err := s.resolveRate(ctx, tx, inv.Currency, inv.IssueDate)
+	if err != nil {
+		return Invoice{}, err
 	}
 
-	// Debit AR control for the gross total (net + tax).
-	gross := total.Add(taxTotal)
-	lines = append(lines, glapi.Line{
-		AccountCode: DefaultARControl,
-		Debit:       gross,
-		BaseDebit:   gross,
-		Currency:    inv.Currency,
-		Rate:        platform.NewMoneyFromInt(1),
-		ContactID:   inv.ContactID,
-	})
+	sl, err := s.buildSale(ctx, tx, inv.Currency, inv.IssueDate, inv.ContactID, inv.Lines, rate, false)
+	if err != nil {
+		return Invoice{}, err
+	}
+	total, taxTotal, gross, lines := sl.net, sl.tax, sl.gross, sl.gl
 
 	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
 		IdempotencyKey: inv.IdemKey,
@@ -110,26 +67,24 @@ func (s *Service) postInvoice(ctx context.Context, tx platform.Tx, inv InvoiceIn
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO ar.invoices
 		  (company_id, invoice_no, contact_id, currency, issue_date, due_date,
-		   status, subtotal, tax_total, total, gl_entry_id, idempotency_key, created_by)
+		   status, subtotal, tax_total, total, gl_entry_id, idempotency_key, created_by,
+		   reference, memo, source_type, source_id)
 		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, NULLIF($6,'')::date,
-		        'posted', $7, $8, $9, $10, NULLIF($11,''), NULLIF($12,'')::uuid)
+		        'posted', $7, $8, $9, $10, NULLIF($11,''), NULLIF($12,'')::uuid,
+		        $13, $14, NULLIF($15,''), NULLIF($16,'')::uuid)
 		RETURNING id::text`,
 		string(tx.CompanyID()), inv.InvoiceNo, inv.ContactID, inv.Currency,
 		string(inv.IssueDate), string(inv.DueDate),
 		total.String(), taxTotal.String(), gross.String(),
-		post.EntryID, inv.IdemKey, string(tx.UserID())).Scan(&invID); err != nil {
+		post.EntryID, inv.IdemKey, string(tx.UserID()),
+		inv.Reference, inv.Memo, inv.SourceType, inv.SourceID).Scan(&invID); err != nil {
+		if bizdoc.IsUniqueViolation(err, "ux_ar_invoices_no") {
+			return Invoice{}, &bizdoc.NumberTakenError{Number: inv.InvoiceNo}
+		}
 		return Invoice{}, fmt.Errorf("ar: insert invoice: %w", err)
 	}
-	for _, l := range inv.Lines {
-		amt := l.UnitPrice.MulNoRound(l.Qty.Decimal()).RoundToMinorUnits(2)
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO ar.invoice_lines
-			  (invoice_id, company_id, account_code, description, qty, unit_price, amount, tax_code_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			invID, string(tx.CompanyID()), l.AccountCode, l.Description,
-			l.Qty.String(), l.UnitPrice.String(), amt.String(), l.TaxCodeID); err != nil {
-			return Invoice{}, fmt.Errorf("ar: insert invoice line: %w", err)
-		}
+	if err := insertLines(ctx, tx, "ar.invoice_lines", "ar.invoice_taxes", "invoice_id", invID, inv.Lines, sl); err != nil {
+		return Invoice{}, err
 	}
 
 	return Invoice{
@@ -143,11 +98,44 @@ func (s *Service) postInvoice(ctx context.Context, tx platform.Tx, inv InvoiceIn
 
 // recordReceipt records an AR receipt: debit cash, credit AR control.
 func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay PaymentInput) (Payment, error) {
-	if pay.PaymentNo == "" {
-		return Payment{}, fmt.Errorf("ar: payment_no required")
+	if pay.Amount.IsZero() && len(pay.CreditApplications) > 0 {
+		// Only applying credit notes (BL-01 §2.9): nothing is received.
+		applied, err := applyCredits(ctx, tx, pay.ContactID, pay.Currency, pay.CreditApplications)
+		if err != nil {
+			return Payment{}, err
+		}
+		return Payment{Amount: pay.Amount, Allocated: platform.ZeroMoney(), CreditApplied: applied, Status: "credit_only"}, nil
 	}
 	if pay.Amount.Cmp(platform.ZeroMoney()) <= 0 {
 		return Payment{}, fmt.Errorf("ar: amount must be greater than 0")
+	}
+	if err := bizdoc.CheckMethod(pay.Method); err != nil {
+		return Payment{}, err
+	}
+	if pay.AccountCode == "" {
+		acct, err := bizdoc.SettingText(ctx, tx, "ar.settings", "default_bank_account", DefaultCashAccount)
+		if err != nil {
+			return Payment{}, err
+		}
+		pay.AccountCode = acct
+	}
+	if err := bizdoc.CheckCashAccount(ctx, tx, pay.AccountCode); err != nil {
+		return Payment{}, err
+	}
+	no, err := Numbers.Consume(ctx, tx, "receipt", pay.PaymentNo)
+	if err != nil {
+		return Payment{}, err
+	}
+	pay.PaymentNo = no
+	if taken, err := Numbers.Taken(ctx, tx, "receipt", no); err != nil {
+		return Payment{}, err
+	} else if taken {
+		return Payment{}, &bizdoc.NumberTakenError{Number: no}
+	}
+
+	rate, err := s.resolveRate(ctx, tx, pay.Currency, pay.PaymentDate)
+	if err != nil {
+		return Payment{}, err
 	}
 
 	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
@@ -158,19 +146,19 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 		Memo:           "AR receipt " + pay.PaymentNo,
 		Lines: []glapi.Line{
 			{
-				AccountCode: DefaultCashAccount,
+				AccountCode: pay.AccountCode,
 				Debit:       pay.Amount,
-				BaseDebit:   pay.Amount,
+				BaseDebit:   pay.Amount.MulNoRound(rate.Decimal()).RoundToMinorUnits(2),
 				Currency:    pay.Currency,
-				Rate:        platform.NewMoneyFromInt(1),
+				Rate:        rate,
 				ContactID:   pay.ContactID,
 			},
 			{
 				AccountCode: DefaultARControl,
 				Credit:      pay.Amount,
-				BaseCredit:  pay.Amount,
+				BaseCredit:  pay.Amount.MulNoRound(rate.Decimal()).RoundToMinorUnits(2),
 				Currency:    pay.Currency,
-				Rate:        platform.NewMoneyFromInt(1),
+				Rate:        rate,
 				ContactID:   pay.ContactID,
 			},
 		},
@@ -184,13 +172,27 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO ar.payments
 		  (company_id, payment_no, contact_id, currency, payment_date, amount,
-		   status, gl_entry_id, idempotency_key, created_by)
-		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, $6, 'posted', $7, NULLIF($8,''), NULLIF($9,'')::uuid)
+		   status, gl_entry_id, idempotency_key, created_by,
+		   account_code, reference, method, memo)
+		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, $6, 'posted', $7, NULLIF($8,''), NULLIF($9,'')::uuid,
+		        $10, $11, $12, $13)
 		RETURNING id::text`,
 		string(tx.CompanyID()), pay.PaymentNo, pay.ContactID, pay.Currency,
 		string(pay.PaymentDate), pay.Amount.String(), post.EntryID,
-		pay.IdemKey, string(tx.UserID())).Scan(&payID); err != nil {
+		pay.IdemKey, string(tx.UserID()),
+		pay.AccountCode, pay.Reference, pay.Method, pay.Memo).Scan(&payID); err != nil {
+		if bizdoc.IsUniqueViolation(err, "ux_ar_payments_no") {
+			return Payment{}, &bizdoc.NumberTakenError{Number: pay.PaymentNo}
+		}
 		return Payment{}, fmt.Errorf("ar: insert payment: %w", err)
+	}
+	// Credits first (locked credit, then invoices), so that the invoice
+	// balance left for the receipt's own allocations is already reduced.
+	applied := platform.ZeroMoney()
+	if len(pay.CreditApplications) > 0 {
+		if applied, err = applyCredits(ctx, tx, pay.ContactID, pay.Currency, pay.CreditApplications); err != nil {
+			return Payment{}, err
+		}
 	}
 	allocated := platform.ZeroMoney()
 	switch {
@@ -214,7 +216,24 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 		PaymentNo: pay.PaymentNo,
 		Amount:    pay.Amount,
 		Allocated: allocated,
-		Status:    "posted",
-		GLEntryID: post.EntryID,
+
+		CreditApplied: applied,
+		Status:        "posted",
+		GLEntryID:     post.EntryID,
 	}, nil
+}
+
+// resolveRate returns the base-currency rate for a foreign-currency document
+// dated on, using the previous day's closing rate via the currency engine
+// (which backfills a missing rate from the fx source). An empty/base currency
+// returns rate 1; a foreign amount with no obtainable rate is a hard error.
+func (s *Service) resolveRate(ctx context.Context, tx platform.Tx, currency string, on platform.Date) (platform.Money, error) {
+	if currency == "" {
+		return platform.NewMoneyFromInt(1), nil
+	}
+	_, rate, err := s.eng.Currency().Rates().ConvertToBase(ctx, tx, currency, platform.NewMoneyFromInt(1), on)
+	if err != nil {
+		return platform.ZeroMoney(), fmt.Errorf("ar: resolve rate for %s on %s: %w", currency, on, err)
+	}
+	return rate, nil
 }

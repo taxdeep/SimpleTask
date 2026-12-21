@@ -1,0 +1,11 @@
+/* Static stylesheet entry (UI-PERF-013). Imported before legacy styles.css in
+   main.tsx so legacy pages remain pixel-identical during migration. */
+@import './tokens.css';
+@import './base.css';
+@import './ui-tooltip.css';
+@import './ui-button.css';
+@import './ui-iconbutton.css';
+@import './ui-field.css';
+@import './ui-input.css';
+@import './ui-checkbox.css';
+@import './ui-segmented.css';

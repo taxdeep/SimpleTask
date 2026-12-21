@@ -3,12 +3,15 @@
 package ar
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"citus/core/platform"
+	"citus/modules/accounting/bizdoc"
 	"citus/modules/accounting/settle"
 )
 
@@ -28,11 +31,29 @@ func (s *Server) Register(r chi.Router) {
 	r.Route("/api/c/{companyID}/ar", func(r chi.Router) {
 		r.Post("/invoices", s.postInvoice)
 		r.Get("/invoices", s.listInvoices)
+		r.Get("/invoices/{id}", s.getInvoice)
 		r.Post("/receipts", s.postReceipt)
 		r.Get("/receipts", s.listReceipts)
-		// Allocation (核销): GET /allocations, POST /receipts/{id}/allocations,
+		r.Get("/receipts/{id}", s.getReceipt)
+		r.Get("/next-number", s.nextNumber)
+		r.Get("/customers", s.listCustomers)
+		r.Get("/customers/{id}/summary", s.customerSummary)
+		r.Post("/credits", s.postCredit)
+		r.Get("/credits", s.listCredits)
+		r.Get("/credits/{id}", s.getCredit)
+		// Void (BL-01 §2.5) and the gl entries of a document (§2.10).
+		r.Post("/invoices/{id}/void", s.voidHandler(s.svc.VoidInvoice))
+		r.Post("/receipts/{id}/void", s.voidHandler(s.svc.VoidReceipt))
+		r.Post("/credits/{id}/void", s.voidHandler(s.svc.VoidCredit))
+		r.Get("/invoices/{id}/gl", s.glHandler("ar.invoices"))
+		r.Get("/receipts/{id}/gl", s.glHandler("ar.payments"))
+		r.Get("/credits/{id}/gl", s.glHandler("ar.credits"))
+		r.Get("/settings", s.settings)
+		r.Put("/settings", s.settings)
+		// Allocation (核销): GET /allocations?payment_id|credit_id|doc_id,
+		// POST /receipts/{id}/allocations, POST /credits/{id}/allocations,
 		// DELETE /allocations/{id}.
-		settle.Mount(r, s.db, Settle, "receipts")
+		settle.Mount(r, s.db, Settle, "receipts", creditSource)
 	})
 }
 
@@ -49,43 +70,33 @@ type InvoiceListItem struct {
 	Total       string `json:"total"`
 	AmountPaid  string `json:"amount_paid"`
 	Balance     string `json:"balance"`
+	Reference   string `json:"reference"`
+	Memo        string `json:"memo"`
 }
 
-func (s *Server) listInvoices(w http.ResponseWriter, req *http.Request) {
-	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
-	out := make([]InvoiceListItem, 0)
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
-		rows, err := tx.QueryContext(req.Context(), `
-			SELECT i.id::text, i.invoice_no, COALESCE(i.contact_id::text,''), COALESCE(p.name,''), i.currency,
-			       i.issue_date::text, COALESCE(i.due_date::text,''),
-			       `+settle.DisplayStatusSQL("i")+`, i.total::text, i.amount_paid::text
-			FROM ar.invoices i
-			LEFT JOIN parties.parties p ON p.id = i.contact_id
-			WHERE i.company_id = $1
-			ORDER BY i.issue_date DESC, i.invoice_no DESC`, string(companyID))
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var it InvoiceListItem
-			var total, paid string
-			if err := rows.Scan(&it.ID, &it.InvoiceNo, &it.ContactID, &it.ContactName, &it.Currency,
-				&it.IssueDate, &it.DueDate, &it.Status, &total, &paid); err != nil {
-				return err
-			}
-			it.Total = total
-			it.AmountPaid = paid
-			it.Balance = balanceOf(total, paid)
-			out = append(out, it)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "ar.list_failed", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+// invoiceList is the AR invoice list (BL-01 §2.1).
+var invoiceList = bizdoc.Spec{
+	From: "ar.invoices d LEFT JOIN parties.parties p ON p.id = d.contact_id",
+	Select: `d.id::text, d.invoice_no, COALESCE(d.contact_id::text,''), COALESCE(p.name,''), d.currency,
+	         d.issue_date::text, COALESCE(d.due_date::text,''), ` + settle.DisplayStatusSQL("d") + `,
+	         d.total::text, d.amount_paid::text, d.reference, d.memo`,
+	ID: "d.invoice_no", Date: "d.issue_date", Due: "d.due_date", Party: "d.contact_id", Currency: "d.currency",
+	Total: "d.total", Balance: "(d.total - d.amount_paid)", Status: settle.DisplayStatusSQL("d"),
+	Search: []string{"d.invoice_no", "p.name", "d.memo", "d.reference"},
+	Sorts: map[string]string{"date": "d.issue_date", "number": "d.invoice_no", "due": "d.due_date",
+		"total": "d.total", "balance": "(d.total - d.amount_paid)", "party": "lower(p.name)"},
+	SortDef:   "-date",
+	Statuses:  []string{"posted", "partial", "paid", "void"},
+	Derived:   map[string]string{"overdue": "d.status <> 'void' AND d.due_date < current_date AND d.total > d.amount_paid"},
+	VoidValue: "void",
+}
+
+func scanInvoice(rows *sql.Rows) (InvoiceListItem, error) {
+	var it InvoiceListItem
+	err := rows.Scan(&it.ID, &it.InvoiceNo, &it.ContactID, &it.ContactName, &it.Currency,
+		&it.IssueDate, &it.DueDate, &it.Status, &it.Total, &it.AmountPaid, &it.Reference, &it.Memo)
+	it.Balance = balanceOf(it.Total, it.AmountPaid)
+	return it, err
 }
 
 // ReceiptListItem is one row of the AR receipt list.
@@ -102,41 +113,105 @@ type ReceiptListItem struct {
 	// left as unapplied cash (customer credit).
 	Allocated   string `json:"allocated"`
 	Unallocated string `json:"unallocated"`
+	AccountCode string `json:"account_code"`
+	Reference   string `json:"reference"`
+	Method      string `json:"method"`
+	Memo        string `json:"memo"`
+}
+
+// receiptList is the AR receipt list (BL-01 §2.1). Its balance is the
+// unallocated amount.
+var receiptList = bizdoc.Spec{
+	From: `ar.payments d LEFT JOIN parties.parties p ON p.id = d.contact_id
+	       LEFT JOIN LATERAL (SELECT COALESCE(sum(amount), 0) AS amt FROM ar.payment_allocations
+	                          WHERE payment_id = d.id) al ON true`,
+	Select: `d.id::text, d.payment_no, COALESCE(d.contact_id::text,''), COALESCE(p.name,''), d.currency,
+	         d.payment_date::text, d.status, d.amount::text, al.amt::text, (d.amount - al.amt)::text,
+	         d.account_code, d.reference, d.method, d.memo`,
+	ID: "d.payment_no", Date: "d.payment_date", Party: "d.contact_id", Currency: "d.currency",
+	Total: "d.amount", Balance: "(d.amount - al.amt)", Status: "d.status",
+	Search: []string{"d.payment_no", "p.name", "d.memo", "d.reference"},
+	Sorts: map[string]string{"date": "d.payment_date", "number": "d.payment_no", "total": "d.amount",
+		"balance": "(d.amount - al.amt)", "party": "lower(p.name)"},
+	SortDef:  "-date",
+	Statuses: []string{"posted", "void"},
+	Derived: map[string]string{
+		"unallocated": "d.status <> 'void' AND d.amount > al.amt",
+		"allocated":   "d.status <> 'void' AND d.amount = al.amt",
+	},
+	VoidValue: "void",
+}
+
+func scanReceipt(rows *sql.Rows) (ReceiptListItem, error) {
+	var it ReceiptListItem
+	err := rows.Scan(&it.ID, &it.PaymentNo, &it.ContactID, &it.ContactName, &it.Currency,
+		&it.PaymentDate, &it.Status, &it.Amount, &it.Allocated, &it.Unallocated,
+		&it.AccountCode, &it.Reference, &it.Method, &it.Memo)
+	return it, err
+}
+
+func (s *Server) listInvoices(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeList(w, req, s.db, "ar", Settle, invoiceList, scanInvoice)
 }
 
 func (s *Server) listReceipts(w http.ResponseWriter, req *http.Request) {
-	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
-	out := make([]ReceiptListItem, 0)
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
-		rows, err := tx.QueryContext(req.Context(), `
-			SELECT p.id::text, p.payment_no, COALESCE(p.contact_id::text,''), COALESCE(pt.name,''), p.currency,
-			       p.payment_date::text, p.status, p.amount::text,
-			       COALESCE(a.allocated, 0)::text, (p.amount - COALESCE(a.allocated, 0))::text
-			FROM ar.payments p
-			LEFT JOIN parties.parties pt ON pt.id = p.contact_id
-			LEFT JOIN LATERAL (SELECT sum(amount) AS allocated FROM ar.payment_allocations
-			                   WHERE payment_id = p.id) a ON true
-			WHERE p.company_id = $1
-			ORDER BY p.payment_date DESC, p.payment_no DESC`, string(companyID))
+	bizdoc.ServeList(w, req, s.db, "ar", Settle, receiptList, scanReceipt)
+}
+
+// invoiceDetail is the AR invoice for the detail view (BL-01 §2.2).
+var invoiceDetail = bizdoc.DocSpec{
+	Docs: "ar.invoices", Lines: "ar.invoice_lines", LineFK: "invoice_id", Taxes: "ar.invoice_taxes",
+	NumberCol: "invoice_no", PartyCol: "contact_id", DateCol: "issue_date", RefCol: "reference",
+	NumberKey: "invoice_no", PartyKey: "contact_id", PartyName: "contact_name", DateKey: "issue_date", RefKey: "reference",
+}
+
+func (s *Server) getInvoice(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeDoc(w, req, s.db, "ar", Settle, func(ctx context.Context, tx platform.Tx, id string) (map[string]any, error) {
+		out, err := bizdoc.DocDetail(ctx, tx, invoiceDetail, settle.DisplayStatusSQL("d"), id)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var it ReceiptListItem
-			if err := rows.Scan(&it.ID, &it.PaymentNo, &it.ContactID, &it.ContactName, &it.Currency,
-				&it.PaymentDate, &it.Status, &it.Amount, &it.Allocated, &it.Unallocated); err != nil {
-				return err
-			}
-			out = append(out, it)
-		}
-		return rows.Err()
+		out["allocations"], err = settle.ListForDoc(ctx, tx, allocSources, id)
+		return out, err
 	})
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "ar.list_failed", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+}
+
+var receiptDetail = bizdoc.PaymentSpec{
+	Payments: "ar.payments", Allocs: "ar.payment_allocations", PartyCol: "contact_id",
+	PartyKey: "contact_id", PartyName: "contact_name",
+}
+
+func (s *Server) getReceipt(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeDoc(w, req, s.db, "ar", Settle, func(ctx context.Context, tx platform.Tx, id string) (map[string]any, error) {
+		out, err := bizdoc.PaymentDetail(ctx, tx, receiptDetail, id)
+		if err != nil {
+			return nil, err
+		}
+		out["allocations"], err = settle.List(ctx, tx, Settle, id, "")
+		return out, err
+	})
+}
+
+func (s *Server) nextNumber(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeNextNumber(w, req, s.db, "ar", Settle, Numbers)
+}
+
+// customers is AR's side of the parties (BL-01 §2.8).
+var customers = bizdoc.PartySpec{
+	Types: []string{"customer", "both"},
+	Docs:  "ar.invoices", DocParty: "contact_id", DocNo: "invoice_no", DocDate: "issue_date",
+	Payments: "ar.payments", PayParty: "contact_id", Allocs: "ar.payment_allocations",
+	Credits: "ar.credits", CreditParty: "contact_id", CreditAllocs: "ar.credit_allocations",
+}
+
+// listCustomers: GET /customers — customers with balance and overdue.
+func (s *Server) listCustomers(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeParties(w, req, s.db, "ar", Settle, customers)
+}
+
+// customerSummary: GET /customers/{id}/summary?as_of=.
+func (s *Server) customerSummary(w http.ResponseWriter, req *http.Request) {
+	bizdoc.ServeSummary(w, req, s.db, "ar", Settle, customers)
 }
 
 func balanceOf(total, paid string) string {
@@ -154,6 +229,8 @@ type lineJSON struct {
 	Qty         string `json:"qty"`
 	UnitPrice   string `json:"unit_price"`
 	TaxCodeID   string `json:"tax_code_id"`
+	// SourceLineID is the converted-from document line (optional).
+	SourceLineID string `json:"source_line_id"`
 }
 
 type invoiceJSON struct {
@@ -164,6 +241,11 @@ type invoiceJSON struct {
 	DueDate   string     `json:"due_date"`
 	IdemKey   string     `json:"idempotency_key"`
 	Lines     []lineJSON `json:"lines"`
+	// Optional (BL-01 §2.1); old callers omit them.
+	Reference  string `json:"reference"`
+	Memo       string `json:"memo"`
+	SourceType string `json:"source_type"`
+	SourceID   string `json:"source_id"`
 }
 
 func (s *Server) postInvoice(w http.ResponseWriter, req *http.Request) {
@@ -181,6 +263,8 @@ func (s *Server) postInvoice(w http.ResponseWriter, req *http.Request) {
 			Qty:         mustMoney(l.Qty),
 			UnitPrice:   mustMoney(l.UnitPrice),
 			TaxCodeID:   l.TaxCodeID,
+
+			SourceLineID: l.SourceLineID,
 		})
 	}
 	var out Invoice
@@ -194,10 +278,19 @@ func (s *Server) postInvoice(w http.ResponseWriter, req *http.Request) {
 			DueDate:   platform.Date(body.DueDate),
 			IdemKey:   body.IdemKey,
 			Lines:     lines,
+
+			Reference:  body.Reference,
+			Memo:       body.Memo,
+			SourceType: body.SourceType,
+			SourceID:   body.SourceID,
 		})
 		return err
 	})
 	if err != nil {
+		if status, code, msg, ok := bizdoc.HTTPError("ar", err); ok {
+			writeErr(w, status, code, msg)
+			return
+		}
 		writeErr(w, http.StatusUnprocessableEntity, "ar.post_failed", err.Error())
 		return
 	}
@@ -216,6 +309,18 @@ type receiptJSON struct {
 		Amount string `json:"amount"`
 	} `json:"allocations"`
 	IdemKey string `json:"idempotency_key"`
+	// CreditApplications apply credit notes to invoices in the same
+	// transaction (BL-01 §2.9); with amount 0 nothing else happens.
+	CreditApplications []struct {
+		CreditID string `json:"credit_id"`
+		DocID    string `json:"doc_id"`
+		Amount   string `json:"amount"`
+	} `json:"credit_applications"`
+	// Optional (BL-01 §2.9): account_code defaults to the settings' bank account (1000).
+	AccountCode string `json:"account_code"`
+	Reference   string `json:"reference"`
+	Method      string `json:"method"`
+	Memo        string `json:"memo"`
 }
 
 func (s *Server) postReceipt(w http.ResponseWriter, req *http.Request) {
@@ -234,6 +339,18 @@ func (s *Server) postReceipt(w http.ResponseWriter, req *http.Request) {
 		}
 		allocs = append(allocs, settle.Item{DocID: a.DocID, Amount: m})
 	}
+	apps := make([]CreditApplication, 0, len(body.CreditApplications))
+	for _, a := range body.CreditApplications {
+		m, ok := platform.NewMoneyFromString(a.Amount)
+		if !ok {
+			writeErr(w, http.StatusUnprocessableEntity, "ar.alloc.bad_amount", "invalid credit application amount "+a.Amount)
+			return
+		}
+		apps = append(apps, CreditApplication{CreditID: a.CreditID, DocID: a.DocID, Amount: m})
+	}
+	if body.Amount == "" && len(apps) > 0 {
+		body.Amount = "0"
+	}
 	var out Payment
 	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var err error
@@ -246,10 +363,20 @@ func (s *Server) postReceipt(w http.ResponseWriter, req *http.Request) {
 			InvoiceID:   body.InvoiceID,
 			Allocations: allocs,
 			IdemKey:     body.IdemKey,
+			AccountCode: body.AccountCode,
+			Reference:   body.Reference,
+			Method:      body.Method,
+			Memo:        body.Memo,
+
+			CreditApplications: apps,
 		})
 		return err
 	})
 	if err != nil {
+		if status, code, msg, ok := bizdoc.HTTPError("ar", err); ok {
+			writeErr(w, status, code, msg)
+			return
+		}
 		if _, ok := settle.AsError(err); ok {
 			status, code, msg := settle.HTTPError(Settle, err)
 			writeErr(w, status, code, msg)

@@ -1,0 +1,183 @@
+/* C-BUTTON — components/01-buttons.md. Only token values (UI-TOKEN-001). */
+
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  height: var(--control-h);
+  padding: 0 var(--button-px);
+  min-width: 64px;
+  font-family: var(--font-family);
+  font-size: var(--text-base);
+  line-height: 20px;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.ui-btn--sm {
+  height: var(--control-h-sm);
+  padding: 0 var(--space-2);
+  min-width: 0;
+}
+
+.ui-btn svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: none;
+}
+
+.ui-btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* UI-KEY-036: focus ring shows on mouse click too, not only :focus-visible. */
+.ui-btn:focus {
+  outline: var(--focus-width) solid var(--color-focus-ring);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+.ui-btn--primary:focus,
+.ui-btn--danger:focus {
+  outline-offset: 1px;
+}
+
+.ui-btn:disabled,
+.ui-btn.is-loading {
+  cursor: not-allowed;
+}
+
+/* Loading: keep label and width; rotate the leading icon. */
+.ui-btn.is-loading svg {
+  animation: ui-btn-spin 1s linear infinite;
+}
+
+@keyframes ui-btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── variant × state colour table ──────────────────────────────────────── */
+
+.ui-btn--primary {
+  min-width: 88px;
+  color: var(--color-text-on-primary);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  font-weight: var(--font-weight-semibold);
+}
+.ui-btn--primary:hover:not(:disabled):not(.is-loading) {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+.ui-btn--primary:active:not(:disabled):not(.is-loading) {
+  background: var(--color-primary-active);
+  border-color: var(--color-primary-active);
+}
+.ui-btn--primary:disabled {
+  color: var(--color-text-disabled);
+  background: var(--n-200);
+  border-color: var(--n-200);
+}
+
+.ui-btn--secondary {
+  color: var(--color-text);
+  background: var(--color-surface);
+  border-color: var(--color-border-strong);
+  font-weight: var(--font-weight-regular);
+}
+.ui-btn--secondary:hover:not(:disabled):not(.is-loading) {
+  background: var(--color-hover);
+}
+.ui-btn--secondary:active:not(:disabled):not(.is-loading) {
+  background: var(--n-100);
+}
+.ui-btn--secondary:disabled {
+  color: var(--color-text-disabled);
+  background: var(--color-surface-alt);
+  border-color: var(--color-border);
+}
+
+.ui-btn--ghost {
+  color: var(--color-text);
+  background: transparent;
+  border-color: transparent;
+  font-weight: var(--font-weight-regular);
+}
+.ui-btn--ghost:hover:not(:disabled):not(.is-loading) {
+  background: var(--n-100);
+}
+.ui-btn--ghost:active:not(:disabled):not(.is-loading) {
+  background: var(--n-200);
+}
+.ui-btn--ghost:disabled {
+  color: var(--color-text-disabled);
+  background: transparent;
+  border-color: transparent;
+}
+
+.ui-btn--danger {
+  min-width: 88px;
+  color: var(--n-0);
+  background: var(--color-error-solid);
+  border-color: var(--color-error-solid);
+  font-weight: var(--font-weight-semibold);
+}
+.ui-btn--danger:hover:not(:disabled):not(.is-loading) {
+  background: var(--color-error);
+  border-color: var(--color-error);
+}
+.ui-btn--danger:active:not(:disabled):not(.is-loading) {
+  background: var(--color-error);
+  border-color: var(--color-error);
+}
+.ui-btn--danger:disabled {
+  color: var(--color-text-disabled);
+  background: var(--n-200);
+  border-color: var(--n-200);
+}
+
+.ui-btn--danger-ghost {
+  color: var(--color-error);
+  background: transparent;
+  border-color: transparent;
+  font-weight: var(--font-weight-regular);
+}
+.ui-btn--danger-ghost:hover:not(:disabled):not(.is-loading) {
+  background: var(--color-error-bg);
+}
+.ui-btn--danger-ghost:active:not(:disabled):not(.is-loading) {
+  background: var(--color-error-border);
+}
+.ui-btn--danger-ghost:disabled {
+  color: var(--color-text-disabled);
+  background: transparent;
+  border-color: transparent;
+}
+
+.ui-btn--link {
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  color: var(--color-primary);
+  background: transparent;
+  border: 0;
+  font-weight: var(--font-weight-regular);
+}
+.ui-btn--link:hover:not(:disabled):not(.is-loading) {
+  color: var(--color-primary-hover);
+  text-decoration: underline;
+}
+.ui-btn--link:active:not(:disabled):not(.is-loading) {
+  color: var(--color-primary-hover);
+  text-decoration: underline;
+}
+.ui-btn--link:disabled {
+  color: var(--color-text-disabled);
+}

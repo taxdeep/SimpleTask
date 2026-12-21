@@ -41,6 +41,24 @@ type Spec struct {
 	DocDate  string // document date column
 	Allocs   string // e.g. ar.payment_allocations
 	DocFK    string // allocation column referencing the document
+
+	// The allocating side defaults to a receipt / payment table; a credit
+	// note is allocated the same way with these set (empty = default).
+	PayNo     string // number column, default payment_no
+	PayAmount string // amount column, default amount
+	PayFK     string // allocation column referencing it, default payment_id
+	Kind      string // reported in Allocation.Kind, e.g. receipt, credit
+}
+
+func (s Spec) payNo() string     { return or(s.PayNo, "payment_no") }
+func (s Spec) payAmount() string { return or(s.PayAmount, "amount") }
+func (s Spec) payFK() string     { return or(s.PayFK, "payment_id") }
+
+func or(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
 }
 
 // Item is one requested allocation.
@@ -51,7 +69,10 @@ type Item struct {
 
 // Allocation is a stored allocation, with both documents' numbers.
 type Allocation struct {
-	ID        string `json:"id"`
+	ID string `json:"id"`
+	// Kind is the allocating document type (receipt, payment, credit,
+	// vcredit); PaymentID / PaymentNo identify it whatever its kind.
+	Kind      string `json:"kind"`
 	PaymentID string `json:"payment_id"`
 	PaymentNo string `json:"payment_no"`
 	DocID     string `json:"doc_id"`
@@ -117,10 +138,10 @@ func lockPayment(ctx context.Context, tx platform.Tx, s Spec, id string) (paymen
 	var p payment
 	var amount, allocated string
 	err := tx.QueryRowContext(ctx, fmt.Sprintf(`
-		SELECT p.payment_no, p.status, p.currency, COALESCE(p.%[2]s::text,''), p.amount::text,
-		       (SELECT COALESCE(sum(a.amount),0)::text FROM %[3]s a WHERE a.payment_id = p.id)
+		SELECT p.%[4]s, p.status, p.currency, COALESCE(p.%[2]s::text,''), p.%[5]s::text,
+		       (SELECT COALESCE(sum(a.amount),0)::text FROM %[3]s a WHERE a.%[6]s = p.id)
 		FROM %[1]s p WHERE p.id = $1::uuid
-		FOR UPDATE OF p`, s.Payments, s.PayParty, s.Allocs), id).
+		FOR UPDATE OF p`, s.Payments, s.PayParty, s.Allocs, s.payNo(), s.payAmount(), s.payFK()), id).
 		Scan(&p.no, &p.status, &p.currency, &p.party, &amount, &allocated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return payment{}, fail("payment_not_found", "payment %s not found", id)
@@ -233,10 +254,10 @@ func Allocate(ctx context.Context, tx platform.Tx, s Spec, paymentID string, ite
 			return fail("exceeds_balance", "%s has %s open; cannot allocate %s", d.no, d.balance(), amt)
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
-			INSERT INTO %[1]s AS a (company_id, payment_id, %[2]s, amount, created_by)
+			INSERT INTO %[1]s AS a (company_id, %[3]s, %[2]s, amount, created_by)
 			VALUES ($1, $2::uuid, $3::uuid, $4, NULLIF($5,'')::uuid)
-			ON CONFLICT (payment_id, %[2]s) DO UPDATE SET amount = a.amount + EXCLUDED.amount`,
-			s.Allocs, s.DocFK),
+			ON CONFLICT (%[3]s, %[2]s) DO UPDATE SET amount = a.amount + EXCLUDED.amount`,
+			s.Allocs, s.DocFK, s.payFK()),
 			string(tx.CompanyID()), paymentID, id, amt.String(), string(tx.UserID())); err != nil {
 			return fmt.Errorf("settle: insert allocation: %w", err)
 		}
@@ -274,7 +295,7 @@ func Unallocate(ctx context.Context, tx platform.Tx, s Spec, allocationID string
 	}
 	var paymentID, docID string
 	err := tx.QueryRowContext(ctx, fmt.Sprintf(
-		`SELECT payment_id::text, %s::text FROM %s WHERE id = $1::uuid`, s.DocFK, s.Allocs),
+		`SELECT %s::text, %s::text FROM %s WHERE id = $1::uuid`, s.payFK(), s.DocFK, s.Allocs),
 		allocationID).Scan(&paymentID, &docID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fail("not_found", "allocation %s not found", allocationID)
@@ -312,7 +333,7 @@ func Unallocate(ctx context.Context, tx platform.Tx, s Spec, allocationID string
 // ids is set), oldest first.
 func List(ctx context.Context, tx platform.Tx, s Spec, paymentID, docID string) ([]Allocation, error) {
 	out := make([]Allocation, 0)
-	col, id := "a.payment_id", paymentID
+	col, id := "a."+s.payFK(), paymentID
 	if paymentID == "" {
 		col, id = "a."+s.DocFK, docID
 	}
@@ -320,20 +341,20 @@ func List(ctx context.Context, tx platform.Tx, s Spec, paymentID, docID string) 
 		return out, nil
 	}
 	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
-		SELECT a.id::text, a.payment_id::text, p.payment_no, d.id::text, d.%[4]s,
+		SELECT a.id::text, a.%[8]s::text, p.%[9]s, d.id::text, d.%[4]s,
 		       d.%[5]s::text, a.amount::text, a.created_at::text
 		FROM %[1]s a
-		JOIN %[2]s p ON p.id = a.payment_id
+		JOIN %[2]s p ON p.id = a.%[8]s
 		JOIN %[3]s d ON d.id = a.%[6]s
 		WHERE %[7]s = $1::uuid
 		ORDER BY a.created_at, d.%[4]s`,
-		s.Allocs, s.Payments, s.Docs, s.DocNo, s.DocDate, s.DocFK, col), id)
+		s.Allocs, s.Payments, s.Docs, s.DocNo, s.DocDate, s.DocFK, col, s.payFK(), s.payNo()), id)
 	if err != nil {
 		return nil, fmt.Errorf("settle: list allocations: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var a Allocation
+		a := Allocation{Kind: s.Kind}
 		if err := rows.Scan(&a.ID, &a.PaymentID, &a.PaymentNo, &a.DocID, &a.DocNo,
 			&a.DocDate, &a.Amount, &a.CreatedAt); err != nil {
 			return nil, err

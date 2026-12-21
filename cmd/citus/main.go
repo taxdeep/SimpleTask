@@ -41,6 +41,7 @@ import (
 	"citus/modules/accounting/ap"
 	"citus/modules/accounting/ar"
 	"citus/modules/accounting/bank"
+	"citus/modules/accounting/fx"
 	"citus/modules/accounting/reporting"
 	"citus/modules/accounting/tax"
 	tax_store "citus/modules/accounting/tax/store"
@@ -89,7 +90,12 @@ func main() {
 	auditSvc := audit.NewService(platStore)
 	identitySvc := identity.NewService(identity_store.New(), 7*24*3600)
 	tenancySvc := tenancy.NewService(tenancy_store.New())
-	currencySvc := currency.NewService(currency_store.New())
+	// The fx module is the engine's RateSource: it backfills missing exchange
+	// rates from the ECB on demand. It is injected into BOTH the currency
+	// service (so ConvertToBase can fetch on a miss) and the engine (so
+	// Engine.RateSource() resolves for any other consumer).
+	fxSvc := fx.NewService()
+	currencySvc := currency.NewService(currency_store.New(), currency.WithRateSource(fxSvc))
 
 	// gl poster: a real, pgx-backed store drives the posting path. The same
 	// store also serves report queries (trial balance).
@@ -105,13 +111,14 @@ func main() {
 		engine.WithOutbox(outboxSvc),
 		engine.WithCurrency(currencySvc),
 		engine.WithTax(taxCalc),
+		engine.WithRateSource(fxSvc),
 	)
 
-	// Register functional modules: reporting, ar, ap, tax, parties, bank
+	// Register functional modules: reporting, ar, ap, tax, parties, bank, fx
 	// (accounting) and payroll. The engine refuses to start if a required
 	// extension point is missing.
 	if err := eng.Use(reporting.Module(), ar.Module(), ap.Module(), tax.Module(),
-		parties.Module(), bank.Module(), payroll.Module()); err != nil {
+		parties.Module(), bank.Module(), fx.Module(), payroll.Module()); err != nil {
 		log.Fatalf("register modules: %v", err)
 	}
 	if err := eng.Start(); err != nil {

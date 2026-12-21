@@ -39,10 +39,24 @@ type Rates interface {
 	// must refuse to post on ErrRateMissing — never default to 1 (ADR 2.10).
 	Lookup(ctx context.Context, tx platform.Tx, foreign string, typ RateType, on platform.Date) (Rate, error)
 
+	// LookupOrFetch behaves like Lookup but, when no local rate exists and an
+	// external rate source is wired, fetches from that source, records the
+	// returned rates, and looks up again. This is the single "use a rate,
+	// fetch it if missing" entry point a posting path should call (ADR D15).
+	LookupOrFetch(ctx context.Context, tx platform.Tx, foreign string, typ RateType, on platform.Date) (Rate, error)
+
 	// Record appends a new rate row. Rates are append-only: corrections
 	// insert a row with a later recorded_at rather than editing the old row,
 	// so any historical point can be reproduced (ADR 2.10).
 	Record(ctx context.Context, tx platform.Tx, r Rate) error
+
+	// ConvertToBase converts an amount in foreign currency to the company's
+	// base currency using the previous day's closing rate (fetching it first if
+	// missing), and returns the rounded base amount plus the rate used. When
+	// foreign is the base currency itself, it returns the amount unchanged and
+	// rate 1. This is the single helper a posting path should use to turn a
+	// foreign-currency line into its base-currency amount (ADR 2.10).
+	ConvertToBase(ctx context.Context, tx platform.Tx, foreign string, amount platform.Money, on platform.Date) (baseAmount platform.Money, rate platform.Money, err error)
 }
 
 // Convert converts an amount from foreign currency to base currency at the
