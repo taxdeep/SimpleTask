@@ -22,16 +22,22 @@ import (
 type Store interface {
 	// AccountByCode returns an account by code within the transaction's company.
 	AccountByCode(ctx context.Context, tx platform.Tx, code string) (glapi.Account, error)
-	// PeriodForDate returns the open period containing the date.
+	// PeriodForDate returns the period containing the date, holding a share
+	// lock on its row until the transaction ends, so a month-end close or a
+	// status change waits for the posting (and the posting sees the result).
 	PeriodForDate(ctx context.Context, tx platform.Tx, date platform.Date) (glapi.Period, error)
+	// LockPeriod loads one period and locks its row for update.
+	LockPeriod(ctx context.Context, tx platform.Tx, periodID string) (glapi.PeriodInfo, error)
+	// LockFiscalYear locks every period row of a fiscal year for update.
+	LockFiscalYear(ctx context.Context, tx platform.Tx, fiscalYear int) error
+	// EntryIDByIdempotencyKey returns the posted entry that used the key.
+	EntryIDByIdempotencyKey(ctx context.Context, tx platform.Tx, key string) (string, error)
 	// NextEntryNo atomically increments the counter for (company, fiscal year).
 	NextEntryNo(ctx context.Context, tx platform.Tx, fiscalYear int) (int, error)
 	// InsertEntry persists the header and lines, returns the entry id.
 	InsertEntry(ctx context.Context, tx platform.Tx, e StoredEntry) (string, error)
 	// UpdateBalances applies debit/credit deltas to gl.balances in the same tx.
 	UpdateBalances(ctx context.Context, tx platform.Tx, deltas []BalanceDelta) error
-	// IdempotencyKeyUsed checks whether the key already has a posted entry.
-	IdempotencyKeyUsed(ctx context.Context, tx platform.Tx, key string) (bool, error)
 	// EntryByID loads a posted entry with its lines, for reversal.
 	EntryByID(ctx context.Context, tx platform.Tx, entryID string) (StoredEntry, error)
 	// ReversesExists checks whether an entry already has a reversal.
@@ -105,16 +111,20 @@ func NewService(store Store) *Service { return &Service{store: store} }
 // comes from tx.CompanyID(); it is never a parameter (ADR 4.3).
 func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostRequest) (glapi.PostedEntry, error) {
 	// Idempotency: a key that already produced a posted entry is a replay.
+	// The same request again returns the original entry; a different request
+	// under the same key is refused.
 	if req.IdempotencyKey != "" {
-		used, err := s.store.IdempotencyKeyUsed(ctx, tx, req.IdempotencyKey)
-		if err != nil {
+		if prev, ok, err := s.replay(ctx, tx, req.IdempotencyKey); err != nil {
 			return glapi.PostedEntry{}, err
-		}
-		if used {
-			// Same key + same content returns the original; different content is
-			// rejected by the unique index. For the skeleton we return the error;
-			// a fuller impl would fetch and compare.
-			return glapi.PostedEntry{}, errors.New("gl: idempotency key already used")
+		} else if ok {
+			same, err := s.samePost(ctx, tx, prev, req)
+			if err != nil {
+				return glapi.PostedEntry{}, err
+			}
+			if !same {
+				return glapi.PostedEntry{}, idemConflict(req.IdempotencyKey)
+			}
+			return glapi.PostedEntry{EntryID: prev.id, EntryNo: strconv.Itoa(prev.EntryNo)}, nil
 		}
 	}
 
@@ -143,25 +153,27 @@ func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostReques
 	// Resolve period (its status is checked by the DB trigger too).
 	period, err := s.store.PeriodForDate(ctx, tx, req.EntryDate)
 	if err != nil {
-		return glapi.PostedEntry{}, err
+		return glapi.PostedEntry{}, noPeriod(err, req.EntryDate)
 	}
-	if period.Status != glapi.PeriodOpen {
-		return glapi.PostedEntry{}, errors.New("gl: period is not open for posting")
+	if err := postableIn(period.Status, req.EntryType); err != nil {
+		return glapi.PostedEntry{}, err
 	}
 
 	// Resolve accounts (postable + control account checks happen here and again
 	// in the DB).
 	accountIDs := make(map[string]string, len(req.Lines))
 	for _, l := range req.Lines {
-		acc, err := s.store.AccountByCode(ctx, tx, l.AccountCode)
+		acc, err := s.accountForLine(ctx, tx, l.AccountCode)
 		if err != nil {
 			return glapi.PostedEntry{}, err
 		}
 		if !acc.IsPostable {
-			return glapi.PostedEntry{}, errors.New("gl: account is not postable: " + l.AccountCode)
+			return glapi.PostedEntry{}, gl_domain.Refuse("gl.account_not_postable",
+				"gl: account is not postable: %s", l.AccountCode)
 		}
 		if acc.ControlModule != "" && acc.ControlModule != req.Source.Module {
-			return glapi.PostedEntry{}, errors.New("gl: control account owned by " + acc.ControlModule)
+			return glapi.PostedEntry{}, gl_domain.Refuse("gl.control_account",
+				"gl: account %s is a control account owned by %s", l.AccountCode, acc.ControlModule)
 		}
 		// Store the account's UUID so the line row references the real id.
 		accountIDs[l.AccountCode] = acc.ID
@@ -223,18 +235,150 @@ func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostReques
 	return glapi.PostedEntry{EntryID: entryID, EntryNo: strconv.Itoa(entryNo)}, nil
 }
 
+// postableIn applies the period rule (ADR 2.2), as the DB trigger does: an
+// open period takes any entry; a locked period (month-end done) takes only
+// adjusting entries, plus the closing entry of the year-end close, which
+// posts into the year's last period even when its month-end close already
+// locked it; a closed period takes nothing.
+func postableIn(status glapi.PeriodStatus, t glapi.EntryType) error {
+	switch status {
+	case glapi.PeriodOpen:
+		return nil
+	case glapi.PeriodLocked:
+		if t == glapi.EntryAdjusting || t == glapi.EntryClosing {
+			return nil
+		}
+		return gl_domain.Refuse("gl.period_locked", "gl: period is locked; only adjusting entries may be posted")
+	}
+	return gl_domain.Refuse("gl.period_closed", "gl: period is closed")
+}
+
+// accountForLine resolves an active account by code for a posting.
+func (s *Service) accountForLine(ctx context.Context, tx platform.Tx, code string) (glapi.Account, error) {
+	acc, err := s.store.AccountByCode(ctx, tx, code)
+	if err != nil && errors.Is(err, ErrNotFound) {
+		return acc, gl_domain.Refuse("gl.account_not_found", "gl: no active account %s", code)
+	}
+	return acc, err
+}
+
+// ErrNotFound is what the store returns for a missing row (gl_store.ErrNotFound
+// is this value).
+var ErrNotFound = errors.New("gl_store: not found")
+
+// noPeriod turns a missing period into a coded refusal.
+func noPeriod(err error, date platform.Date) error {
+	if errors.Is(err, ErrNotFound) {
+		return gl_domain.Refuse("gl.no_period", "gl: no accounting period contains %s", date)
+	}
+	return err
+}
+
+func idemConflict(key string) error {
+	return gl_domain.Refuse("gl.idempotency_conflict",
+		"gl: idempotency key %q was already used by a different entry", key)
+}
+
+// postedEntry is an entry loaded for an idempotent replay.
+type postedEntry struct {
+	StoredEntry
+	id string
+}
+
+// replay loads the posted entry that used an idempotency key, if any.
+func (s *Service) replay(ctx context.Context, tx platform.Tx, key string) (postedEntry, bool, error) {
+	id, err := s.store.EntryIDByIdempotencyKey(ctx, tx, key)
+	if errors.Is(err, ErrNotFound) {
+		return postedEntry{}, false, nil
+	}
+	if err != nil {
+		return postedEntry{}, false, err
+	}
+	e, err := s.store.EntryByID(ctx, tx, id)
+	if err != nil {
+		return postedEntry{}, false, err
+	}
+	return postedEntry{StoredEntry: e, id: id}, true, nil
+}
+
+// samePost reports whether a posted entry is what req would post: same
+// source, date, type and lines (in any order). The memo is not compared.
+func (s *Service) samePost(ctx context.Context, tx platform.Tx, prev postedEntry, req glapi.PostRequest) (bool, error) {
+	if prev.SourceModule != req.Source.Module || prev.SourceID != req.Source.ID ||
+		prev.EntryDate != req.EntryDate || prev.EntryType != req.EntryType ||
+		len(prev.Lines) != len(req.Lines) {
+		return false, nil
+	}
+	want := map[string]int{}
+	for _, l := range prev.Lines {
+		want[lineKey(l)]++
+	}
+	for _, l := range req.Lines {
+		acc, err := s.store.AccountByCode(ctx, tx, l.AccountCode)
+		if err != nil {
+			return false, nil
+		}
+		k := lineKey(StoredLine{AccountID: acc.ID, Debit: l.Debit, Credit: l.Credit, Currency: l.Currency,
+			Rate: l.Rate, BaseDebit: l.BaseDebit, BaseCredit: l.BaseCredit, ContactID: l.ContactID, TaxCodeID: l.TaxCodeID})
+		if want[k] == 0 {
+			return false, nil
+		}
+		want[k]--
+	}
+	return true, nil
+}
+
+func lineKey(l StoredLine) string {
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s|%s", l.AccountID, l.Debit, l.Credit, l.Currency,
+		l.Rate, l.BaseDebit, l.BaseCredit, l.ContactID, l.TaxCodeID)
+}
+
+// PostManual posts a journal entry typed in by a user (POST
+// /gl/journal-entries): the entry type must be one a user may choose, and the
+// base amounts are computed here from each line's rate in the company's base
+// currency; whatever base amounts the client sent are ignored.
+func (s *Service) PostManual(ctx context.Context, tx platform.Tx, req glapi.PostRequest) (glapi.PostedEntry, error) {
+	t, err := gl_domain.ManualEntryType(gl_domain.EntryType(req.EntryType))
+	if err != nil {
+		return glapi.PostedEntry{}, err
+	}
+	req.EntryType = glapi.EntryType(t)
+	base, err := s.store.BaseCurrency(ctx, tx)
+	if err != nil {
+		return glapi.PostedEntry{}, err
+	}
+	lines := make([]gl_domain.Line, len(req.Lines))
+	for i, l := range req.Lines {
+		lines[i] = gl_domain.Line{AccountCode: l.AccountCode, Debit: l.Debit, Credit: l.Credit,
+			Currency: l.Currency, Rate: l.Rate, ContactID: l.ContactID, TaxCodeID: l.TaxCodeID}
+	}
+	if err := gl_domain.PriceManualLines(lines, base); err != nil {
+		return glapi.PostedEntry{}, err
+	}
+	for i, l := range lines {
+		req.Lines[i].Currency, req.Lines[i].Rate = l.Currency, l.Rate
+		req.Lines[i].BaseDebit, req.Lines[i].BaseCredit = l.BaseDebit, l.BaseCredit
+	}
+	return s.Post(ctx, tx, req)
+}
+
 // Reverse posts a reversal entry that cancels the original (ADR 2.1 / D7).
 // The reversal is a brand-new entry of type 'reversal' whose reverses_id points
 // at the original; its lines are the original lines with debit/credit swapped.
 // It is posted into the open period containing req.ReverseDate.
 func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.ReverseRequest) (glapi.PostedEntry, error) {
+	// A replayed reversal (same key, same entry, same date) returns the
+	// original reversal; anything else under a used key is refused.
 	if req.IdempotencyKey != "" {
-		used, err := s.store.IdempotencyKeyUsed(ctx, tx, req.IdempotencyKey)
+		prev, ok, err := s.replay(ctx, tx, req.IdempotencyKey)
 		if err != nil {
 			return glapi.PostedEntry{}, err
 		}
-		if used {
-			return glapi.PostedEntry{}, errors.New("gl: idempotency key already used")
+		if ok {
+			if prev.ReversesID != req.EntryID || prev.EntryDate != req.ReverseDate {
+				return glapi.PostedEntry{}, idemConflict(req.IdempotencyKey)
+			}
+			return glapi.PostedEntry{EntryID: prev.id, EntryNo: strconv.Itoa(prev.EntryNo)}, nil
 		}
 	}
 
@@ -260,16 +404,17 @@ func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.Reverse
 		return glapi.PostedEntry{}, err
 	}
 	if already {
-		return glapi.PostedEntry{}, errors.New("gl: entry already reversed")
+		return glapi.PostedEntry{}, gl_domain.Refuse("gl.already_reversed", "gl: entry already reversed")
 	}
 
 	// The reversal goes into the open period containing the reverse date.
 	period, err := s.store.PeriodForDate(ctx, tx, req.ReverseDate)
 	if err != nil {
-		return glapi.PostedEntry{}, err
+		return glapi.PostedEntry{}, noPeriod(err, req.ReverseDate)
 	}
 	if period.Status != glapi.PeriodOpen {
-		return glapi.PostedEntry{}, errors.New("gl: reversal period is not open")
+		return glapi.PostedEntry{}, gl_domain.Refuse("gl.reverse_period_not_open",
+			"gl: the period of the reversal date %s is not open", req.ReverseDate)
 	}
 
 	// Swap debit/credit on every line. Base amounts swap too so the balance
@@ -329,7 +474,30 @@ func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.Reverse
 	return glapi.PostedEntry{EntryID: entryID, EntryNo: strconv.Itoa(entryNo)}, nil
 }
 
-var _ = context.Background
+// ReverseManual reverses an entry at a user's request (POST
+// /gl/journal-entries/{id}/reverse). Only entries typed in by hand may be
+// reversed this way: an entry a module posted (an invoice, a payment, a pay
+// run…) is undone in that module, which keeps its own records in step, and the
+// closing and reversal entries are the system's own. The reversal may not be
+// dated before the entry it reverses.
+func (s *Service) ReverseManual(ctx context.Context, tx platform.Tx, req glapi.ReverseRequest) (glapi.PostedEntry, error) {
+	orig, err := s.store.EntryByID(ctx, tx, req.EntryID)
+	if err != nil {
+		return glapi.PostedEntry{}, err
+	}
+	if err := gl_domain.ManuallyReversible(orig.SourceModule, gl_domain.EntryType(orig.EntryType)); err != nil {
+		return glapi.PostedEntry{}, err
+	}
+	if req.ReverseDate == "" {
+		return glapi.PostedEntry{}, gl_domain.Refuse("gl.bad_date", "gl: reverse_date is required")
+	}
+	if string(req.ReverseDate) < string(orig.EntryDate) {
+		return glapi.PostedEntry{}, gl_domain.Refuse("gl.reverse_before_entry",
+			"gl: the reversal date %s is before the entry date %s", req.ReverseDate, orig.EntryDate)
+	}
+	req.Source = glapi.SourceRef{}
+	return s.Reverse(ctx, tx, req)
+}
 
 // ── Period management ──────────────────────────────────────────────────────
 
@@ -352,6 +520,12 @@ func (s *Service) SetPeriodStatus(ctx context.Context, tx platform.Tx, periodID 
 // Repeating the close for a year whose income/expense already balance is a
 // no-op: no lines, no entry.
 func (s *Service) YearEndClose(ctx context.Context, tx platform.Tx, fiscalYear int) (glapi.PostedEntry, error) {
+	// Lock the year's periods first: postings into them (which share-lock
+	// their period) finish before the totals are read, and none can slip in
+	// between the closing entry and the closing of the periods.
+	if err := s.store.LockFiscalYear(ctx, tx, fiscalYear); err != nil {
+		return glapi.PostedEntry{}, err
+	}
 	last, err := s.store.LastPeriod(ctx, tx, fiscalYear)
 	if err != nil {
 		return glapi.PostedEntry{}, errors.New("gl: no periods for fiscal year")
@@ -477,12 +651,15 @@ func buildClosingLines(data glapi.YearEndData, base, targetCode string) []glapi.
 // must still be open. A period whose P&L already nets to zero is locked with
 // no closing entry, so the operation is idempotent in effect.
 func (s *Service) MonthlyClose(ctx context.Context, tx platform.Tx, periodID string) (glapi.PostedEntry, error) {
-	per, err := s.store.PeriodByID(ctx, tx, periodID)
+	// Lock the period row first: postings into it (which share-lock it) finish
+	// before its P&L is read, and later ones wait and then find it locked, so
+	// nothing posts between the closing entry and the lock.
+	per, err := s.store.LockPeriod(ctx, tx, periodID)
 	if err != nil {
 		return glapi.PostedEntry{}, err
 	}
 	if per.Status != glapi.PeriodOpen {
-		return glapi.PostedEntry{}, errors.New("gl: monthly close requires an open period")
+		return glapi.PostedEntry{}, gl_domain.Refuse("gl.period_not_open", "gl: monthly close requires an open period")
 	}
 	data, err := s.store.PeriodIncomeRows(ctx, tx, periodID)
 	if err != nil {

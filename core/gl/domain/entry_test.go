@@ -65,3 +65,48 @@ func TestMoneySum(t *testing.T) {
 		t.Fatalf("expected 6.06, got %s", sum.String())
 	}
 }
+func TestManualEntryType(t *testing.T) {
+	for _, ok := range []EntryType{"", EntryNormal, EntryAdjusting, EntryOpening} {
+		if _, err := ManualEntryType(ok); err != nil {
+			t.Fatalf("%q should be allowed: %v", ok, err)
+		}
+	}
+	if got, _ := ManualEntryType(""); got != EntryNormal {
+		t.Fatalf("empty type should default to normal, got %q", got)
+	}
+	for _, bad := range []EntryType{EntryClosing, EntryReversal, "bogus"} {
+		if _, err := ManualEntryType(bad); err == nil {
+			t.Fatalf("%q must be refused", bad)
+		}
+	}
+}
+
+func TestPriceManualLines(t *testing.T) {
+	lines := []Line{
+		// Foreign line: base = amount × rate rounded to cents; client base ignored.
+		{AccountCode: "1100", Debit: m("1000.00"), BaseDebit: m("1000.00"), Currency: "usd", Rate: m("1.3567")},
+		// Base line with a stray rate: the rate is forced to 1.
+		{AccountCode: "4000", Credit: m("1356.70"), Currency: "CAD", Rate: m("2")},
+		// No currency: base currency.
+		{AccountCode: "6000", Debit: m("5.00")},
+	}
+	if err := PriceManualLines(lines, "CAD"); err != nil {
+		t.Fatalf("price: %v", err)
+	}
+	if lines[0].Currency != "USD" || !lines[0].BaseDebit.Equal(m("1356.70")) || !lines[0].BaseCredit.IsZero() {
+		t.Fatalf("foreign line: %+v", lines[0])
+	}
+	if !lines[1].Rate.Equal(m("1")) || !lines[1].BaseCredit.Equal(m("1356.70")) {
+		t.Fatalf("base line: %+v", lines[1])
+	}
+	if lines[2].Currency != "CAD" || !lines[2].BaseDebit.Equal(m("5.00")) {
+		t.Fatalf("default currency line: %+v", lines[2])
+	}
+
+	if err := PriceManualLines([]Line{{Debit: m("1"), Currency: "USD"}}, "CAD"); err == nil {
+		t.Fatal("a foreign line without rate must be refused")
+	}
+	if err := PriceManualLines([]Line{{Debit: m("1"), Currency: "DOLLAR"}}, "CAD"); err == nil {
+		t.Fatal("a non-ISO currency must be refused")
+	}
+}

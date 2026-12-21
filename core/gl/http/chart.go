@@ -61,7 +61,7 @@ func (s *ChartServer) create(w http.ResponseWriter, req *http.Request) {
 		return err
 	})
 	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, "gl.chart_create_failed", err.Error())
+		writeGLErr(w, err, "gl.chart_create_failed")
 		return
 	}
 	writeJSON(w, http.StatusCreated, acc)
@@ -82,7 +82,7 @@ func (s *ChartServer) update(w http.ResponseWriter, req *http.Request) {
 		return err
 	})
 	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, "gl.chart_update_failed", err.Error())
+		writeGLErr(w, err, "gl.chart_update_failed")
 		return
 	}
 	writeJSON(w, http.StatusOK, acc)
@@ -95,7 +95,7 @@ func (s *ChartServer) deactivate(w http.ResponseWriter, req *http.Request) {
 		return s.chart.Deactivate(req.Context(), tx, code)
 	})
 	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, "gl.chart_deactivate_failed", err.Error())
+		writeGLErr(w, err, "gl.chart_deactivate_failed")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "code": code})

@@ -3,6 +3,7 @@ package gl_store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 
@@ -264,6 +265,45 @@ func (s *Store) PeriodByID(ctx context.Context, tx platform.Tx, periodID string)
 	}
 	p.Status = glapi.PeriodStatus(st)
 	return p, nil
+}
+
+// LockPeriod loads one period and locks its row FOR UPDATE until the
+// transaction ends (see PeriodForDate for the postings' side).
+func (s *Store) LockPeriod(ctx context.Context, tx platform.Tx, periodID string) (glapi.PeriodInfo, error) {
+	var p glapi.PeriodInfo
+	var st string
+	err := tx.QueryRowContext(ctx, `
+		SELECT id::text, fiscal_year, period_no, start_date::text, end_date::text, status::text
+		FROM gl.periods
+		WHERE company_id = $1 AND id = $2
+		FOR UPDATE`,
+		string(tx.CompanyID()), periodID).
+		Scan(&p.ID, &p.FiscalYear, &p.PeriodNo, &p.StartDate, &p.EndDate, &st)
+	if errors.Is(err, sql.ErrNoRows) {
+		return glapi.PeriodInfo{}, ErrNotFound
+	}
+	if err != nil {
+		return glapi.PeriodInfo{}, fmt.Errorf("gl: lock period: %w", err)
+	}
+	p.Status = glapi.PeriodStatus(st)
+	return p, nil
+}
+
+// LockFiscalYear locks every period row of a fiscal year FOR UPDATE, in
+// period order, until the transaction ends.
+func (s *Store) LockFiscalYear(ctx context.Context, tx platform.Tx, fiscalYear int) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id FROM gl.periods
+		WHERE company_id = $1 AND fiscal_year = $2
+		ORDER BY period_no
+		FOR UPDATE`, string(tx.CompanyID()), fiscalYear)
+	if err != nil {
+		return fmt.Errorf("gl: lock fiscal year: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+	}
+	return rows.Err()
 }
 
 // equityTarget resolves one equity account by preferred code, falling back to

@@ -125,6 +125,14 @@ button.danger { color: var(--danger); }
 @media (max-width: 900px) {
   .ledger-grid { grid-template-columns: 1fr; }
 }
+.ledger-grid .span-all { grid-column: 1 / -1; }
+.entry-head .w-220 { width: 240px; }
+.entry-head .journal-count { margin-left: auto; align-self: center; }
+table.journal tr.clickable { cursor: pointer; }
+table.journal tr.clickable:hover td { background: #f8fafc; }
+table.journal tr.journal-detail > td { background: #fbfcfe; padding: 8px 12px 12px; }
+.journal-detail-body table.report { margin-bottom: 8px; }
+.journal-reverse { margin: 8px 0 0; }
 
 .form-row { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
 .form-row.totals { align-items: center; }

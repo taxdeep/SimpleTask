@@ -1,4 +1,4 @@
-import type { MouseEventHandler, ReactNode } from 'react';
+import type { KeyboardEventHandler, MouseEventHandler, ReactNode } from 'react';
 import { Loader2, type LucideIcon } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 
@@ -20,6 +20,7 @@ export interface ButtonProps {
   shortcut?: string;
   type?: 'button' | 'submit';
   onClick?: MouseEventHandler<HTMLButtonElement>;
+  onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
   children: ReactNode;
 }
 
@@ -39,6 +40,7 @@ export function Button({
   shortcut,
   type = 'button',
   onClick,
+  onKeyDown,
   children,
 }: ButtonProps) {
   const cls = [
@@ -59,6 +61,7 @@ export function Button({
       disabled={disabled}
       aria-busy={loading || undefined}
       onClick={loading ? undefined : onClick}
+      onKeyDown={onKeyDown}
     >
       {ShownIcon && <ShownIcon aria-hidden="true" />}
       <span className="ui-btn-label">{children}</span>

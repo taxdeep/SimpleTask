@@ -29,7 +29,7 @@ var _ gl_service.Store = (*Store)(nil)
 func New() *Store { return &Store{} }
 
 // ErrNotFound is returned when a requested row does not exist.
-var ErrNotFound = errors.New("gl_store: not found")
+var ErrNotFound = gl_service.ErrNotFound
 
 // AccountByCode returns a chart-of-accounts node by code, scoped to the
 // transaction's company (ADR 3: explicit company_id filter as second line of
@@ -54,12 +54,16 @@ func (s *Store) AccountByCode(ctx context.Context, tx platform.Tx, code string) 
 }
 
 // PeriodForDate returns the period containing the date, scoped to the company.
+// It share-locks the period row for the rest of the transaction: a month-end
+// close or status change (FOR UPDATE) waits for the posting to commit, and a
+// posting that waited reads the period's new status.
 func (s *Store) PeriodForDate(ctx context.Context, tx platform.Tx, date platform.Date) (glapi.Period, error) {
 	companyID := tx.CompanyID()
 	row := tx.QueryRowContext(ctx, `
 		SELECT id, fiscal_year, period_no, status::text
 		FROM gl.periods
-		WHERE company_id = $1 AND start_date <= $2::date AND end_date >= $2::date`,
+		WHERE company_id = $1 AND start_date <= $2::date AND end_date >= $2::date
+		FOR SHARE`,
 		string(companyID), string(date))
 	var p glapi.Period
 	var status string
@@ -172,17 +176,18 @@ func (s *Store) UpdateBalances(ctx context.Context, tx platform.Tx, deltas []gl_
 	return nil
 }
 
-// IdempotencyKeyUsed reports whether an entry with the key already exists.
-func (s *Store) IdempotencyKeyUsed(ctx context.Context, tx platform.Tx, key string) (bool, error) {
-	companyID := tx.CompanyID()
-	var exists bool
+// EntryIDByIdempotencyKey returns the id of the posted entry that used the
+// key, or ErrNotFound.
+func (s *Store) EntryIDByIdempotencyKey(ctx context.Context, tx platform.Tx, key string) (string, error) {
+	var id string
 	err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM gl.journal_entries
-			WHERE company_id = $1 AND idempotency_key = $2 AND status = 'posted'
-		)`,
-		string(companyID), key).Scan(&exists)
-	return exists, err
+		SELECT id::text FROM gl.journal_entries
+		WHERE company_id = $1 AND idempotency_key = $2 AND status = 'posted'`,
+		string(tx.CompanyID()), key).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id, err
 }
 
 // EntryByID loads a posted entry with its lines, used to build a reversal.
@@ -190,6 +195,9 @@ func (s *Store) IdempotencyKeyUsed(ctx context.Context, tx platform.Tx, key stri
 func (s *Store) EntryByID(ctx context.Context, tx platform.Tx, entryID string) (gl_service.StoredEntry, error) {
 	companyID := tx.CompanyID()
 	var e gl_service.StoredEntry
+	if !isUUID(entryID) {
+		return e, glapi.ErrEntryNotFound
+	}
 	var dateStr, periodID, entryType string
 	var reversesID sql.NullString
 	err := tx.QueryRowContext(ctx, `

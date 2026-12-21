@@ -5,9 +5,54 @@ import (
 	"testing"
 
 	glapi "citus/core/gl/api"
+	gl_service "citus/core/gl/service"
 	gl_store "citus/core/gl/store"
 	"citus/core/platform"
 )
+
+// TestChartListKeepsAccountsWithoutCurrentYearActivity: an account whose only
+// postings are in an earlier fiscal year must still be listed (with zero
+// current-year totals) once the current date is in a later fiscal year.
+func TestChartListKeepsAccountsWithoutCurrentYearActivity(t *testing.T) {
+	db := testDB(t)
+	defer db.Close()
+	migrateGL(t, db)
+	pdb := platform.NewDB(db, platform.DBConfig{MaxRetries: 0})
+	ctx := context.Background()
+	seed(t, pdb)
+
+	// Post into 2026-01, then make "today" fall into a period of fiscal year
+	// 2099, which has no activity.
+	svc := gl_service.NewService(gl_store.New())
+	if err := pdb.InTx(ctx, companyID, func(tx platform.Tx) error {
+		if _, err := svc.Post(ctx, tx, balancedReq()); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO gl.periods (company_id, fiscal_year, period_no, start_date, end_date, status)
+			VALUES ($1, 2099, 1, CURRENT_DATE - 1, CURRENT_DATE + 1, 'open')`, string(companyID))
+		return err
+	}); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	var list []glapi.ChartAccount
+	if err := pdb.InTx(ctx, companyID, func(tx platform.Tx) error {
+		var err error
+		list, err = gl_store.New().List(ctx, tx)
+		return err
+	}); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 2 || list[0].Code != "1000" || list[1].Code != "4000" {
+		t.Fatalf("both accounts must be listed, got %+v", list)
+	}
+	for _, a := range list {
+		if !a.Debit.IsZero() || !a.Credit.IsZero() {
+			t.Fatalf("%s: current-year totals must be zero, got %s/%s", a.Code, a.Debit, a.Credit)
+		}
+	}
+}
 
 // TestChartLifecycle covers create → list → update → deactivate on a real DB,
 // reusing the shared migrateGL/seed helpers so the schema is the production one.

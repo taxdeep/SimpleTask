@@ -1,0 +1,77 @@
+/* C-MENU · Menu — portal popover; min-width 160px / max-width 280px are the
+   values fixed by components/01 item 4 (not the field-width tiers). */
+
+.ui-menu-anchor {
+  display: inline-flex;
+}
+
+.ui-menu {
+  min-width: 160px;
+  max-width: var(--w-xl);
+  padding: var(--space-1) 0;
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  z-index: var(--z-popover);
+  outline: none;
+}
+
+.ui-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--menu-item-h);
+  padding: 0 var(--space-3);
+  font-size: var(--text-base);
+  color: var(--color-text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ui-menu-item.is-active {
+  background: var(--color-primary-soft);
+}
+
+.ui-menu-item.is-danger {
+  color: var(--color-error);
+}
+
+.ui-menu-item.is-disabled {
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+.ui-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ui-menu-icon,
+.ui-menu-check {
+  flex: 0 0 var(--icon-size);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ui-menu-icon svg,
+.ui-menu-check svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.ui-menu-shortcut {
+  flex: 0 0 auto;
+  margin-left: var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.ui-menu-separator {
+  height: var(--border-width);
+  margin: var(--space-1) 0;
+  background: var(--color-border);
+}

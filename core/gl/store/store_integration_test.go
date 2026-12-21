@@ -144,7 +144,8 @@ func TestPostBalancedEntry(t *testing.T) {
 	}
 }
 
-// TestIdempotencyReplay posts the same key twice; the second must be rejected.
+// TestIdempotencyReplay posts the same request twice under one key; the
+// second returns the first entry instead of posting again.
 func TestIdempotencyReplay(t *testing.T) {
 	db := testDB(t)
 	defer db.Close()
@@ -156,17 +157,22 @@ func TestIdempotencyReplay(t *testing.T) {
 	store := gl_store.New()
 	svc := gl_service.NewService(store)
 
-	_ = pdb.InTx(ctx, companyID, func(tx platform.Tx) error {
-		_, err := svc.Post(ctx, tx, balancedReq())
+	var first, second glapi.PostedEntry
+	if err := pdb.InTx(ctx, companyID, func(tx platform.Tx) error {
+		var err error
+		first, err = svc.Post(ctx, tx, balancedReq())
 		return err
-	})
+	}); err != nil {
+		t.Fatalf("first post: %v", err)
+	}
 
 	err := pdb.InTx(ctx, companyID, func(tx platform.Tx) error {
-		_, err := svc.Post(ctx, tx, balancedReq())
+		var err error
+		second, err = svc.Post(ctx, tx, balancedReq())
 		return err
 	})
-	if err == nil {
-		t.Fatalf("expected idempotency replay error, got nil")
+	if err != nil || second != first {
+		t.Fatalf("replay should return %+v, got %+v / %v", first, second, err)
 	}
 }
 

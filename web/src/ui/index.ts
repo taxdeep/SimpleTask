@@ -9,3 +9,11 @@ export {
   type SegmentedProps,
   type SegmentOption,
 } from './Segmented';
+export {
+  Menu,
+  type MenuProps,
+  type MenuItem,
+  type MenuEntry,
+} from './Menu';
+export { Select, type SelectProps, type SelectOption } from './Select';
+export { placePopover, usePopover, type PopoverPosition } from './popover';

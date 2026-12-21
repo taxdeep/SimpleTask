@@ -5,8 +5,8 @@
 package gl_domain
 
 import (
-	"errors"
 	"fmt"
+	"strings"
 
 	"citus/core/platform"
 )
@@ -17,7 +17,7 @@ import (
 // trg_gl_entries_balance) as a second line of defence.
 func ValidateBalanced(lines []Line) error {
 	if len(lines) < 2 {
-		return errors.New("gl: entry must have at least two lines")
+		return &InputError{Code: "gl.too_few_lines", Msg: "gl: entry must have at least two lines"}
 	}
 	var debit, credit platform.Money
 	for _, l := range lines {
@@ -29,7 +29,8 @@ func ValidateBalanced(lines []Line) error {
 		}
 	}
 	if !debit.Equal(credit) {
-		return fmt.Errorf("gl: unbalanced entry (debit=%s credit=%s)", debit.String(), credit.String())
+		return &InputError{Code: "gl.unbalanced",
+			Msg: fmt.Sprintf("gl: unbalanced entry (debit=%s credit=%s)", debit.String(), credit.String())}
 	}
 	return nil
 }
@@ -40,11 +41,84 @@ func ValidateBalanced(lines []Line) error {
 func ValidateLineSides(lines []Line) error {
 	for i, l := range lines {
 		if (l.Debit.IsZero() && l.Credit.IsZero()) || (!l.Debit.IsZero() && !l.Credit.IsZero()) {
-			return fmt.Errorf("gl: line %d must have exactly one non-zero side", i)
+			return &InputError{Code: "gl.line_sides", Msg: fmt.Sprintf("gl: line %d must have exactly one non-zero side", i+1)}
 		}
 		if (l.BaseDebit.IsZero() && l.BaseCredit.IsZero()) || (!l.BaseDebit.IsZero() && !l.BaseCredit.IsZero()) {
-			return fmt.Errorf("gl: line %d base amounts must have exactly one non-zero side", i)
+			return &InputError{Code: "gl.line_sides", Msg: fmt.Sprintf("gl: line %d base amounts must have exactly one non-zero side", i+1)}
 		}
+	}
+	return nil
+}
+
+// InputError is a request the ledger refuses for a reason the user can act on
+// (bad input, a closed period, a protected account); Code is the API error
+// code the HTTP layer returns, Msg the English detail.
+type InputError struct{ Code, Msg string }
+
+func (e *InputError) Error() string { return e.Msg }
+
+// Refuse builds an InputError.
+func Refuse(code, format string, args ...any) *InputError {
+	return &InputError{Code: code, Msg: fmt.Sprintf(format, args...)}
+}
+
+// ManualEntryType checks the type of a manually entered journal entry. Closing
+// and reversal entries are produced only by the period close and by Reverse:
+// a manual "closing" entry would be left out of the income statement and the
+// trial balance. An empty type means normal.
+func ManualEntryType(t EntryType) (EntryType, error) {
+	switch t {
+	case "":
+		return EntryNormal, nil
+	case EntryNormal, EntryAdjusting, EntryOpening:
+		return t, nil
+	}
+	return "", &InputError{Code: "gl.bad_entry_type",
+		Msg: fmt.Sprintf("gl: entry type %q cannot be posted manually (normal, adjusting or opening)", string(t))}
+}
+
+// ManuallyReversible checks that a user may reverse an entry by hand: only
+// one entered by hand (source module "gl", or "" for older rows) of a type a
+// user may post. An entry a module posted is undone in that module, which
+// keeps its own documents in step with the ledger; closing and reversal
+// entries belong to the period close and to Reverse.
+func ManuallyReversible(sourceModule string, t EntryType) error {
+	if sourceModule != "" && sourceModule != "gl" {
+		return Refuse("gl.reverse_module_entry",
+			"gl: this entry was posted by the %s module; void or reverse it there", sourceModule)
+	}
+	switch t {
+	case EntryNormal, EntryAdjusting, EntryOpening:
+		return nil
+	}
+	return Refuse("gl.reverse_system_entry", "gl: a %s entry cannot be reversed by hand", string(t))
+}
+
+// PriceManualLines sets the currency, rate and base amounts of manually
+// entered lines; base amounts sent by the client are ignored. A line without
+// currency is in the base currency; a base-currency line always has rate 1;
+// a foreign line needs a rate > 0 and its base amount is amount × rate rounded
+// to cents, the same rule the modules use. Whether the result balances in
+// base currency is checked afterwards by ValidateBalanced.
+func PriceManualLines(lines []Line, base string) error {
+	zero := platform.ZeroMoney()
+	one := platform.NewMoneyFromInt(1)
+	for i := range lines {
+		l := &lines[i]
+		l.Currency = strings.ToUpper(strings.TrimSpace(l.Currency))
+		if l.Currency == "" {
+			l.Currency = base
+		}
+		if len(l.Currency) != 3 {
+			return &InputError{Code: "gl.bad_currency", Msg: fmt.Sprintf("gl: line %d: currency %q is not an ISO code", i+1, l.Currency)}
+		}
+		if l.Currency == base {
+			l.Rate = one
+		} else if l.Rate.Cmp(zero) <= 0 {
+			return &InputError{Code: "gl.bad_rate", Msg: fmt.Sprintf("gl: line %d: a %s line needs an exchange rate greater than 0", i+1, l.Currency)}
+		}
+		l.BaseDebit = l.Debit.MulNoRound(l.Rate.Decimal()).RoundToMinorUnits(2)
+		l.BaseCredit = l.Credit.MulNoRound(l.Rate.Decimal()).RoundToMinorUnits(2)
 	}
 	return nil
 }

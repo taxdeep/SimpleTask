@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { postEntry, trialBalance } from '../lib/api';
+import { myCompanies, postEntry, trialBalance } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { useFiscalYear } from '../lib/useFiscalYear';
 import { useLang } from '../lib/i18n';
 import type { BalanceRow } from '../lib/types';
 import LineGrid, { fmtAmount } from '../components/LineGrid';
 import Combobox from '../components/Combobox';
+import JournalList from '../components/JournalList';
 import { currencyOptions, normCurrency } from '../lib/currencies';
 import { accountOptions } from '../lib/partyLabel';
 
@@ -21,6 +22,21 @@ interface DraftLine {
 }
 
 let nextLineId = 1;
+
+/** Entry types a user may post by hand (the server refuses the others). */
+type ManualEntryType = 'normal' | 'adjusting' | 'opening';
+
+/**
+ * Base-currency amount of a line amount, for the balance preview: a line in
+ * the base currency counts as is; a foreign one is amount × rate rounded to
+ * cents. The server recomputes it the same way and is authoritative.
+ */
+function toBase(amount: string, l: DraftLine, base: string): number {
+  const a = parseFloat(amount || '0') || 0;
+  if (!l.currency || l.currency.toUpperCase() === base) return a;
+  const r = parseFloat(l.rate || '0') || 0;
+  return Math.round(a * r * 100) / 100;
+}
 
 function mkLine(currency: string): DraftLine {
   return { id: nextLineId++, account: '', debit: '', credit: '', currency, rate: '1' };
@@ -42,22 +58,41 @@ export default function LedgerPage(_props: { userId?: string }) {
   const [date, setDate] = useState(() => todayStr());
   const [memo, setMemo] = useState('');
   const [currency, setCurrency] = useState('CAD');
+  const [baseCurrency, setBaseCurrency] = useState('CAD');
+  const [entryType, setEntryType] = useState<ManualEntryType>('normal');
   const [lines, setLines] = useState<DraftLine[]>(() => [mkLine('CAD'), mkLine('CAD')]);
   const [error, setError] = useState('');
   const [okMsg, setOkMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [journalKey, setJournalKey] = useState(0);
 
   const accounts = useMemo(() => accountOptions(rows), [rows]);
 
+  // Totals are in the base currency: an entry must balance there.
   const totals = useMemo(() => {
     let d = 0;
     let c = 0;
     for (const l of lines) {
-      d += parseFloat(l.debit || '0') || 0;
-      c += parseFloat(l.credit || '0') || 0;
+      d += toBase(l.debit, l, baseCurrency);
+      c += toBase(l.credit, l, baseCurrency);
     }
-    return { debit: d, credit: c, balanced: Math.abs(d - c) < 0.005 };
-  }, [lines]);
+    const foreign = lines.some((l) => l.currency && l.currency.toUpperCase() !== baseCurrency);
+    return { debit: d, credit: c, balanced: Math.abs(d - c) < 0.005, foreign };
+  }, [lines, baseCurrency]);
+
+  // The company's base currency: the default for new lines.
+  useEffect(() => {
+    myCompanies()
+      .then((r) => {
+        const base = (r.companies ?? []).find((x) => x.ID === companyID)?.BaseCurrency;
+        if (!base) return;
+        setBaseCurrency(base);
+        setCurrency(base);
+        // Re-default lines nothing has been typed into yet.
+        setLines((ls) => ls.map((l) => (!l.account && !l.debit && !l.credit ? { ...l, currency: base, rate: '1' } : l)));
+      })
+      .catch(() => {});
+  }, [companyID]);
 
   useEffect(() => {
     trialBalance(companyID, year).then((x) => setRows(x ?? [])).catch((e) => setError(String(e)));
@@ -119,7 +154,13 @@ export default function LedgerPage(_props: { userId?: string }) {
     setError('');
     setOkMsg('');
     if (!totals.balanced) {
-      setError('借贷不平衡：借方合计与贷方合计必须相等');
+      setError(totals.foreign
+        ? `借贷不平衡：按汇率折算成本位币（${baseCurrency}）后，借方合计与贷方合计必须相等`
+        : '借贷不平衡：借方合计与贷方合计必须相等');
+      return;
+    }
+    if (lines.some((l) => l.currency && l.currency.toUpperCase() !== baseCurrency && !(parseFloat(l.rate) > 0))) {
+      setError('外币行必须填写大于 0 的汇率');
       return;
     }
     if (lines.some((l) => !l.account)) {
@@ -130,15 +171,16 @@ export default function LedgerPage(_props: { userId?: string }) {
     try {
       const req = {
         entry_date: date,
-        entry_type: 'normal' as const,
+        entry_type: entryType,
         memo,
         idempotency_key: `web:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
         lines: lines.map((l) => ({
           account_code: l.account,
           debit: l.debit || '0',
           credit: l.credit || '0',
-          base_debit: l.debit || '0',
-          base_credit: l.credit || '0',
+          // Informational: the server recomputes base amounts from the rate.
+          base_debit: String(toBase(l.debit, l, baseCurrency)),
+          base_credit: String(toBase(l.credit, l, baseCurrency)),
           currency: l.currency,
           rate: l.rate || '1',
         })),
@@ -147,6 +189,8 @@ export default function LedgerPage(_props: { userId?: string }) {
       setOkMsg(`过账成功 · 凭证号 #${res.entry_no}`);
       setLines([mkLine(currency), mkLine(currency)]);
       setMemo('');
+      setEntryType('normal');
+      setJournalKey((k) => k + 1);
       await trialBalance(companyID, year).then(setRows).catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : '过账失败');
@@ -167,6 +211,15 @@ export default function LedgerPage(_props: { userId?: string }) {
             <div className="fld grow">
               <span>{t('ledger.memo')}</span>
               <input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder={t('ledger.memoPh')} />
+            </div>
+            <div className="fld">
+              <span>{t('ledger.entryType')}</span>
+              <select value={entryType} onChange={(e) => setEntryType(e.target.value as ManualEntryType)} className="w-80"
+                title={t('ledger.entryTypeHint')}>
+                <option value="normal">{t('ledger.type.normal')}</option>
+                <option value="adjusting">{t('ledger.type.adjusting')}</option>
+                <option value="opening">{t('ledger.type.opening')}</option>
+              </select>
             </div>
             <div className="fld">
               <span>{t('ledger.currency')}</span>
@@ -244,6 +297,7 @@ export default function LedgerPage(_props: { userId?: string }) {
             <button className="ghost" onClick={addLine}>+ {t('ledger.addLine')}</button>
             <span className="muted small">可从 Excel 直接粘贴多行 · 拖单元格右下角小方块向下可批量填充</span>
             <div className="totals">
+              {totals.foreign && <span className="lbl">{baseCurrency}</span>}
               <span className="lbl">借</span>
               <b>{fmtAmount(totals.debit)}</b>
               <span className="lbl">贷</span>
@@ -264,6 +318,17 @@ export default function LedgerPage(_props: { userId?: string }) {
         <section className="card">
           <h2>{t('ledger.report')}</h2>
           <ReportTable title={t('ledger.trial')} rows={rows} t={t} />
+        </section>
+
+        <section className="card span-all">
+          <h2>{t('ledger.journal')}</h2>
+          <JournalList
+            companyID={companyID}
+            year={year}
+            accounts={accounts}
+            refreshKey={journalKey}
+            onReversed={() => trialBalance(companyID, year).then(setRows).catch(() => {})}
+          />
         </section>
       </main>
     </div>

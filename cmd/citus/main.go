@@ -146,7 +146,7 @@ func main() {
 		_, _ = w.Write([]byte("ok"))
 	})
 	httpSrv.Register(r)
-	gl_http.NewServer(glSvc, db).Register(r)
+	gl_http.NewServer(glSvc, glStore, db).Register(r)
 	gl_http.NewChartServer(glStore, db).Register(r)
 	gl_http.NewPeriodServer(glStore, glSvc, glSvc, db).Register(r)
 	reporting.Mount(r, eng)

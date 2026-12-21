@@ -1,4 +1,4 @@
-import type { MouseEventHandler } from 'react';
+import type { KeyboardEventHandler, MouseEventHandler } from 'react';
 import { Loader2, type LucideIcon } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 
@@ -12,6 +12,7 @@ export interface IconButtonProps {
   disabledReason?: string;
   shortcut?: string;
   onClick?: MouseEventHandler<HTMLButtonElement>;
+  onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
 }
 
 /**
@@ -28,6 +29,7 @@ export function IconButton({
   disabledReason,
   shortcut,
   onClick,
+  onKeyDown,
 }: IconButtonProps) {
   const cls = [
     'ui-iconbtn',
@@ -48,6 +50,7 @@ export function IconButton({
       disabled={disabled}
       aria-busy={loading || undefined}
       onClick={loading ? undefined : onClick}
+      onKeyDown={onKeyDown}
     >
       <ShownIcon aria-hidden="true" />
     </button>

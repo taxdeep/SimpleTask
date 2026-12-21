@@ -6,31 +6,94 @@ package gl_http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"regexp"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
 	glapi "citus/core/gl/api"
+	gl_domain "citus/core/gl/domain"
+	gl_service "citus/core/gl/service"
 	"citus/core/platform"
 )
 
-// Server holds the gl poster and the transaction entry point.
+// ManualPoster is the poster plus the manual-entry path (gl_service.Service).
+type ManualPoster interface {
+	glapi.Poster
+	// PostManual checks the entry type and computes the base amounts of a
+	// user-entered journal entry, then posts it.
+	PostManual(ctx context.Context, tx platform.Tx, req glapi.PostRequest) (glapi.PostedEntry, error)
+	// ReverseManual reverses an entry entered by hand.
+	ReverseManual(ctx context.Context, tx platform.Tx, req glapi.ReverseRequest) (glapi.PostedEntry, error)
+}
+
+// Server holds the gl poster, the journal reader and the transaction entry
+// point.
 type Server struct {
-	poster glapi.Poster
-	db     *platform.DB
+	poster  ManualPoster
+	journal glapi.Journal
+	db      *platform.DB
 }
 
 // NewServer constructs the gl HTTP server.
-func NewServer(poster glapi.Poster, db *platform.DB) *Server {
-	return &Server{poster: poster, db: db}
+func NewServer(poster ManualPoster, journal glapi.Journal, db *platform.DB) *Server {
+	return &Server{poster: poster, journal: journal, db: db}
 }
 
 // Register mounts the gl routes under /api/c/{companyID}/gl.
 func (s *Server) Register(r chi.Router) {
 	r.Route("/api/c/{companyID}/gl", func(r chi.Router) {
+		r.Get("/journal-entries", s.listEntries)
+		r.Get("/journal-entries/{id}", s.entryDetail)
 		r.Post("/journal-entries", s.createAndPost)
 		r.Post("/journal-entries/{id}/reverse", s.reverse)
 	})
+}
+
+// listEntries lists posted entries, newest first:
+//
+//	GET /journal-entries?fiscal_year=&from=&to=&account=&q=&limit=&offset=
+func (s *Server) listEntries(w http.ResponseWriter, req *http.Request) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+	q := req.URL.Query()
+	num := func(k string) int { n, _ := strconv.Atoi(q.Get(k)); return n }
+	f := glapi.JournalFilter{FiscalYear: num("fiscal_year"), From: q.Get("from"), To: q.Get("to"),
+		Account: q.Get("account"), Query: q.Get("q"), Limit: num("limit"), Offset: num("offset")}
+	for _, d := range []string{f.From, f.To} {
+		if d != "" && !isDate(d) {
+			writeErr(w, http.StatusBadRequest, "gl.bad_date", "from / to must be YYYY-MM-DD")
+			return
+		}
+	}
+	var page glapi.JournalPage
+	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+		var err error
+		page, err = s.journal.ListEntries(req.Context(), tx, f)
+		return err
+	})
+	if err != nil {
+		writeGLErr(w, err, "gl.journal_list_failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// entryDetail returns one posted entry with its lines.
+func (s *Server) entryDetail(w http.ResponseWriter, req *http.Request) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+	var d glapi.JournalEntryDetail
+	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+		var err error
+		d, err = s.journal.EntryDetail(req.Context(), tx, chi.URLParam(req, "id"))
+		return err
+	})
+	if err != nil {
+		writeGLErr(w, err, "gl.journal_detail_failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
 }
 
 // lineReq is the wire form of one journal line. Amounts are strings (ADR D2).
@@ -68,12 +131,11 @@ func (s *Server) createAndPost(w http.ResponseWriter, req *http.Request) {
 			AccountCode: l.AccountCode,
 			Debit:       money(l.Debit),
 			Credit:      money(l.Credit),
-			BaseDebit:   money(l.BaseDebit),
-			BaseCredit:  money(l.BaseCredit),
-			Currency:    l.Currency,
-			Rate:        money(l.Rate),
-			ContactID:   l.ContactID,
-			TaxCodeID:   l.TaxCodeID,
+			// base_debit / base_credit are ignored: PostManual computes them.
+			Currency:  l.Currency,
+			Rate:      money(l.Rate),
+			ContactID: l.ContactID,
+			TaxCodeID: l.TaxCodeID,
 		})
 	}
 	post := glapi.PostRequest{
@@ -91,11 +153,11 @@ func (s *Server) createAndPost(w http.ResponseWriter, req *http.Request) {
 	var posted glapi.PostedEntry
 	err := s.db.InTx(ctx, companyID, func(tx platform.Tx) error {
 		var err error
-		posted, err = s.poster.Post(ctx, tx, post)
+		posted, err = s.poster.PostManual(ctx, tx, post)
 		return err
 	})
 	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, "gl.post_failed", err.Error())
+		writeGLErr(w, err, "gl.post_failed")
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -123,7 +185,7 @@ func (s *Server) reverse(w http.ResponseWriter, req *http.Request) {
 	var posted glapi.PostedEntry
 	err := s.db.InTx(ctx, companyID, func(tx platform.Tx) error {
 		var err error
-		posted, err = s.poster.Reverse(ctx, tx, glapi.ReverseRequest{
+		posted, err = s.poster.ReverseManual(ctx, tx, glapi.ReverseRequest{
 			IdempotencyKey: body.IdempotencyKey,
 			EntryID:        entryID,
 			ReverseDate:    platform.Date(body.ReverseDate),
@@ -132,7 +194,7 @@ func (s *Server) reverse(w http.ResponseWriter, req *http.Request) {
 		return err
 	})
 	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, "gl.reverse_failed", err.Error())
+		writeGLErr(w, err, "gl.reverse_failed")
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -162,4 +224,23 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, map[string]any{"code": code, "message": msg})
 }
 
-var _ = context.Background
+// writeGLErr writes a ledger error: a refusal (gl_domain.InputError) as 422
+// with its own code, a missing entry or account as 404, anything else as 422
+// under the fallback code with the raw message.
+func writeGLErr(w http.ResponseWriter, err error, fallback string) {
+	var in *gl_domain.InputError
+	switch {
+	case errors.As(err, &in):
+		writeErr(w, http.StatusUnprocessableEntity, in.Code, in.Msg)
+	case errors.Is(err, glapi.ErrEntryNotFound):
+		writeErr(w, http.StatusNotFound, "gl.entry_not_found", err.Error())
+	case errors.Is(err, gl_service.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "gl.not_found", err.Error())
+	default:
+		writeErr(w, http.StatusUnprocessableEntity, fallback, err.Error())
+	}
+}
+
+var dateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+
+func isDate(s string) bool { return dateRe.MatchString(s) }

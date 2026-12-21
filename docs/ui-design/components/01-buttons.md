@@ -14,11 +14,11 @@
 | 5 结构 | `<button type="button">` → 可选前置图标（16px）→ 文字（单行不换行）→ 可选快捷键提示（仅 Tooltip 中显示，不在按钮内）。 |
 | 6 状态 | 见下方「变体与状态表」。 |
 | 7 鼠标 | 单击触发 `onClick`；按下时显示 Active 状态；Disabled / Loading 时点击无效，光标 `not-allowed` / `progress`。 |
-| 8 键盘 | 聚焦时 `Enter` 或 `Space` 触发。全局快捷键（如 `Ctrl+S`）由页面注册，不由按钮注册；按钮通过 `shortcut` prop 仅用于在 Tooltip 中显示。 |
+| 8 键盘 | 聚焦时 `Enter` 或 `Space` 触发。全局快捷键（如 `Ctrl+S`）由页面注册，不由按钮注册；按钮通过 `shortcut` prop 仅用于在 Tooltip 中显示。作为组合组件（如 C-MENU）的触发器时，可通过 `onKeyDown` prop 透传键盘事件（见项 12）；按钮自身不因此注册全局快捷键。 |
 | 9 焦点 | 可 Tab 聚焦（Disabled 除外）；焦点环 UI-STATE-008（主按钮与危险主按钮的焦点环 `outline-offset: 1px`，以便在深色底外可见）。点击后焦点留在按钮上。 |
 | 10 校验 | 无。提交按钮 MUST NOT 因表单未填完而 Disabled（见 UI-BUTTON-020），校验在点击后进行。 |
 | 11 Loading / Error | `loading` 时：前置图标位显示旋转的 `Loader2`，文字不变，宽度不变，`aria-busy="true"`，忽略点击。无 Error 状态（错误显示在 MessageBar）。 |
-| 12 props | `variant: 'primary' \| 'secondary' \| 'ghost' \| 'danger' \| 'danger-ghost' \| 'link'`（默认 `secondary`）；`size: 'md' \| 'sm'`（默认 `md`）；`icon?: LucideIcon`；`loading?: boolean`；`disabled?: boolean`；`disabledReason?: string`（Disabled 时 Tooltip 显示的原因，Disabled 时 MUST 提供）；`shortcut?: string`；`type?: 'button' \| 'submit'`；`onClick`；`children`（文字）。 |
+| 12 props | `variant: 'primary' \| 'secondary' \| 'ghost' \| 'danger' \| 'danger-ghost' \| 'link'`（默认 `secondary`）；`size: 'md' \| 'sm'`（默认 `md`）；`icon?: LucideIcon`；`loading?: boolean`；`disabled?: boolean`；`disabledReason?: string`（Disabled 时 Tooltip 显示的原因，Disabled 时 MUST 提供）；`shortcut?: string`；`type?: 'button' \| 'submit'`；`onClick`；`onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void`（键盘事件处理，供 C-MENU 等组合组件注入 ↑/↓ 打开逻辑；按钮自身不注册全局快捷键，见项 8）；`children`（文字）。 |
 | 13 组合 | 一组按钮间距 `--space-2`；同一视觉区域（一个 ActionBar、一个 Dialog 底栏、一个 PageHeader）内 `primary` 或 `danger` 实心按钮合计最多 1 个。 |
 | 14 现有实现 | 替换 `styles.css` 中 `.primary`、`.ghost`、`.pill`（作按钮用时）、`.btn-danger`、`.btn-secondary`、`.linkish`、`.toolbar-link`。 |
 | 15 验收 | ①六种变体四种状态与下表色值一致；②Loading 前后宽度不变；③Disabled 按钮悬停显示 `disabledReason`；④键盘 Enter / Space 可触发；⑤Compact 高 28px、Comfortable 高 32px。 |
@@ -49,11 +49,11 @@
 | 5 结构 | `<button aria-label>` → 图标。 |
 | 6 状态 | 只有 `ghost` 与 `danger-ghost` 两种变体，色值同 C-BUTTON 对应变体。图标默认色 `--color-text-secondary`，Hover 变 `--color-text`（`danger-ghost`：`--color-error`）。 |
 | 7 鼠标 | 同 C-BUTTON。悬停 500ms 显示 Tooltip（内容 = `label`，有快捷键时追加）。 |
-| 8 键盘 | 同 C-BUTTON。 |
+| 8 键盘 | 同 C-BUTTON（含通过 `onKeyDown` 透传键盘事件）。 |
 | 9 焦点 | 同 C-BUTTON。表格行内的 IconButton `tabIndex={-1}`（不进入 Tab 序列，用快捷键代替，见 UI-GRID-060）。 |
 | 10 校验 | 无。 |
 | 11 Loading / Error | `loading` 时图标换成旋转 `Loader2`。 |
-| 12 props | `icon`（必填）；`label: string`（必填，用于 `aria-label` 与 Tooltip）；`variant: 'ghost' \| 'danger-ghost'`；`size`；`loading`；`disabled`；`disabledReason`；`shortcut`；`onClick`。 |
+| 12 props | `icon`（必填）；`label: string`（必填，用于 `aria-label` 与 Tooltip）；`variant: 'ghost' \| 'danger-ghost'`；`size`；`loading`；`disabled`；`disabledReason`；`shortcut`；`onClick`；`onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void`（同 C-BUTTON，键盘事件处理）。 |
 | 13 组合 | 相邻 IconButton 间距 `--space-1`。 |
 | 14 现有实现 | 替换 `.linegrid-del`、`.combo-clear`、ListFilter 的清除按钮。 |
 | 15 验收 | ①无 `label` 时 TypeScript 报错；②Tooltip 出现；③尺寸为正方形。 |

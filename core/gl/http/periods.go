@@ -101,7 +101,7 @@ func (s *PeriodServer) setStatus(w http.ResponseWriter, req *http.Request) {
 		return s.periods.SetPeriodStatus(req.Context(), tx, periodID, glapi.PeriodStatus(body.Status))
 	})
 	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, "gl.period_status_failed", err.Error())
+		writeGLErr(w, err, "gl.period_status_failed")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -119,7 +119,7 @@ func (s *PeriodServer) monthEndClose(w http.ResponseWriter, req *http.Request) {
 		return err
 	})
 	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, "gl.month_end_failed", err.Error())
+		writeGLErr(w, err, "gl.month_end_failed")
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -143,7 +143,7 @@ func (s *PeriodServer) yearEndClose(w http.ResponseWriter, req *http.Request) {
 		return err
 	})
 	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, "gl.year_end_failed", err.Error())
+		writeGLErr(w, err, "gl.year_end_failed")
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{

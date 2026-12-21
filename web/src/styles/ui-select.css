@@ -1,0 +1,129 @@
+/* C-SELECT · Select — control appearance shared with C-INPUT (UI-INPUT-001/002). */
+
+.ui-select {
+  position: relative;
+  width: 100%;
+}
+
+button.ui-select {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 var(--control-px);
+  font-family: inherit;
+  font-size: var(--text-base);
+  line-height: 20px; /* UI-FONT-012: --text-base伴随行高 20px */
+  color: var(--color-text);
+  text-align: left;
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-none);
+  outline: none;
+  cursor: pointer;
+}
+
+button.ui-select:hover:not(.is-disabled):not(.is-readonly) {
+  border-color: var(--n-400);
+}
+
+button.ui-select.is-readonly {
+  background: var(--color-surface-alt);
+}
+
+button.ui-select.is-disabled {
+  background: var(--color-surface-alt);
+  color: var(--color-text-disabled);
+  border-color: var(--color-border);
+  cursor: not-allowed;
+}
+
+button.ui-select.is-invalid {
+  background: var(--color-error-bg);
+  border-color: var(--color-error-solid);
+}
+
+button.ui-select:focus {
+  outline: var(--focus-width) solid var(--color-focus-ring);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+button.ui-select.is-invalid:focus {
+  outline-color: var(--color-error-solid);
+}
+
+.ui-select-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ui-select-value.is-placeholder {
+  color: var(--color-text-placeholder);
+}
+
+.ui-select-chevron {
+  flex: 0 0 var(--icon-size);
+  width: var(--icon-size);
+  height: var(--icon-size);
+  margin-left: var(--space-1);
+  color: var(--color-text-muted);
+}
+
+/* Portal listbox — max height --menu-max-h, item height --menu-item-h. */
+.ui-select-list {
+  max-height: var(--menu-max-h);
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+  overflow-y: auto;
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  z-index: var(--z-popover);
+}
+
+.ui-select-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--menu-item-h);
+  padding: 0 var(--space-3);
+  font-size: var(--text-base);
+  color: var(--color-text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ui-select-option.is-active {
+  background: var(--color-primary-soft);
+}
+
+.ui-select-option.is-disabled {
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+.ui-select-check {
+  flex: 0 0 var(--icon-size);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ui-select-check svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.ui-select-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
