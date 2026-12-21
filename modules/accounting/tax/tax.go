@@ -23,6 +23,7 @@ import (
 
 	"citus/core/contracts"
 	"citus/core/engineapi"
+	glapi "citus/core/gl/api"
 	"citus/core/platform"
 	taxmig "citus/modules/accounting/tax/migrations"
 )
@@ -49,6 +50,29 @@ func (m taxModule) Register(reg engineapi.Registrar) error {
 	// PostgreSQL store lives in a sub-package that imports this one. Keeping
 	// Register minimal avoids an import cycle.
 	_ = reg
+	// The chart asks before deactivating or retyping a tax code's account.
+	glapi.RegisterReferenceCheck("tax", func(ctx context.Context, tx platform.Tx, code string) ([]string, error) {
+		if ok, err := glapi.TableExists(ctx, tx, "tax.codes"); err != nil || !ok {
+			return nil, err
+		}
+		rows, err := tx.QueryContext(ctx, `
+			SELECT code FROM tax.codes
+			WHERE company_id = $1 AND is_active AND (sales_account = $2 OR purchase_account = $2)
+			ORDER BY code`, string(tx.CompanyID()), code)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var c string
+			if err := rows.Scan(&c); err != nil {
+				return nil, err
+			}
+			out = append(out, "Tax code "+c)
+		}
+		return out, rows.Err()
+	})
 	return nil
 }
 

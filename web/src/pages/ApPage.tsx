@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { listAPBills, listAPPayments, listParties, listTaxCodes, postAPBill, postAPPayment, trialBalance } from '../lib/api';
+import { listAPBills, listAPPayments, listParties, listTaxCodes, postAPBill, postAPPayment } from '../lib/api';
 import { addMonths, todayStr } from '../lib/fiscalYear';
 import { useFiscalYear } from '../lib/useFiscalYear';
-import type { APLine, BalanceRow, BillListItem, Party, PaymentListItem } from '../lib/types';
+import type { APLine, BillListItem, Party, PaymentListItem } from '../lib/types';
 import type { TaxCode } from '../lib/api';
 import { useLang } from '../lib/i18n';
-import { accountOptions, partyOptions, taxOptions } from '../lib/partyLabel';
-import { currencyOptions, normCurrency } from '../lib/currencies';
+import { partyOptions, taxOptions } from '../lib/partyLabel';
+import { useCompanyCurrencies } from '../lib/currencies';
+import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { rank } from '../lib/search';
 import Combobox from '../components/Combobox';
 import ListFilter, { useListFilter } from '../components/ListFilter';
@@ -36,7 +37,8 @@ export default function ApPage(_props: { userId?: string }) {
   const { companyID = '' } = useParams();
   const { t } = useLang();
   const { year } = useFiscalYear(companyID);
-  const [rows, setRows] = useState<BalanceRow[]>([]);
+  const chart = useChartAccounts(companyID);
+  const cur = useCompanyCurrencies(companyID);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const [bills, setBills] = useState<BillListItem[]>([]);
   const [payments, setPayments] = useState<PaymentListItem[]>([]);
@@ -50,7 +52,9 @@ export default function ApPage(_props: { userId?: string }) {
   const [billNo, setBillNo] = useState('');
   const [billDate, setBillDate] = useState(() => todayStr());
   const [dueDate, setDueDate] = useState(() => addMonths(todayStr(), 1));
-  const [currency, setCurrency] = useState('CAD');
+  // The document currency: the base until another enabled one is picked.
+  const [currencyPick, setCurrency] = useState('');
+  const currency = currencyPick || cur.base;
   const [lines, setLines] = useState<DraftLine[]>([mkLine()]);
   const [lastBillID, setLastBillID] = useState('');
   const [payNo, setPayNo] = useState('');
@@ -65,10 +69,10 @@ export default function ApPage(_props: { userId?: string }) {
   const [allocAuto, setAllocAuto] = useState(false);
   const allocRef = useRef<HTMLDivElement>(null);
 
-  const expenseAccounts = rows.filter((r) => r.AccountType === 'expense' || r.AccountType === 'asset');
-  const expenseOptions = useMemo(() => accountOptions(expenseAccounts), [rows]);
+  const expenseOptions = useMemo(() => postableOptions(chart.accounts, { types: ['expense', 'asset'], currency, base: cur.base, bank: false }),
+    [chart.accounts, currency, cur.base]);
   const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
-  const vendorsOpts = useMemo(() => partyOptions(vendors), [vendors]);
+  const vendorsOpts = useMemo(() => partyOptions(vendors, t('party.bothMark')), [vendors, t]);
   // List filter (?q=), also how the global search lands on a document.
   const [q, setQ, listRef] = useListFilter<HTMLElement>();
   const shownBills = useMemo(() => rank(bills, q, (b) => [b.bill_no, b.vendor_name, b.bill_date, b.due_date, b.status, b.total]), [bills, q]);
@@ -83,7 +87,6 @@ export default function ApPage(_props: { userId?: string }) {
   }
 
   useEffect(() => {
-    trialBalance(companyID, year).then((x) => setRows(x ?? [])).catch((e) => setError(String(e)));
     listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
     listParties(companyID, 'vendor').then((x) => setVendors(x ?? [])).catch(() => {});
     reloadDocs();
@@ -168,8 +171,8 @@ export default function ApPage(_props: { userId?: string }) {
 
   async function handleBill() {
     setError(''); setOkMsg('');
-    if (!billNo) { setError('请填写账单号'); return; }
-    if (lines.some((l) => !l.account || !l.unit_price)) { setError('每行需要科目与单价'); return; }
+    if (!billNo) { setError(t('ap.billNoRequired')); return; }
+    if (lines.some((l) => !l.account || !l.unit_price)) { setError(t('misc.lineRequired')); return; }
     setBusy(true);
     try {
       const res = await postAPBill(companyID, {
@@ -188,7 +191,7 @@ export default function ApPage(_props: { userId?: string }) {
         })),
         tax_overrides: Object.entries(overrides).map(([code, amount]) => ({ code, amount })),
       });
-      setOkMsg(`账单 ${res.BillNo} 已过账 · 合计 ${res.Total} · GL ${res.GLEntryID.slice(0, 8)}…`);
+      setOkMsg(t('ap.billPosted').replace('{no}', res.BillNo).replace('{total}', res.Total).replace('{gl}', res.GLEntryID.slice(0, 8)));
       setLastBillID(res.ID);
       setPayVendorId(vendorId);
       setPayAmount(res.Total);
@@ -198,7 +201,7 @@ export default function ApPage(_props: { userId?: string }) {
       setOverrides({});
       reloadDocs();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '过账失败');
+      setError(e instanceof Error ? e.message : t('common.postFailed'));
     } finally {
       setBusy(false);
     }
@@ -206,7 +209,7 @@ export default function ApPage(_props: { userId?: string }) {
 
   async function handlePayment() {
     setError(''); setOkMsg('');
-    if (!payNo || !payAmount) { setError('请填写付款单号与金额'); return; }
+    if (!payNo || !payAmount) { setError(t('ap.payRequired')); return; }
     setBusy(true);
     try {
       const res = await postAPPayment(companyID, {
@@ -221,13 +224,13 @@ export default function ApPage(_props: { userId?: string }) {
         idempotency_key: `ap:pay:${payNo}`,
       });
       const left = toUnits(res.Amount) - toUnits(res.Allocated);
-      setOkMsg(`付款 ${res.PaymentNo} 已过账 · ${fmtUnits(toUnits(res.Amount))} · ${t('alloc.allocated')} ${fmtUnits(toUnits(res.Allocated))}` +
+      setOkMsg(`${t('ap.paymentPosted').replace('{no}', res.PaymentNo)} · ${fmtUnits(toUnits(res.Amount))} · ${t('alloc.allocated')} ${fmtUnits(toUnits(res.Allocated))}` +
         (left > 0n ? ` · ${t('alloc.leftAfter').replace('{amt}', fmtUnits(left))}` : ''));
       setPayNo(''); setPayAmount(''); setLastBillID('');
       await reloadDocs();
       if (left > 0n) openAlloc(res.ID, true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '付款失败');
+      setError(e instanceof Error ? e.message : t('ap.payFailed'));
     } finally {
       setBusy(false);
     }
@@ -256,7 +259,9 @@ export default function ApPage(_props: { userId?: string }) {
             </div>
             <div className="fld">
               <span>{t('ledger.currency')}</span>
-              <Combobox value={currency} onChange={(x) => setCurrency(normCurrency(x))} options={currencyOptions} freeText className="w-80" />
+              <select value={currency} onChange={(e) => setCurrency(e.target.value)} className="w-80">
+                {cur.codes.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
             </div>
           </div>
 
@@ -327,13 +332,13 @@ export default function ApPage(_props: { userId?: string }) {
 
           <div className="entry-actions">
             <button className="ghost" onClick={addLine}>+ {t('ledger.addLine')}</button>
-            <span className="muted small">可从 Excel 直接粘贴多行 · 拖单元格右下角小方块向下可批量填充</span>
+            <span className="muted small">{t('common.pasteHint')}</span>
             <div className="totals">
               <span className="lbl">{t('doc.grandTotal')}</span>
               <b>{fmtUnits(toUnits(gross))} {currency}</b>
             </div>
             <button className="primary" onClick={handleBill} disabled={busy}>
-              {busy ? '过账中…' : t('ap.postBill')}
+              {busy ? t('ledger.posting') : t('ap.postBill')}
             </button>
           </div>
         </section>

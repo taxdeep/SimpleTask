@@ -53,7 +53,7 @@ func (s *Server) Register(r chi.Router) {
 		// Allocation (核销): GET /allocations?payment_id|credit_id|doc_id,
 		// POST /receipts/{id}/allocations, POST /credits/{id}/allocations,
 		// DELETE /allocations/{id}.
-		settle.Mount(r, s.db, Settle, "receipts", creditSource)
+		settle.Mount(r, s.db, s.svc.eng.GL().Poster(), Settle, "receipts", creditSource)
 	})
 }
 

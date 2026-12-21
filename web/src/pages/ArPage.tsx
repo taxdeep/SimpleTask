@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { listARInvoices, listARReceipts, listParties, listTaxCodes, postARInvoice, postARReceipt, trialBalance } from '../lib/api';
+import { listARInvoices, listARReceipts, listParties, listTaxCodes, postARInvoice, postARReceipt } from '../lib/api';
 import { addMonths, todayStr } from '../lib/fiscalYear';
 import { useFiscalYear } from '../lib/useFiscalYear';
-import type { BalanceRow, ARLine, InvoiceListItem, Party, ReceiptListItem } from '../lib/types';
+import type { ARLine, InvoiceListItem, Party, ReceiptListItem } from '../lib/types';
 import type { TaxCode } from '../lib/api';
 import { useLang } from '../lib/i18n';
-import { accountOptions, partyOptions, taxOptions } from '../lib/partyLabel';
-import { currencyOptions, normCurrency } from '../lib/currencies';
+import { partyOptions, taxOptions } from '../lib/partyLabel';
+import { useCompanyCurrencies } from '../lib/currencies';
+import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { rank } from '../lib/search';
 import Combobox from '../components/Combobox';
 import ListFilter, { useListFilter } from '../components/ListFilter';
@@ -36,7 +37,8 @@ export default function ArPage(_props: { userId?: string }) {
   const { companyID = '' } = useParams();
   const { t } = useLang();
   const { year } = useFiscalYear(companyID);
-  const [rows, setRows] = useState<BalanceRow[]>([]);
+  const chart = useChartAccounts(companyID);
+  const cur = useCompanyCurrencies(companyID);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const [invoices, setInvoices] = useState<InvoiceListItem[]>([]);
   const [receipts, setReceipts] = useState<ReceiptListItem[]>([]);
@@ -48,7 +50,9 @@ export default function ArPage(_props: { userId?: string }) {
   const [invNo, setInvNo] = useState('');
   const [invDate, setInvDate] = useState(() => todayStr());
   const [dueDate, setDueDate] = useState(() => addMonths(todayStr(), 1));
-  const [currency, setCurrency] = useState('CAD');
+  // The document currency: the base until another enabled one is picked.
+  const [currencyPick, setCurrency] = useState('');
+  const currency = currencyPick || cur.base;
   const [lines, setLines] = useState<DraftLine[]>([mkLine()]);
   const [lastInvoiceID, setLastInvoiceID] = useState('');
   const [rcptNo, setRcptNo] = useState('');
@@ -63,10 +67,9 @@ export default function ArPage(_props: { userId?: string }) {
   const [allocAuto, setAllocAuto] = useState(false);
   const allocRef = useRef<HTMLDivElement>(null);
 
-  const incomeAccounts = rows.filter((r) => r.AccountType === 'income' || r.AccountType === 'expense');
-  const incomeOptions = useMemo(() => accountOptions(incomeAccounts), [rows]);
+  const incomeOptions = useMemo(() => postableOptions(chart.accounts, { types: ['income', 'expense'], bank: false }), [chart.accounts]);
   const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
-  const customersOpts = useMemo(() => partyOptions(customers), [customers]);
+  const customersOpts = useMemo(() => partyOptions(customers, t('party.bothMark')), [customers, t]);
   // List filter (?q=), also how the global search lands on a document.
   const [q, setQ, listRef] = useListFilter<HTMLElement>();
   const shownInvoices = useMemo(() => rank(invoices, q, (i) => [i.invoice_no, i.contact_name, i.issue_date, i.due_date, i.status, i.total]), [invoices, q]);
@@ -81,7 +84,6 @@ export default function ArPage(_props: { userId?: string }) {
   }
 
   useEffect(() => {
-    trialBalance(companyID, year).then((x) => setRows(x ?? [])).catch((e) => setError(String(e)));
     listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
     listParties(companyID, 'customer').then((x) => setCustomers(x ?? [])).catch(() => {});
     reloadDocs();
@@ -166,8 +168,8 @@ export default function ArPage(_props: { userId?: string }) {
 
   async function handleInvoice() {
     setError(''); setOkMsg('');
-    if (!invNo) { setError('请填写发票号'); return; }
-    if (lines.some((l) => !l.account || !l.unit_price)) { setError('每行需要科目与单价'); return; }
+    if (!invNo) { setError(t('ar.invNoRequired')); return; }
+    if (lines.some((l) => !l.account || !l.unit_price)) { setError(t('misc.lineRequired')); return; }
     setBusy(true);
     try {
       const res = await postARInvoice(companyID, {
@@ -185,7 +187,7 @@ export default function ArPage(_props: { userId?: string }) {
           tax_code_id: l.tax || undefined,
         })),
       });
-      setOkMsg(`发票 ${res.InvoiceNo} 已过账 · 合计 ${res.Total} · GL ${res.GLEntryID.slice(0, 8)}…`);
+      setOkMsg(t('ar.invoicePosted').replace('{no}', res.InvoiceNo).replace('{total}', res.Total).replace('{gl}', res.GLEntryID.slice(0, 8)));
       setLastInvoiceID(res.ID);
       setRcptContactId(contactId);
       setRcptAmount(res.Total);
@@ -194,7 +196,7 @@ export default function ArPage(_props: { userId?: string }) {
       setLines([mkLine(defaultTax)]);
       reloadDocs();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '过账失败');
+      setError(e instanceof Error ? e.message : t('common.postFailed'));
     } finally {
       setBusy(false);
     }
@@ -202,7 +204,7 @@ export default function ArPage(_props: { userId?: string }) {
 
   async function handleReceipt() {
     setError(''); setOkMsg('');
-    if (!rcptNo || !rcptAmount) { setError('请填写收款单号与金额'); return; }
+    if (!rcptNo || !rcptAmount) { setError(t('ar.rcptRequired')); return; }
     setBusy(true);
     try {
       const res = await postARReceipt(companyID, {
@@ -217,13 +219,13 @@ export default function ArPage(_props: { userId?: string }) {
         idempotency_key: `ar:rcpt:${rcptNo}`,
       });
       const left = toUnits(res.Amount) - toUnits(res.Allocated);
-      setOkMsg(`收款 ${res.PaymentNo} 已过账 · ${fmtUnits(toUnits(res.Amount))} · ${t('alloc.allocated')} ${fmtUnits(toUnits(res.Allocated))}` +
+      setOkMsg(`${t('ar.receiptPosted').replace('{no}', res.PaymentNo)} · ${fmtUnits(toUnits(res.Amount))} · ${t('alloc.allocated')} ${fmtUnits(toUnits(res.Allocated))}` +
         (left > 0n ? ` · ${t('alloc.leftAfter').replace('{amt}', fmtUnits(left))}` : ''));
       setRcptNo(''); setRcptAmount(''); setLastInvoiceID('');
       await reloadDocs();
       if (left > 0n) openAlloc(res.ID, true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '收款失败');
+      setError(e instanceof Error ? e.message : t('ar.receiptFailed'));
     } finally {
       setBusy(false);
     }
@@ -252,7 +254,9 @@ export default function ArPage(_props: { userId?: string }) {
             </div>
             <div className="fld">
               <span>{t('ledger.currency')}</span>
-              <Combobox value={currency} onChange={(x) => setCurrency(normCurrency(x))} options={currencyOptions} freeText className="w-80" />
+              <select value={currency} onChange={(e) => setCurrency(e.target.value)} className="w-80">
+                {cur.codes.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
             </div>
           </div>
 
@@ -323,13 +327,13 @@ export default function ArPage(_props: { userId?: string }) {
 
           <div className="entry-actions">
             <button className="ghost" onClick={addLine}>+ {t('ledger.addLine')}</button>
-            <span className="muted small">可从 Excel 直接粘贴多行 · 拖单元格右下角小方块向下可批量填充</span>
+            <span className="muted small">{t('common.pasteHint')}</span>
             <div className="totals">
               <span className="lbl">{t('doc.grandTotal')}</span>
               <b>{fmtUnits(toUnits(gross))} {currency}</b>
             </div>
             <button className="primary" onClick={handleInvoice} disabled={busy}>
-              {busy ? '过账中…' : t('ar.postInvoice')}
+              {busy ? t('ledger.posting') : t('ar.postInvoice')}
             </button>
           </div>
         </section>

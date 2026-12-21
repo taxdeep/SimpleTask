@@ -292,7 +292,7 @@ export default function App() {
   }
 
   if (loading) {
-    return <div className="center">加载中…</div>;
+    return <LanguageProvider><LoadingScreen /></LanguageProvider>;
   }
 
   if (!userId && needsFirstRun) {
@@ -322,4 +322,10 @@ export default function App() {
       <ConfirmHost />
     </LanguageProvider>
   );
+}
+
+/** The loading placeholder, in the saved UI language. */
+function LoadingScreen() {
+  const { t } = useLang();
+  return <div className="center">{t('common.loading')}</div>;
 }

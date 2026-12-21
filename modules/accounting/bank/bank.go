@@ -1,5 +1,7 @@
 // Package bank owns bank accounts and their transactions. Each bank account is
-// backed by a gl.accounts row with control_module='bank'. A transaction is
+// backed by a gl.accounts row with control_module='bank': the bank module
+// maintains it, but any source may post to it (a manual entry, say), and the
+// balance and reconciliation read the ledger lines. A transaction is
 // recorded in bank.transactions AND posted to GL through gl.Poster (ADR D10):
 //   - deposit  (+) -> debit bank asset, credit a clearing/other account
 //   - withdraw (-) -> credit bank asset, debit a clearing/other account
@@ -19,6 +21,7 @@ import (
 	"citus/core/contracts"
 	"citus/core/engineapi"
 	glapi "citus/core/gl/api"
+	gl_domain "citus/core/gl/domain"
 	"citus/core/platform"
 	bankmig "citus/modules/accounting/bank/migrations"
 )
@@ -30,9 +33,12 @@ const (
 	// so bank balances never mix with the generic cash account (1000) that AR/AP
 	// receipts and payments post to.
 	BankAccountCodeBase = 1010
-	// DefaultOpeningEquity is the equity account credited when a bank account is
-	// created with a non-zero opening balance.
-	DefaultOpeningEquity = "3200"
+	// DefaultOpeningEquity is the default of the opening-balance-equity role
+	// (glapi.RoleOpeningEquity), credited when a bank account is created with
+	// a non-zero opening balance. Opening balances are kept apart from
+	// retained earnings until the books are reconciled (QuickBooks' Opening
+	// Balance Equity); the company's own account comes from the role.
+	DefaultOpeningEquity = "3900"
 )
 
 // Module returns the bank functional module.
@@ -54,6 +60,25 @@ func (bankModule) Permissions() []platform.Permission {
 
 func (bankModule) Register(reg engineapi.Registrar) error {
 	_ = reg
+	// The chart asks before deactivating or retyping an account a
+	// reconciliation in progress will post its adjustments to.
+	glapi.RegisterReferenceCheck("bank", func(ctx context.Context, tx platform.Tx, code string) ([]string, error) {
+		if ok, err := glapi.TableExists(ctx, tx, "bank.reconciliations"); err != nil || !ok {
+			return nil, err
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `
+			SELECT count(*) FROM bank.reconciliations
+			WHERE company_id = $1 AND status = 'draft'
+			  AND (service_charge_account = $2 OR interest_account = $2)`,
+			string(tx.CompanyID()), code).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			return []string{"Bank reconciliation in progress (service charge / interest)"}, nil
+		}
+		return nil, nil
+	})
 	return nil
 }
 
@@ -129,9 +154,13 @@ func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountI
 	if in.Name == "" {
 		return Account{}, errors.New("bank: name required")
 	}
-	if in.Currency == "" {
-		in.Currency = "CAD"
+	// A bank account is an asset: it may be kept in the base currency or in a
+	// foreign currency the company has enabled.
+	cur, err := glapi.AccountCurrency(ctx, tx, "asset", in.Currency)
+	if err != nil {
+		return Account{}, err
 	}
+	in.Currency = cur
 
 	// Pick the next free code in the bank block (1010, 1011, …).
 	code, err := s.nextBankAccountCode(ctx, tx)
@@ -177,7 +206,11 @@ func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountI
 		if e != nil {
 			return Account{}, fmt.Errorf("bank: resolve cash account: %w", e)
 		}
-		if e := ensureOpeningEquity(ctx, tx, string(tx.CompanyID()), cur); e != nil {
+		equity, e := glapi.RoleCode(ctx, tx, glapi.RoleOpeningEquity)
+		if e != nil {
+			return Account{}, e
+		}
+		if e := ensureOpeningEquity(ctx, tx, string(tx.CompanyID()), equity); e != nil {
 			return Account{}, e
 		}
 		openDate, e := openingDate(ctx, tx, in.OpeningDate)
@@ -196,7 +229,7 @@ func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountI
 			Memo:           "Bank opening balance " + in.Name,
 			Lines: balanced([]glapi.Line{
 				fxLine(code, ob, rate, true, cur, ""),
-				fxLine(DefaultOpeningEquity, ob, rate, false, cur, ""),
+				fxLine(equity, ob, rate, false, cur, ""),
 			}),
 		}); perr != nil {
 			return Account{}, fmt.Errorf("bank: post opening balance: %w", perr)
@@ -210,6 +243,12 @@ func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountI
 // accounts, so these codes never collide with the AR/AP control accounts.
 func (s *Service) nextBankAccountCode(ctx context.Context, tx platform.Tx) (string, error) {
 	var n int
+	// Serialise allocations per company: two bank accounts created at once
+	// would otherwise both take MAX+1 and collide on the unique code.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('bank.code:' || $1))`,
+		string(tx.CompanyID())); err != nil {
+		return "", fmt.Errorf("bank: lock code block: %w", err)
+	}
 	// MAX over the numeric codes in the 10xx block; 1009 is the base so the
 	// first allocation is 1010. Codes that are not purely numeric are excluded
 	// by the regex before the cast.
@@ -222,6 +261,10 @@ func (s *Service) nextBankAccountCode(ctx context.Context, tx platform.Tx) (stri
 	}
 	if n < BankAccountCodeBase {
 		n = BankAccountCodeBase
+	}
+	if n > 1099 {
+		return "", gl_domain.Refuse("bank.code_block_full",
+			"bank: the bank account codes 1010–1099 are all used; deactivate unused bank accounts' codes first")
 	}
 	return strconv.Itoa(n), nil
 }
@@ -237,15 +280,18 @@ func (s *Service) cashAccountCode(ctx context.Context, tx platform.Tx, glAccount
 }
 
 // ensureOpeningEquity creates the opening-balance equity account on demand, so
-// a company whose chart lacks it can still record an opening balance.
-func ensureOpeningEquity(ctx context.Context, tx platform.Tx, companyID, currency string) error {
+// a company whose chart lacks it can still record an opening balance. Equity
+// is kept in the base currency, whatever the bank account's currency.
+func ensureOpeningEquity(ctx context.Context, tx platform.Tx, companyID, code string) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable)
-		SELECT $1, $2, $3, 'equity', $4, TRUE
+		SELECT $1, $2, $3, 'equity',
+		       COALESCE((SELECT NULLIF(base_currency, '') FROM tenancy.companies WHERE id = $1), 'CAD'),
+		       TRUE
 		WHERE NOT EXISTS (
 			SELECT 1 FROM gl.accounts WHERE company_id = $1 AND code = $2
 		)`,
-		companyID, DefaultOpeningEquity, "Opening Balance Equity", currency)
+		companyID, code, "Opening Balance Equity")
 	return err
 }
 
@@ -425,7 +471,9 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 			if deposit {
 				acct := tl.SalesAccount
 				if acct == "" {
-					acct = defaultTaxOutput
+					if acct, err = glapi.RoleCode(ctx, tx, glapi.RoleSalesTax); err != nil {
+						return Transaction{}, err
+					}
 				}
 				lines = append(lines, fxLine(acct, tl.Amount, rate, false, currency, tl.Code))
 				continue
@@ -433,7 +481,9 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 			if !tl.RecoverableAmount.IsZero() {
 				acct := tl.PurchaseAccount
 				if acct == "" {
-					acct = defaultTaxInput
+					if acct, err = glapi.RoleCode(ctx, tx, glapi.RolePurchaseTax); err != nil {
+						return Transaction{}, err
+					}
 				}
 				lines = append(lines, fxLine(acct, tl.RecoverableAmount, rate, true, currency, tl.Code))
 			}
@@ -475,12 +525,6 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 	t.Amount, _ = platform.NewMoneyFromString(amount)
 	return t, nil
 }
-
-// Default tax accounts, for a tax code that names none.
-const (
-	defaultTaxOutput = "2200"
-	defaultTaxInput  = "1300"
-)
 
 // rate is the base-currency rate of the account currency on a date (1 for
 // the base currency); a foreign currency without a rate is refused.

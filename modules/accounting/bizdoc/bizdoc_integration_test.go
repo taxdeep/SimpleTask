@@ -116,6 +116,16 @@ func setup(t *testing.T) *env {
 			t.Fatalf("%s: %v", m.table, err)
 		}
 	}
+	// The company keeps CAD books with USD enabled (documents in a currency
+	// the company has not enabled are refused).
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO tenancy.organizations (id, name) VALUES ('00000000-0000-0000-0000-0000000000cf', 'Bizdoc Org')
+		ON CONFLICT (id) DO NOTHING;
+		INSERT INTO tenancy.companies (id, org_id, name, base_currency, allowed_currencies)
+		VALUES ('`+cid+`', '00000000-0000-0000-0000-0000000000cf', 'Bizdoc Co', 'CAD', 'USD')
+		ON CONFLICT (id) DO UPDATE SET base_currency = 'CAD', allowed_currencies = 'USD';`); err != nil {
+		t.Fatalf("company: %v", err)
+	}
 	pdb := platform.NewDB(db, platform.DBConfig{MaxRetries: 0})
 	if err := pdb.InTx(ctx, platform.CompanyID(cid), func(tx platform.Tx) error {
 		for m := 1; m <= 12; m++ {
@@ -604,6 +614,18 @@ func TestPaymentAccount(t *testing.T) {
 	bad(map[string]any{"account_code": "1200"}, "ar.bad_account") // AR control
 	bad(map[string]any{"account_code": "9999"}, "ar.bad_account") // missing
 	bad(map[string]any{"method": "barter"}, "ar.bad_method")
+
+	// A bank-module account takes receipts and payments (COA audit D1); a
+	// USD bank account only takes USD ones.
+	if _, err := e.db.Exec(`
+		INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable, control_module) VALUES
+		  ($1, '1020', 'Chequing', 'asset', 'CAD', TRUE, 'bank'),
+		  ($1, '1021', 'US account', 'asset', 'USD', TRUE, 'bank')`, cid); err != nil {
+		t.Fatal(err)
+	}
+	e.receipt("P-3", cust, "CAD", "2026-07-01", "12", nil, map[string]any{"account_code": "1020"})
+	num(t, "P-3 debit 1020", glDebit("P-3", "1020"), "12")
+	bad(map[string]any{"account_code": "1021"}, "ar.bad_account") // CAD receipt, USD account
 
 	// AP mirrors it: credit the chosen account.
 	vend := e.party("vendor", "Payee", nil)

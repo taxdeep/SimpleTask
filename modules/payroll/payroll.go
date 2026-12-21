@@ -7,7 +7,6 @@ package payroll
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -44,6 +43,16 @@ func (payrollModule) Permissions() []platform.Permission {
 
 func (payrollModule) Register(reg engineapi.Registrar) error {
 	_ = reg
+	// The chart asks before deactivating or retyping a mapped account. The
+	// settings row exists once payroll is used; without it nothing is mapped.
+	glapi.RegisterReferenceCheck("payroll", func(ctx context.Context, tx platform.Tx, code string) ([]string, error) {
+		return glapi.SettingReferences(ctx, tx, "payroll.settings", code, []glapi.SettingRef{
+			{Column: "wages_expense_account", Label: "Payroll settings: wages expense"},
+			{Column: "employer_expense_account", Label: "Payroll settings: employer contributions expense"},
+			{Column: "remittance_payable_account", Label: "Payroll settings: remittances payable"},
+			{Column: "net_pay_payable_account", Label: "Payroll settings: net pay payable"},
+		})
+	})
 	return nil
 }
 
@@ -181,21 +190,18 @@ func validateMapping(ctx context.Context, tx platform.Tx, st Settings) error {
 		if c.code == "" {
 			return fail("settings.account_required", "the %s account is required", c.label)
 		}
-		var typ, control string
-		var postable, active bool
-		err := tx.QueryRowContext(ctx, `
-			SELECT type::text, is_postable, is_active, COALESCE(control_module, '')
-			FROM gl.accounts WHERE company_id = $1 AND code = $2`,
-			string(tx.CompanyID()), c.code).Scan(&typ, &postable, &active, &control)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fail("settings.account_not_found", "%s account %s not found", c.label, c.code)
-		}
-		if err != nil {
-			return fmt.Errorf("payroll: read %s account: %w", c.label, err)
-		}
-		if !postable || !active || control != "" || glapi.AccountType(typ) != c.want {
+		_, err := glapi.CheckAccount(ctx, tx, c.code, glapi.Requirement{
+			Types: []glapi.AccountType{c.want}, Control: glapi.NoControl})
+		var p *glapi.AccountProblem
+		if errors.As(err, &p) {
+			if p.Reason == "not_found" {
+				return fail("settings.account_not_found", "%s account %s not found", c.label, c.code)
+			}
 			return fail("settings.bad_account", "%s account %s must be an active, postable, non-control %s account",
 				c.label, c.code, c.want)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return nil

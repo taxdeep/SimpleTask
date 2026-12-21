@@ -6,16 +6,15 @@ import {
   listBankTransactions,
   postBankTransaction,
   listTaxCodes,
-  trialBalance,
 } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
-import { useFiscalYear } from '../lib/useFiscalYear';
 import { useLang } from '../lib/i18n';
-import type { BalanceRow, BankAccount, BankTransaction } from '../lib/types';
+import type { BankAccount, BankTransaction } from '../lib/types';
 import LineGrid, { parseAmount } from '../components/LineGrid';
 import Combobox from '../components/Combobox';
-import { currencyOptions, normCurrency } from '../lib/currencies';
-import { accountOptions, taxOptions } from '../lib/partyLabel';
+import { useCompanyCurrencies } from '../lib/currencies';
+import { taxOptions } from '../lib/partyLabel';
+import { postableOptions, useChartAccounts } from '../lib/accounts';
 import type { TaxCode } from '../lib/api';
 
 /** One editable bank transaction line (Excel-style batch entry). */
@@ -38,21 +37,22 @@ function mkTx(date: string): DraftTx {
 export default function BankPage() {
   const { companyID = '' } = useParams();
   const { t } = useLang();
-  const { year } = useFiscalYear(companyID);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   // ?account=<id> (from the global search) preselects a bank account.
   const [params] = useSearchParams();
   const wantedId = params.get('account') ?? '';
   const [selectedId, setSelectedId] = useState(wantedId);
   const [txs, setTxs] = useState<BankTransaction[]>([]);
-  const [glAccounts, setGlAccounts] = useState<BalanceRow[]>([]);
+  // Chart of accounts, for the counter-account picker.
+  const chart = useChartAccounts(companyID);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
 
   // new account form
   const [accName, setAccName] = useState('');
   const [accNo, setAccNo] = useState('');
-  const [accCur, setAccCur] = useState('CAD');
+  const cur = useCompanyCurrencies(companyID);
+  const [accCur, setAccCur] = useState('');
   const [opening, setOpening] = useState('0.00');
 
   // new transaction batch grid
@@ -72,7 +72,7 @@ export default function BankPage() {
         setSelectedId(list[0].id);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败');
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
   }
 
@@ -81,7 +81,7 @@ export default function BankPage() {
       const txs = await listBankTransactions(companyID, accountId);
       setTxs(txs ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败');
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
   }
 
@@ -94,12 +94,6 @@ export default function BankPage() {
     listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
   }, [companyID]);
 
-  // Chart of accounts, for the counter-account picker.
-  useEffect(() => {
-    trialBalance(companyID, year)
-      .then((rows) => setGlAccounts(rows ?? []))
-      .catch(() => {});
-  }, [companyID, year]);
 
   useEffect(() => {
     if (wantedId) setSelectedId(wantedId);
@@ -118,14 +112,14 @@ export default function BankPage() {
     setBusy(true);
     try {
       const acc = await createBankAccount(companyID, {
-        name: accName, account_number: accNo, currency: accCur, opening_balance: opening,
+        name: accName, account_number: accNo, currency: accCur || cur.base, opening_balance: opening,
       });
       setAccName(''); setAccNo(''); setOpening('0.00');
       setOk(t('bank.addAccount') + ' ✓');
       await refresh();
       if (acc.id) setSelectedId(acc.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败');
+      setError(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
     }
@@ -195,7 +189,7 @@ export default function BankPage() {
     setError(''); setOk('');
     const valid = txLines.filter((l) => l.amount && parseAmount(l.amount) !== 0 && l.counter);
     if (valid.length === 0) {
-      setError('请至少填写一行：金额与对方科目');
+      setError(t('bank.errEmpty'));
       return;
     }
     setBusy(true);
@@ -216,17 +210,22 @@ export default function BankPage() {
         done++;
       }
       setTxLines([mkTx(txDate)]);
-      setOk(t('bank.post') + ' ✓ ' + done + ' 笔');
+      setOk(t('bank.post') + ' ✓ ' + t('bank.postedCount').replace('{n}', String(done)));
       await Promise.all([refresh(), loadTx(selectedId)]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : `过账失败（已过 ${done} 笔）`);
+      setError(err instanceof Error ? err.message : t('bank.postFailedPartial').replace('{n}', String(done)));
     } finally {
       setBusy(false);
     }
   }
 
   const selected = accounts.find((a) => a.id === selectedId);
-  const counterOptions = useMemo(() => accountOptions(glAccounts), [glAccounts]);
+  // The counter account takes the bank account's currency: a base account,
+  // or a foreign one in the same currency; never the bank account itself.
+  const counterOptions = useMemo(() => postableOptions(
+    chart.accounts.filter((a) => a.code !== selected?.gl_code),
+    { currency: selected?.currency || cur.base, base: cur.base },
+  ), [chart.accounts, selected?.gl_code, selected?.currency, cur.base]);
 
   return (
     <div className="page">
@@ -246,7 +245,9 @@ export default function BankPage() {
             <div className="form-row">
               <label>
                 {t('bank.currency')}
-                <Combobox value={accCur} onChange={(x) => setAccCur(normCurrency(x))} options={currencyOptions} freeText className="w-60" />
+                <select value={accCur || cur.base} onChange={(e) => setAccCur(e.target.value)} className="w-90">
+                  {cur.codes.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
               </label>
               <label className="grow">
                 {t('bank.opening')}
@@ -270,7 +271,7 @@ export default function BankPage() {
             >
               <div>
                 <strong>{a.name}</strong>
-                <span className="muted">{a.account_number} · {a.currency}</span>
+                <span className="muted">{a.account_number ? `${a.account_number} · ${a.currency}` : a.currency}</span>
               </div>
               <b>{a.balance} {a.currency}</b>
             </button>
@@ -342,7 +343,7 @@ export default function BankPage() {
 
             <div className="entry-actions">
               <button className="ghost" type="button" onClick={addTx}>+ {t('doc.addLine')}</button>
-              <span className="muted small">可从 Excel 直接粘贴多行 · 拖右下角小方块向下批量填充 · {t('bank.taxHint')}</span>
+              <span className="muted small">{t('common.pasteHint')} · {t('bank.taxHint')}</span>
               <div className="totals">
                 <span className="lbl">{t('bank.deposit')}</span>
                 <b>{txLines.filter((l) => l.dir === 'in').reduce((s, l) => s + parseAmount(l.amount), 0).toFixed(2)}</b>
@@ -350,7 +351,7 @@ export default function BankPage() {
                 <b>{txLines.filter((l) => l.dir === 'out').reduce((s, l) => s + parseAmount(l.amount), 0).toFixed(2)}</b>
               </div>
               <button className="primary" type="submit" disabled={busy || !selectedId}>
-                {busy ? '过账中…' : t('bank.post')}
+                {busy ? t('ledger.posting') : t('bank.post')}
               </button>
             </div>
           </form>

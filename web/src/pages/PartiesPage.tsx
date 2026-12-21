@@ -9,7 +9,7 @@ import {
 } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import { rank } from '../lib/search';
-import { currencyOptions, normCurrency } from '../lib/currencies';
+import { useCompanyCurrencies } from '../lib/currencies';
 import Combobox from '../components/Combobox';
 import ListFilter, { useListFilter } from '../components/ListFilter';
 import type { Party, PartyInput } from '../lib/types';
@@ -25,6 +25,7 @@ const emptyForm: PartyInput = {
 
 export default function PartiesPage({ kind }: { kind: Kind }) {
   const { companyID = '' } = useParams();
+  const cur = useCompanyCurrencies(companyID);
   const { t } = useLang();
   const [parties, setParties] = useState<Party[]>([]);
   const [form, setForm] = useState<PartyInput>(emptyForm);
@@ -40,12 +41,18 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // A new contact defaults to the base currency once the company is known.
+  useEffect(() => {
+    if (cur.loaded && !editingId) setForm((f) => ({ ...f, currency: cur.base }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cur.loaded, cur.base]);
+
   async function refresh() {
     try {
       const list = await listParties(companyID, kind);
       setParties(list ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败');
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
   }
 
@@ -55,7 +62,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   }, [companyID, kind]);
 
   function resetForm() {
-    setForm({ ...emptyForm, type: kind, currency: 'CAD' });
+    setForm({ ...emptyForm, type: kind, currency: cur.base });
     setEditingId('');
   }
 
@@ -76,7 +83,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
       resetForm();
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败');
+      setError(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
     }
@@ -100,7 +107,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
       await deleteParty(companyID, p.id);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '删除失败');
+      setError(err instanceof Error ? err.message : t('parties.deleteFailed'));
     }
   }
 
@@ -125,7 +132,9 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
               </label>
               <label>
                 {t('party.currency')}
-                <Combobox value={form.currency} onChange={(x) => setForm((f) => ({ ...f, currency: normCurrency(x) }))} options={currencyOptions} freeText className="w-60" />
+                <select value={form.currency} onChange={(e) => setForm((f) => ({ ...f, currency: e.target.value }))} className="w-60">
+                  {(cur.codes.includes(form.currency) ? cur.codes : [...cur.codes, form.currency]).map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
               </label>
             </div>
             <div className="form-row">

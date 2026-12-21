@@ -147,6 +147,37 @@ func (e *profileEnv) periodShape(month, day int) (n, years, overlaps, misshapen 
 	return
 }
 
+func (e *profileEnv) accountCurrency(code string) string {
+	e.t.Helper()
+	var cur string
+	if err := e.db.InTx(e.ctx, e.cid, func(tx platform.Tx) error {
+		return tx.QueryRowContext(e.ctx, `SELECT currency FROM gl.accounts WHERE code = $1`, code).Scan(&cur)
+	}); err != nil {
+		e.t.Fatalf("account currency: %v", err)
+	}
+	return cur
+}
+
+// TestCompanyProfileCurrencyInUse (D13): an enabled currency that an account
+// is kept in cannot be removed; once the account is gone it can.
+func TestCompanyProfileCurrencyInUse(t *testing.T) {
+	e := newProfileEnv(t)
+	const p = "/profile"
+	if code, obj := e.patch(e.owner, p, `{"name":"Profile Books","allowed_currencies":["USD"]}`); code != 200 {
+		t.Fatalf("enable USD: %d %v", code, obj)
+	}
+	e.exec(`INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable)
+		VALUES ($1, '1050', 'US cash', 'asset', 'USD', TRUE)`, string(e.cid))
+	code, obj := e.patch(e.owner, p, `{"name":"Profile Books","allowed_currencies":[]}`)
+	if code != http.StatusConflict || obj["code"] != "company.currency_in_use" || !strings.Contains(field(obj, "message"), "1050") {
+		t.Fatalf("remove a used currency: %d %v, want 409 company.currency_in_use naming 1050", code, obj)
+	}
+	e.exec(`UPDATE gl.accounts SET is_active = FALSE WHERE code = '1050'`)
+	if code, obj := e.patch(e.owner, p, `{"name":"Profile Books","allowed_currencies":[]}`); code != 200 {
+		t.Fatalf("remove an unused currency: %d %v", code, obj)
+	}
+}
+
 func field(obj map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if v, ok := obj[k].(string); ok {
@@ -169,8 +200,15 @@ func TestCompanyProfileBaseCurrency(t *testing.T) {
 	if code, obj := e.patch(e.owner, p, `{"name":"Profile Books","base_currency":"USD","fiscal_year_start":"2000-01-01"}`); code != 200 || field(obj, "BaseCurrency", "base_currency") != "USD" {
 		t.Fatalf("change base before posting: %d %v", code, obj)
 	}
+	// The accounts kept in the old base moved with it (D14).
+	if cur := e.accountCurrency("1000"); cur != "USD" {
+		t.Fatalf("1000 after the base change: %s, want USD", cur)
+	}
 	if code, obj := e.patch(e.owner, p, `{"name":"Profile Books","base_currency":"CAD","fiscal_year_start":"2000-01-01"}`); code != 200 {
 		t.Fatalf("change back: %d %v", code, obj)
+	}
+	if cur := e.accountCurrency("1000"); cur != "CAD" {
+		t.Fatalf("1000 after changing back: %s, want CAD", cur)
 	}
 
 	e.post("2026-03-01")

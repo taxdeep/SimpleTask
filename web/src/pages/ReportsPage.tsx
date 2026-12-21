@@ -56,7 +56,7 @@ export default function ReportsPage() {
       setSheet(b ?? []);
       setIncome(c ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败');
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -70,7 +70,7 @@ export default function ReportsPage() {
     try {
       setDetail(await accountDetail(companyID, code));
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败');
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
   }
 

@@ -38,10 +38,10 @@ type Line struct {
 	Credit      platform.Money
 	BaseDebit   platform.Money // converted amount; equals Debit when currency is base
 	BaseCredit  platform.Money
-	Currency    string   // ISO 4217, e.g. "CAD"
+	Currency    string         // ISO 4217, e.g. "CAD"
 	Rate        platform.Money // base per 1 foreign unit, in 10 decimals
-	ContactID   string   // optional AR/AP contact reference
-	TaxCodeID   string   // optional tax code reference
+	ContactID   string         // optional AR/AP contact reference
+	TaxCodeID   string         // optional tax code reference
 }
 
 // SourceRef identifies the business document that produced this entry, for
@@ -99,21 +99,36 @@ type Account struct {
 	Name       string
 	Type       AccountType
 	IsPostable bool
-	// ControlModule, if non-empty, marks a control account owned by another
-	// module (e.g. "ar" for Accounts Receivable). The Poster refuses any
-	// posting to a control account from a different module (ADR 2.4).
+	// ControlModule, if non-empty, marks an account owned by a module (e.g.
+	// "ar" for Accounts Receivable): the chart keeps its type, currency and
+	// active flag. Whether other sources may post to it is RestrictsPosting.
 	ControlModule string
+	// Currency is the account's currency: a foreign currency account takes
+	// lines in that currency only (CheckLineCurrency).
+	Currency string
+}
+
+// RestrictsPosting reports whether an account owned by module takes postings
+// from that module only (ADR 2.4). AR and AP control accounts do: their
+// balance must equal the open documents of the subledger. A bank account is
+// owned by the bank module (it is created and maintained there) but open to
+// every source, as in QuickBooks / Sage: a manual entry may record a
+// shareholder loan deposited or a transfer, and reconciliation reads the
+// ledger lines whatever their source. Keep in step with
+// gl.fn_check_control_account (migration 0006).
+func RestrictsPosting(module string) bool {
+	return module != "" && module != "bank"
 }
 
 // AccountType is one of five account categories (ADR 2.1).
 type AccountType string
 
 const (
-	AccountAsset    AccountType = "asset"
+	AccountAsset     AccountType = "asset"
 	AccountLiability AccountType = "liability"
-	AccountEquity   AccountType = "equity"
-	AccountIncome   AccountType = "income"
-	AccountExpense  AccountType = "expense"
+	AccountEquity    AccountType = "equity"
+	AccountIncome    AccountType = "income"
+	AccountExpense   AccountType = "expense"
 )
 
 // Accounts is the read-only chart-of-accounts accessor.
@@ -186,9 +201,9 @@ type MonthlyCloser interface {
 // YearEndLine is one closing line: an income/expense account and the amount to
 // zero it out (its net balance, signed).
 type YearEndLine struct {
-	AccountCode string       `json:"account_code"`
-	AccountName string       `json:"account_name"`
-	Type        AccountType  `json:"type"`
+	AccountCode string         `json:"account_code"`
+	AccountName string         `json:"account_name"`
+	Type        AccountType    `json:"type"`
 	Net         platform.Money `json:"net"`
 }
 

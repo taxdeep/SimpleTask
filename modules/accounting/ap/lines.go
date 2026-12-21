@@ -55,6 +55,14 @@ func (s *Service) buildPurchase(ctx context.Context, tx platform.Tx, currency st
 	in []BillLineInput, rate platform.Money, credit bool, overrides []TaxOverride) (purchase, error) {
 	out := purchase{gl: make([]glapi.Line, 0, len(in)*2+1), lineTax: make([]platform.Money, len(in))}
 	debit := !credit
+	apControl, err := glapi.RoleCode(ctx, tx, glapi.RoleAPControl)
+	if err != nil {
+		return purchase{}, err
+	}
+	inputTax, err := glapi.RoleCode(ctx, tx, glapi.RolePurchaseTax)
+	if err != nil {
+		return purchase{}, err
+	}
 	calc, taxErr := s.eng.Tax()
 
 	// 1. Net amounts and the tax components of every line.
@@ -128,7 +136,7 @@ func (s *Service) buildPurchase(ctx context.Context, tx platform.Tx, currency st
 			if !tl.RecoverableAmount.IsZero() {
 				acct := tl.PurchaseAccount
 				if acct == "" {
-					acct = DefaultTaxInput
+					acct = inputTax
 				}
 				out.gl = append(out.gl, glLine(acct, tl.RecoverableAmount, rate, debit, currency, tl.Code))
 			}
@@ -141,7 +149,7 @@ func (s *Service) buildPurchase(ctx context.Context, tx platform.Tx, currency st
 		}
 	}
 	out.gross = out.net.Add(out.tax)
-	out.gl = append(out.gl, controlLine(DefaultAPControl, out.gross, rate, credit, currency, out.gl))
+	out.gl = append(out.gl, controlLine(apControl, out.gross, rate, credit, currency, out.gl))
 	return out, nil
 }
 

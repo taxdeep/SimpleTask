@@ -213,25 +213,16 @@ func (s *Service) validateAdjustments(ctx context.Context, tx platform.Tx, adj A
 		if strings.TrimSpace(code) == "" {
 			return recFail("adjustment_account_required", "%s account is required when the amount is non-zero", label)
 		}
-		// Read the chart directly (as the rest of this module does): the
-		// engine's Accounts() extension point is not wired in the server.
-		var typ, control string
-		var postable, active bool
-		err := tx.QueryRowContext(ctx, `
-			SELECT type::text, is_postable, is_active, COALESCE(control_module, '')
-			FROM gl.accounts WHERE company_id = $1 AND code = $2`,
-			string(tx.CompanyID()), strings.TrimSpace(code)).Scan(&typ, &postable, &active, &control)
-		if errors.Is(err, sql.ErrNoRows) {
-			return recFail("adjustment_account_not_found", "%s account %s not found", label, code)
-		}
-		if err != nil {
-			return fmt.Errorf("bank: read %s account: %w", label, err)
-		}
-		// A control account only takes postings from its own module.
-		if !postable || !active || control != "" || glapi.AccountType(typ) != want {
+		_, err := glapi.CheckAccount(ctx, tx, code, glapi.Requirement{
+			Types: []glapi.AccountType{want}, Control: glapi.NoControl})
+		var p *glapi.AccountProblem
+		if errors.As(err, &p) {
+			if p.Reason == "not_found" {
+				return recFail("adjustment_account_not_found", "%s account %s not found", label, code)
+			}
 			return recFail("bad_adjustment_account", "%s account %s must be an active, postable %s account", label, code, want)
 		}
-		return nil
+		return err
 	}
 	if !adj.ServiceCharge.IsZero() {
 		if err := check(adj.ServiceChargeAccount, glapi.AccountExpense, "service charge"); err != nil {

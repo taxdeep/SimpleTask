@@ -43,7 +43,7 @@ export default function PeriodsPage() {
       const list = await listPeriods(companyID);
       setPeriods(list ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败');
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
   }
 
@@ -62,7 +62,7 @@ export default function PeriodsPage() {
       setOk(`${p.fiscal_year}-P${p.period_no} → ${statusLabel[next]} ✓`);
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '操作失败');
+      setError(e instanceof Error ? e.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
     }
@@ -74,10 +74,10 @@ export default function PeriodsPage() {
     setError(''); setOk(''); setBusy(true);
     try {
       const res = await yearEndClose(companyID, year);
-      setOk(res.entry_id ? `${t('period.yearEnd')} ✓ 凭证 ${res.entry_no}` : `${t('period.yearEnd')}（${t('period.nothing')}）`);
+      setOk(res.entry_id ? `${t('period.yearEnd')} ✓ ${t('periods.entryNo')} ${res.entry_no}` : `${t('period.yearEnd')}（${t('period.nothing')}）`);
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '年结失败');
+      setError(e instanceof Error ? e.message : t('periods.yearEndFailed'));
     } finally {
       setBusy(false);
     }
@@ -88,10 +88,10 @@ export default function PeriodsPage() {
     setError(''); setOk(''); setBusy(true);
     try {
       const res = await monthEndClose(companyID, p.id);
-      setOk(res.entry_id ? `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no} 凭证 ${res.entry_no}` : `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no}（${t('period.nothing')}）`);
+      setOk(res.entry_id ? `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no} ${t('periods.entryNo')} ${res.entry_no}` : `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no}（${t('period.nothing')}）`);
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '月结失败');
+      setError(e instanceof Error ? e.message : t('periods.monthCloseFailed'));
     } finally {
       setBusy(false);
     }

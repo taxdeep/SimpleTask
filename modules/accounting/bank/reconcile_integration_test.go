@@ -330,25 +330,31 @@ func TestBankReconciliation(t *testing.T) {
 	})
 }
 
-// TestBankAccountIsBankOwned pins the ADR rule the reconciliation relies on:
-// only the bank module writes to a bank account's GL account, so the bank
-// register and the reconciled lines have one source. AR receipts go to cash
-// 1000 and reach the bank through a deposit.
-func TestBankAccountIsBankOwned(t *testing.T) {
+// TestBankAccountOpenToManualEntries pins the posting rule of bank accounts:
+// the bank module owns them, but any source may post (a manual entry for a
+// shareholder loan deposited, as in QuickBooks / Sage), and the balance and
+// the reconciliation read those lines too. AR / AP control accounts stay
+// closed to manual entries.
+func TestBankAccountOpenToManualEntries(t *testing.T) {
 	f := newRecFixture(t)
 	acc := f.account("Chequing", "CAD", "0")
-	err := f.tx(func(tx platform.Tx) error {
-		_, err := gl_service.NewService(gl_store.New()).Post(context.Background(), tx, glapi.PostRequest{
-			IdempotencyKey: "manual:1", Source: glapi.SourceRef{Module: "ar", ID: "x"},
-			EntryDate: "2026-03-01", EntryType: glapi.EntryNormal,
-			Lines: []glapi.Line{
-				{AccountCode: acc.GLCode, Debit: rm("10"), BaseDebit: rm("10"), Currency: "CAD", Rate: rm("1")},
-				{AccountCode: "4000", Credit: rm("10"), BaseCredit: rm("10"), Currency: "CAD", Rate: rm("1")},
-			}})
-		return err
-	})
-	if err == nil || !strings.Contains(err.Error(), "control account owned by bank") {
-		t.Fatalf("posting to the bank account from ar: err = %v, want refused", err)
+	post := func(key, debitAcct, creditAcct string) error {
+		return f.tx(func(tx platform.Tx) error {
+			_, err := gl_service.NewService(gl_store.New()).Post(context.Background(), tx, glapi.PostRequest{
+				IdempotencyKey: key, Source: glapi.SourceRef{Module: "gl", ID: "manual"},
+				EntryDate: "2026-03-01", EntryType: glapi.EntryNormal,
+				Lines: []glapi.Line{
+					{AccountCode: debitAcct, Debit: rm("1500"), BaseDebit: rm("1500"), Currency: "CAD", Rate: rm("1")},
+					{AccountCode: creditAcct, Credit: rm("1500"), BaseCredit: rm("1500"), Currency: "CAD", Rate: rm("1")},
+				}})
+			return err
+		})
+	}
+	// Shareholder loan deposited straight into the bank account.
+	f.must(post("manual:loan", acc.GLCode, "3200"))
+	// AR's control account is still posted by AR only.
+	if err := post("manual:ar", "1200", "4000"); err == nil || !strings.Contains(err.Error(), "control account") {
+		t.Fatalf("manual entry to AR control: err = %v, want refused", err)
 	}
 	f.must(f.receipt("2026-03-01", "75"))
 	f.bankTx(acc, "2026-03-02", "75", "1000") // deposit the receipt
@@ -362,8 +368,21 @@ func TestBankAccountIsBankOwned(t *testing.T) {
 		}
 		return err
 	}))
-	if bal != "75" {
-		t.Errorf("bank balance after the deposit = %s, want 75", bal)
+	if bal != "1575" {
+		t.Errorf("bank balance = %s, want 1575 (manual 1500 + deposit 75)", bal)
+	}
+	// The manual line is on the reconciliation like any other.
+	r, err := f.start(acc, "2026-03-31", "1575")
+	f.must(err)
+	rep := f.report(r.ID)
+	found := false
+	for _, l := range append(rep.Lines, rep.Outstanding...) {
+		if l.Amount.String() == "1500" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("reconciliation lines %+v / outstanding %+v lack the manual 1500", rep.Lines, rep.Outstanding)
 	}
 }
 

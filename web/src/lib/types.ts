@@ -369,7 +369,12 @@ export interface BankTransaction {
 
 // ── Chart of accounts ──────────────────────────────────────────────────────────
 
-/** One node of the chart of accounts. Totals are the current fiscal year. */
+/**
+ * One account of the chart. Debit / credit / balance are cumulative for a
+ * balance-sheet account and the current fiscal year (closing entries
+ * excluded) for an income or expense account. roles lists the system roles
+ * the account holds (default_cash, sales_tax, …).
+ */
 export interface ChartAccount {
   id: string;
   code: string;
@@ -381,6 +386,19 @@ export interface ChartAccount {
   is_active: boolean;
   debit: string;
   credit: string;
+  balance: string;
+  roles?: string[];
+}
+
+/** A system account role and the account that holds it. */
+export interface AccountRole {
+  role: string;
+  type: ChartAccount['type'];
+  /** Whether an admin may move the role to another account. */
+  editable: boolean;
+  code: string;
+  /** Empty when no account has the code yet. */
+  name: string;
 }
 
 /** Wire input for creating / updating an account. */

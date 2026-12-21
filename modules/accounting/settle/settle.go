@@ -1,15 +1,17 @@
 // Package settle implements payment allocation (核销) for the AR and AP
 // modules: matching a receipt/payment against open invoices/bills.
 //
-// Allocation does not post to the general ledger. The payment already moved
-// the money between cash and the control account; allocation only records
-// WHICH documents the money settles, so it can be changed (or undone) at any
-// time without touching closed periods.
+// The payment already moved the money between cash and the control account;
+// allocation records WHICH documents the money settles. In the base currency
+// it posts nothing and can be changed (or undone) at any time. A foreign
+// pair posts its realized exchange difference (fx.go), dated on the later of
+// the two documents, so that period must be open.
 //
 // Rules, enforced here under row locks so two concurrent requests cannot
 // over-settle:
 //   - the payment and the document must be posted (not void/draft);
-//   - same currency (no FX settlement yet);
+//   - same currency (a foreign-currency pair at two rates posts the realized
+//     exchange difference: see fx.go);
 //   - same customer/vendor when both sides name one;
 //   - each amount > 0, no more than the document's open balance, and in
 //     total no more than the payment's unallocated amount.
@@ -26,6 +28,7 @@ import (
 	"regexp"
 	"sort"
 
+	glapi "citus/core/gl/api"
 	"citus/core/platform"
 )
 
@@ -47,12 +50,14 @@ type Spec struct {
 	PayNo     string // number column, default payment_no
 	PayAmount string // amount column, default amount
 	PayFK     string // allocation column referencing it, default payment_id
+	PayDate   string // date column, default payment_date
 	Kind      string // reported in Allocation.Kind, e.g. receipt, credit
 }
 
 func (s Spec) payNo() string     { return or(s.PayNo, "payment_no") }
 func (s Spec) payAmount() string { return or(s.PayAmount, "amount") }
 func (s Spec) payFK() string     { return or(s.PayFK, "payment_id") }
+func (s Spec) payDate() string   { return or(s.PayDate, "payment_date") }
 
 func or(v, def string) string {
 	if v == "" {
@@ -197,7 +202,8 @@ func setPaid(ctx context.Context, tx platform.Tx, s Spec, id string, d doc, paid
 // Allocate settles documents with a payment. Either every item is applied or
 // none is (the caller's transaction rolls back on error). Two items for the
 // same document are merged; an existing allocation to a document is increased.
-func Allocate(ctx context.Context, tx platform.Tx, s Spec, paymentID string, items []Item) error {
+// gl posts the realized exchange difference of a foreign pair (fx.go).
+func Allocate(ctx context.Context, tx platform.Tx, gl glapi.Poster, s Spec, paymentID string, items []Item) error {
 	if len(items) == 0 {
 		return fail("empty", "nothing to allocate")
 	}
@@ -253,16 +259,29 @@ func Allocate(ctx context.Context, tx platform.Tx, s Spec, paymentID string, ite
 		if amt.Cmp(d.balance()) > 0 {
 			return fail("exceeds_balance", "%s has %s open; cannot allocate %s", d.no, d.balance(), amt)
 		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+		var total string
+		if err := tx.QueryRowContext(ctx, fmt.Sprintf(`
 			INSERT INTO %[1]s AS a (company_id, %[3]s, %[2]s, amount, created_by)
 			VALUES ($1, $2::uuid, $3::uuid, $4, NULLIF($5,'')::uuid)
-			ON CONFLICT (%[3]s, %[2]s) DO UPDATE SET amount = a.amount + EXCLUDED.amount`,
+			ON CONFLICT (%[3]s, %[2]s) DO UPDATE SET amount = a.amount + EXCLUDED.amount
+			RETURNING amount::text`,
 			s.Allocs, s.DocFK, s.payFK()),
-			string(tx.CompanyID()), paymentID, id, amt.String(), string(tx.UserID())); err != nil {
+			string(tx.CompanyID()), paymentID, id, amt.String(), string(tx.UserID())).Scan(&total); err != nil {
 			return fmt.Errorf("settle: insert allocation: %w", err)
 		}
 		if err := setPaid(ctx, tx, s, id, d, d.paid.Add(amt)); err != nil {
 			return err
+		}
+		pair, foreign, err := loadPair(ctx, tx, s, p.currency, paymentID, id)
+		if err != nil {
+			return err
+		}
+		if foreign {
+			after, _ := platform.NewMoneyFromString(total)
+			delta := pair.left(after).Sub(pair.left(after.Sub(amt)))
+			if err := postFX(ctx, tx, gl, s, pair, delta, p.no+" / "+d.no); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -272,7 +291,7 @@ func Allocate(ctx context.Context, tx platform.Tx, s Spec, paymentID string, ite
 // allow, up to max: min(max, unallocated, open balance). It returns the
 // amount allocated, which is zero when either side has nothing left.
 // It backs the "record a receipt for this invoice" shortcut.
-func AllocateUpTo(ctx context.Context, tx platform.Tx, s Spec, paymentID, docID string, max platform.Money) (platform.Money, error) {
+func AllocateUpTo(ctx context.Context, tx platform.Tx, gl glapi.Poster, s Spec, paymentID, docID string, max platform.Money) (platform.Money, error) {
 	p, err := lockPayment(ctx, tx, s, paymentID)
 	if err != nil {
 		return platform.ZeroMoney(), err
@@ -285,11 +304,12 @@ func AllocateUpTo(ctx context.Context, tx platform.Tx, s Spec, paymentID, docID 
 	if amt.Cmp(platform.ZeroMoney()) <= 0 {
 		return platform.ZeroMoney(), nil
 	}
-	return amt, Allocate(ctx, tx, s, paymentID, []Item{{DocID: docID, Amount: amt}})
+	return amt, Allocate(ctx, tx, gl, s, paymentID, []Item{{DocID: docID, Amount: amt}})
 }
 
-// Unallocate removes one allocation and reopens its document by its amount.
-func Unallocate(ctx context.Context, tx platform.Tx, s Spec, allocationID string) error {
+// Unallocate removes one allocation and reopens its document by its amount,
+// reversing the realized exchange difference a foreign pair posted.
+func Unallocate(ctx context.Context, tx platform.Tx, gl glapi.Poster, s Spec, allocationID string) error {
 	if !IsUUID(allocationID) {
 		return fail("not_found", "allocation %s not found", allocationID)
 	}
@@ -304,7 +324,8 @@ func Unallocate(ctx context.Context, tx platform.Tx, s Spec, allocationID string
 		return fmt.Errorf("settle: read allocation: %w", err)
 	}
 	// Same lock order as Allocate: payment, then document.
-	if _, err := lockPayment(ctx, tx, s, paymentID); err != nil {
+	p, err := lockPayment(ctx, tx, s, paymentID)
+	if err != nil {
 		return err
 	}
 	d, err := lockDoc(ctx, tx, s, docID)
@@ -326,7 +347,14 @@ func Unallocate(ctx context.Context, tx platform.Tx, s Spec, allocationID string
 	if paid.Cmp(platform.ZeroMoney()) < 0 {
 		paid = platform.ZeroMoney()
 	}
-	return setPaid(ctx, tx, s, docID, d, paid)
+	if err := setPaid(ctx, tx, s, docID, d, paid); err != nil {
+		return err
+	}
+	pair, foreign, err := loadPair(ctx, tx, s, p.currency, paymentID, docID)
+	if err != nil || !foreign {
+		return err
+	}
+	return postFX(ctx, tx, gl, s, pair, pair.left(amt).Neg(), p.no+" / "+d.no+" (removed)")
 }
 
 // List returns allocations of a payment, or of a document (one of the two

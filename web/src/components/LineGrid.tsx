@@ -1,4 +1,5 @@
 import { KeyboardEvent, ReactNode, useEffect, useRef, useState, useMemo } from 'react';
+import { useLang } from '../lib/i18n';
 
 /**
  * LineGrid — an Excel-style editable detail grid, the workhorse of the AP/AR/GL
@@ -112,6 +113,7 @@ export default function LineGrid<T>({
   footer,
   className,
 }: LineGridProps<T>) {
+  const { t } = useLang();
   // Drag-fill state: which cell's fill handle is being dragged, the value to
   // copy, and how far down the drag currently reaches.
   const [fill, setFill] = useState<{ row: number; col: number; value: string; endRow: number } | null>(null);
@@ -315,7 +317,7 @@ export default function LineGrid<T>({
                       {onFillDown && (
                         <span
                           className="fill-handle"
-                          title="拖动向下填充"
+                          title={t('grid.fillDown')}
                           onMouseDown={(e) => startFill(r, c, val, e)}
                         />
                       )}
@@ -326,7 +328,7 @@ export default function LineGrid<T>({
             })}
             {onRemove && (
               <td className="grid-del">
-                <button className="ghost danger grid-del-btn" onClick={() => onRemove(r)} title="删除行">
+                <button className="ghost danger grid-del-btn" onClick={() => onRemove(r)} title={t('grid.removeRow')}>
                   ✕
                 </button>
               </td>

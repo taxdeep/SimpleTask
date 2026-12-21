@@ -129,13 +129,13 @@ func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
 			return err
 		}
 		// Lock the company row and read what the books already depend on.
-		var curBase, curStart string
+		var curBase, curStart, curAllowed string
 		var booksStarted bool
 		if err := tx.QueryRowContext(req.Context(), `
-			SELECT c.base_currency, to_char(c.fiscal_year_start, 'YYYY-MM-DD'),
+			SELECT c.base_currency, to_char(c.fiscal_year_start, 'YYYY-MM-DD'), c.allowed_currencies,
 			       EXISTS (SELECT 1 FROM gl.journal_entries e WHERE e.company_id = c.id)
 			FROM tenancy.companies c WHERE c.id = $1
-			FOR UPDATE OF c`, string(companyID)).Scan(&curBase, &curStart, &booksStarted); err != nil {
+			FOR UPDATE OF c`, string(companyID)).Scan(&curBase, &curStart, &curAllowed, &booksStarted); err != nil {
 			return err
 		}
 		// An omitted field keeps its value (the service would otherwise
@@ -156,9 +156,23 @@ func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
 		if c, err = s.tenancy.UpdateProfile(req.Context(), tx, companyID, in); err != nil {
 			return err
 		}
+		// A new base before the first posting: what was kept in the old
+		// base moves to the new one. Then no currency taken away may still
+		// be in use.
+		if err := relabelBaseCurrency(req.Context(), tx, companyID, curBase, c.BaseCurrency); err != nil {
+			return err
+		}
+		if err := checkRemovedCurrencies(req.Context(), tx, companyID,
+			strings.Split(curAllowed, ","), c.AllowedCurrencies, c.BaseCurrency); err != nil {
+			return err
+		}
 		return reshapePeriods(req.Context(), tx, companyID, curStart, c.FiscalYearStart)
 	})
+	var inUse *currencyInUseError
 	switch {
+	case errors.As(err, &inUse):
+		writeErr(w, http.StatusConflict, "company.currency_in_use", inUse.Error())
+		return
 	case errors.Is(err, errFiscalStartLocked):
 		writeFiscalStartLocked(w)
 		return

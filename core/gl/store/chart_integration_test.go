@@ -47,10 +47,13 @@ func TestChartListKeepsAccountsWithoutCurrentYearActivity(t *testing.T) {
 	if len(list) != 2 || list[0].Code != "1000" || list[1].Code != "4000" {
 		t.Fatalf("both accounts must be listed, got %+v", list)
 	}
-	for _, a := range list {
-		if !a.Debit.IsZero() || !a.Credit.IsZero() {
-			t.Fatalf("%s: current-year totals must be zero, got %s/%s", a.Code, a.Debit, a.Credit)
-		}
+	// A balance-sheet account shows its cumulative balance; an income /
+	// expense account only the current fiscal year's activity.
+	if cash := list[0]; cash.Debit.String() != "100" || !cash.Credit.IsZero() || cash.Balance.String() != "100" {
+		t.Fatalf("1000: cumulative totals 100/0 and balance 100, got %s/%s %s", cash.Debit, cash.Credit, cash.Balance)
+	}
+	if sales := list[1]; !sales.Debit.IsZero() || !sales.Credit.IsZero() || !sales.Balance.IsZero() {
+		t.Fatalf("4000: current-year totals must be zero, got %s/%s %s", sales.Debit, sales.Credit, sales.Balance)
 	}
 }
 
@@ -108,13 +111,13 @@ func TestChartLifecycle(t *testing.T) {
 		var err error
 		updated, err = store.Update(ctx, tx, "5000", glapi.ChartInput{
 			Code: "5000", Name: "Consulting Income", Type: glapi.AccountIncome,
-			Currency: "USD", IsPostable: false,
+			Currency: "CAD", IsPostable: false,
 		})
 		return err
 	}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if updated.Name != "Consulting Income" || updated.Currency != "USD" || updated.IsPostable {
+	if updated.Name != "Consulting Income" || updated.Currency != "CAD" || updated.IsPostable {
 		t.Fatalf("update returned wrong account: %+v", updated)
 	}
 

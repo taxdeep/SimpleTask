@@ -1,0 +1,62 @@
+import { useCallback, useEffect, useState } from 'react';
+import { listChartAccounts } from './api';
+import type { ChartAccount } from './types';
+import type { ComboOption } from '../components/Combobox';
+
+/**
+ * The company's chart of accounts, for account pickers. `reload` reads it
+ * again (after an account was added elsewhere).
+ */
+export function useChartAccounts(companyID: string): { accounts: ChartAccount[]; reload: () => void } {
+  const [accounts, setAccounts] = useState<ChartAccount[]>([]);
+  const reload = useCallback(() => {
+    if (!companyID) return;
+    listChartAccounts(companyID).then((x) => setAccounts(x ?? [])).catch(() => {});
+  }, [companyID]);
+  useEffect(() => { reload(); }, [reload]);
+  return { accounts, reload };
+}
+
+/** What a picker offers; every field is optional. */
+export interface AccountFilter {
+  /** Only these account types. */
+  types?: ChartAccount['type'][];
+  /**
+   * The currency of the amounts posted. With base set, a base-currency
+   * account takes any currency and a foreign account only its own (the
+   * server's rule); without it, currency is not checked.
+   */
+  currency?: string;
+  base?: string;
+  /** Also offer bank accounts (control module "bank"); default true. */
+  bank?: boolean;
+}
+
+/**
+ * Accounts a document or entry line may post to (COA audit D15): active,
+ * postable, not an AR / AP control account, and kept in a currency the
+ * amounts can go to. The same rules the server checks, so a picker never
+ * offers an account the post would refuse.
+ */
+export function postableAccounts(accounts: ChartAccount[], f: AccountFilter = {}): ChartAccount[] {
+  const bank = f.bank ?? true;
+  return accounts.filter((a) => {
+    if (!a.is_active || !a.is_postable) return false;
+    if (a.control_module && !(bank && a.control_module === 'bank')) return false;
+    if (f.types && !f.types.includes(a.type)) return false;
+    if (f.base && f.currency) {
+      if (a.currency !== f.base && a.currency !== f.currency) return false;
+    }
+    return true;
+  });
+}
+
+/** Picker options for postableAccounts: "1010 · Bank", the currency as a hint when it is not the base. */
+export function postableOptions(accounts: ChartAccount[], f: AccountFilter = {}): ComboOption[] {
+  return postableAccounts(accounts, f).map((a) => ({
+    value: a.code,
+    label: `${a.code} · ${a.name}`,
+    hint: f.base && a.currency !== f.base ? a.currency : undefined,
+    keywords: a.type,
+  }));
+}

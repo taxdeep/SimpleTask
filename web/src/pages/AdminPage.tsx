@@ -35,7 +35,7 @@ export default function AdminPage(_props: { userId?: string }) {
       setUsers(u.users ?? []);
       setCompanies(c.companies ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败');
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
   }
 
@@ -50,13 +50,13 @@ export default function AdminPage(_props: { userId?: string }) {
     setBusy(true);
     try {
       await createUser({ email, password, is_sysadmin: sysadmin });
-      setOk(`用户 ${email} 已创建`);
+      setOk(t('admin.userCreated').replace('{email}', email));
       setEmail('');
       setPassword('');
       setSysadmin(false);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '创建用户失败');
+      setError(err instanceof Error ? err.message : t('admin.createUserFailed'));
     } finally {
       setBusy(false);
     }
@@ -69,11 +69,11 @@ export default function AdminPage(_props: { userId?: string }) {
     setBusy(true);
     try {
       const c = await createCompany({ name: companyName, base_currency: currency });
-      setOk(`公司 ${c.Name} 已创建（含科目、税码、期间）`);
+      setOk(t('admin.companyCreated').replace('{name}', c.Name));
       setCompanyName('');
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '创建公司失败');
+      setError(err instanceof Error ? err.message : t('admin.createCompanyFailed'));
     } finally {
       setBusy(false);
     }
@@ -85,7 +85,7 @@ export default function AdminPage(_props: { userId?: string }) {
       await setUserActive(u.ID, !u.Active);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败');
+      setError(err instanceof Error ? err.message : t('common.actionFailed'));
     }
   }
 
@@ -97,7 +97,7 @@ export default function AdminPage(_props: { userId?: string }) {
     } catch (err) {
       // Show what is actually saved, not the rejected date.
       input.value = c.FiscalYearStart ?? '';
-      setError(err instanceof Error ? err.message : '保存失败');
+      setError(err instanceof Error ? err.message : t('admin.saveFailed'));
     }
   }
 
@@ -128,7 +128,7 @@ export default function AdminPage(_props: { userId?: string }) {
           <form onSubmit={handleCreateCompany}>
             <label>
               {t('admin.companyName')}
-              <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} required placeholder="如 Acme Ltd" />
+              <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} required placeholder={t('party.namePh')} />
             </label>
             <label>
               {t('admin.currency')}
@@ -150,11 +150,11 @@ export default function AdminPage(_props: { userId?: string }) {
               {users.map((u) => (
                 <tr key={u.ID}>
                   <td>{u.Email}</td>
-                  <td>{u.IsSysadmin ? '是' : '—'}</td>
+                  <td>{u.IsSysadmin ? t('common.yes') : '—'}</td>
                   <td><span className={u.Active ? 'badge-ok' : 'badge-muted'}>{u.Active ? 'active' : 'disabled'}</span></td>
                   <td>
                     <button className="ghost" onClick={() => toggleActive(u)}>
-                      {u.Active ? '停用' : '启用'}
+                      {u.Active ? t('admin.disable') : t('admin.active')}
                     </button>
                   </td>
                 </tr>

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	glapi "citus/core/gl/api"
 	"citus/core/platform"
 )
 
@@ -141,19 +142,18 @@ func PutSettings(ctx context.Context, tx platform.Tx, s SettingsSpec, body map[s
 					if str == "" {
 						return nil, invalid(f.Name, "required")
 					}
-					if err := CheckCashAccount(ctx, tx, str); err != nil {
+					if err := CheckCashAccount(ctx, tx, str, ""); err != nil {
 						return nil, invalid(f.Name, "%s", err.Error())
 					}
 				case "account":
 					if str != "" {
-						var ok bool
-						if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM gl.accounts
-							WHERE company_id = $1::uuid AND code = $2 AND is_postable AND is_active)`,
-							string(tx.CompanyID()), str).Scan(&ok); err != nil {
-							return nil, err
+						_, err := glapi.CheckAccount(ctx, tx, str, glapi.Requirement{Control: glapi.NoControl})
+						var p *glapi.AccountProblem
+						if errors.As(err, &p) {
+							return nil, invalid(f.Name, "account %s is not an active postable account (not a control account)", str)
 						}
-						if !ok {
-							return nil, invalid(f.Name, "account %s is not an active postable account", str)
+						if err != nil {
+							return nil, err
 						}
 					}
 				}

@@ -229,6 +229,10 @@ table.lines input { padding: 4px 6px; }
 .shell-rail-item.active { background: #1e293b; color: #fff; border-left-color: var(--accent); }
 .shell-rail-icon { font-size: 16px; width: 20px; text-align: center; }
 .shell-rail-spacer { flex: 1; }
+.shell-rail-version { font-size: 10px; color: var(--muted, #8a94a6); text-align: center; padding: 6px 0 10px; letter-spacing: .02em; }
+.chart-cur-hint { align-self: center; }
+.chart-role { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; line-height: 18px; background: rgba(37, 99, 235, .1); color: #1d4ed8; }
+td.nowrap { white-space: nowrap; }
 
 /* 右侧：顶部工具栏 + 内容 */
 .shell-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }

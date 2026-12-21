@@ -19,7 +19,7 @@ var CreditSettle = settle.Spec{
 	Module: "ap", Payments: "ap.credits", PayParty: "vendor_id",
 	Docs: "ap.bills", DocParty: "vendor_id", DocNo: "bill_no", DocDate: "bill_date",
 	Allocs: "ap.credit_allocations", DocFK: "bill_id",
-	PayNo: "credit_no", PayAmount: "total", PayFK: "credit_id", Kind: "vcredit",
+	PayNo: "credit_no", PayAmount: "total", PayFK: "credit_id", PayDate: "issue_date", Kind: "vcredit",
 }
 
 // CreditInput is the wire input for a vendor credit (BL-01 §2.6).
@@ -93,6 +93,11 @@ func (s *Service) PostCredit(ctx context.Context, tx platform.Tx, in CreditInput
 	} else if taken {
 		return Credit{}, &bizdoc.NumberTakenError{Number: no}
 	}
+	cur, cerr := glapi.DocumentCurrency(ctx, tx, in.Currency)
+	if cerr != nil {
+		return Credit{}, cerr
+	}
+	in.Currency = cur
 	rate, err := s.resolveRate(ctx, tx, in.Currency, in.IssueDate)
 	if err != nil {
 		return Credit{}, err
@@ -140,7 +145,7 @@ func (s *Service) PostCredit(ctx context.Context, tx platform.Tx, in CreditInput
 	}
 	allocated := platform.ZeroMoney()
 	if in.SourceID != "" {
-		if allocated, err = settle.AllocateUpTo(ctx, tx, CreditSettle, id, in.SourceID, sl.gross); err != nil {
+		if allocated, err = settle.AllocateUpTo(ctx, tx, s.eng.GL().Poster(), CreditSettle, id, in.SourceID, sl.gross); err != nil {
 			return Credit{}, err
 		}
 	}
@@ -159,7 +164,7 @@ type CreditApplication struct {
 // applyCredits allocates vendor credits to bills for a payment of the given
 // vendor and currency. Credits are locked in id order before their bills,
 // the same order as any other credit allocation.
-func applyCredits(ctx context.Context, tx platform.Tx, contact, currency string, apps []CreditApplication) (platform.Money, error) {
+func applyCredits(ctx context.Context, tx platform.Tx, gl glapi.Poster, contact, currency string, apps []CreditApplication) (platform.Money, error) {
 	total := platform.ZeroMoney()
 	by := map[string][]settle.Item{}
 	for _, a := range apps {
@@ -184,7 +189,7 @@ func applyCredits(ctx context.Context, tx platform.Tx, contact, currency string,
 				return platform.ZeroMoney(), err
 			}
 		}
-		if err := settle.Allocate(ctx, tx, CreditSettle, id, by[id]); err != nil {
+		if err := settle.Allocate(ctx, tx, gl, CreditSettle, id, by[id]); err != nil {
 			return platform.ZeroMoney(), err
 		}
 	}

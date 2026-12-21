@@ -14,6 +14,8 @@ import (
 // with control_module='ar' for the AR control account. A fuller build makes
 // these configurable per company; for the skeleton they are fixed.
 const (
+	// The defaults of the system account roles this module posts to; the
+	// company's own accounts come from glapi.RoleCode.
 	DefaultARControl   = "1200" // Accounts Receivable (control, module ar)
 	DefaultCashAccount = "1000" // Cash / bank
 	// DefaultTaxOutput receives sales tax collected from customers (a
@@ -100,7 +102,7 @@ func (s *Service) postInvoice(ctx context.Context, tx platform.Tx, inv InvoiceIn
 func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay PaymentInput) (Payment, error) {
 	if pay.Amount.IsZero() && len(pay.CreditApplications) > 0 {
 		// Only applying credit notes (BL-01 §2.9): nothing is received.
-		applied, err := applyCredits(ctx, tx, pay.ContactID, pay.Currency, pay.CreditApplications)
+		applied, err := applyCredits(ctx, tx, s.eng.GL().Poster(), pay.ContactID, pay.Currency, pay.CreditApplications)
 		if err != nil {
 			return Payment{}, err
 		}
@@ -113,13 +115,17 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 		return Payment{}, err
 	}
 	if pay.AccountCode == "" {
-		acct, err := bizdoc.SettingText(ctx, tx, "ar.settings", "default_bank_account", DefaultCashAccount)
+		cash, err := glapi.RoleCode(ctx, tx, glapi.RoleDefaultCash)
+		if err != nil {
+			return Payment{}, err
+		}
+		acct, err := bizdoc.SettingText(ctx, tx, "ar.settings", "default_bank_account", cash)
 		if err != nil {
 			return Payment{}, err
 		}
 		pay.AccountCode = acct
 	}
-	if err := bizdoc.CheckCashAccount(ctx, tx, pay.AccountCode); err != nil {
+	if err := bizdoc.CheckCashAccount(ctx, tx, pay.AccountCode, pay.Currency); err != nil {
 		return Payment{}, err
 	}
 	no, err := Numbers.Consume(ctx, tx, "receipt", pay.PaymentNo)
@@ -134,6 +140,10 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 	}
 
 	rate, err := s.resolveRate(ctx, tx, pay.Currency, pay.PaymentDate)
+	if err != nil {
+		return Payment{}, err
+	}
+	arControl, err := glapi.RoleCode(ctx, tx, glapi.RoleARControl)
 	if err != nil {
 		return Payment{}, err
 	}
@@ -154,7 +164,7 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 				ContactID:   pay.ContactID,
 			},
 			{
-				AccountCode: DefaultARControl,
+				AccountCode: arControl,
 				Credit:      pay.Amount,
 				BaseCredit:  pay.Amount.MulNoRound(rate.Decimal()).RoundToMinorUnits(2),
 				Currency:    pay.Currency,
@@ -190,21 +200,21 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 	// balance left for the receipt's own allocations is already reduced.
 	applied := platform.ZeroMoney()
 	if len(pay.CreditApplications) > 0 {
-		if applied, err = applyCredits(ctx, tx, pay.ContactID, pay.Currency, pay.CreditApplications); err != nil {
+		if applied, err = applyCredits(ctx, tx, s.eng.GL().Poster(), pay.ContactID, pay.Currency, pay.CreditApplications); err != nil {
 			return Payment{}, err
 		}
 	}
 	allocated := platform.ZeroMoney()
 	switch {
 	case len(pay.Allocations) > 0:
-		if err := settle.Allocate(ctx, tx, Settle, payID, pay.Allocations); err != nil {
+		if err := settle.Allocate(ctx, tx, s.eng.GL().Poster(), Settle, payID, pay.Allocations); err != nil {
 			return Payment{}, err
 		}
 		for _, a := range pay.Allocations {
 			allocated = allocated.Add(a.Amount)
 		}
 	case pay.InvoiceID != "":
-		amt, err := settle.AllocateUpTo(ctx, tx, Settle, payID, pay.InvoiceID, pay.Amount)
+		amt, err := settle.AllocateUpTo(ctx, tx, s.eng.GL().Poster(), Settle, payID, pay.InvoiceID, pay.Amount)
 		if err != nil {
 			return Payment{}, err
 		}

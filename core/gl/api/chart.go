@@ -8,8 +8,8 @@ import (
 )
 
 // ChartAccount is one node of the chart of accounts as exposed over HTTP,
-// with the current fiscal year's net balance. Field names are the JSON tags
-// (lower snake), consistent with the rest of the API.
+// with its balance. Field names are the JSON tags (lower snake), consistent
+// with the rest of the API.
 type ChartAccount struct {
 	ID            string      `json:"id"`
 	Code          string      `json:"code"`
@@ -19,9 +19,24 @@ type ChartAccount struct {
 	IsPostable    bool        `json:"is_postable"`
 	ControlModule string      `json:"control_module"`
 	IsActive      bool        `json:"is_active"`
-	// Current fiscal year totals in base currency.
-	Debit  platform.Money `json:"debit"`
-	Credit platform.Money `json:"credit"`
+	// Totals in base currency on the reports' basis: cumulative for a
+	// balance-sheet account, current fiscal year to date (closing entries
+	// excluded) for an income or expense account. Balance = Debit - Credit.
+	Debit   platform.Money `json:"debit"`
+	Credit  platform.Money `json:"credit"`
+	Balance platform.Money `json:"balance"`
+	// Roles are the system roles the account plays (see roles.go).
+	Roles []string `json:"roles,omitempty"`
+}
+
+// RoleAssignment is a system role and the account playing it.
+type RoleAssignment struct {
+	Role     Role        `json:"role"`
+	Type     AccountType `json:"type"`
+	Editable bool        `json:"editable"`
+	Code     string      `json:"code"`
+	// Name is empty when no account has the code yet.
+	Name string `json:"name"`
 }
 
 // ChartInput is the wire form for creating / updating an account.
@@ -45,4 +60,10 @@ type Chart interface {
 	Update(ctx context.Context, tx platform.Tx, code string, in ChartInput) (ChartAccount, error)
 	// Deactivate soft-deletes an account (is_active = FALSE).
 	Deactivate(ctx context.Context, tx platform.Tx, code string) error
+	// Reactivate makes an inactive account usable again.
+	Reactivate(ctx context.Context, tx platform.Tx, code string) error
+	// Roles lists the system account roles and their accounts.
+	Roles(ctx context.Context, tx platform.Tx) ([]RoleAssignment, error)
+	// SetRole points an editable system role at another account.
+	SetRole(ctx context.Context, tx platform.Tx, role Role, code string) error
 }

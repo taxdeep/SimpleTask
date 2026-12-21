@@ -87,6 +87,11 @@ func main() {
 	if err := provision.EnsureAllTaxSetup(context.Background(), pool); err != nil {
 		log.Printf("ensure tax setup: %v", err)
 	}
+	// Record the system account roles (and create opening balance equity /
+	// exchange gain or loss) for every company; idempotent.
+	if err := provision.EnsureAllRoles(context.Background(), pool); err != nil {
+		log.Printf("ensure account roles: %v", err)
+	}
 	go provision.KeepPeriodsAhead(context.Background(), pool, 6*time.Hour)
 
 	// ── Platform services ─────────────────────────────────────────────────────
@@ -151,6 +156,7 @@ func main() {
 		_, _ = w.Write([]byte("ok"))
 	})
 	httpSrv.Register(r)
+	currency.NewServer(currencySvc, db).Register(r)
 	gl_http.NewServer(glSvc, glStore, db).Register(r)
 	gl_http.NewChartServer(glStore, db).Register(r)
 	gl_http.NewPeriodServer(glStore, glSvc, glSvc, db).Register(r)

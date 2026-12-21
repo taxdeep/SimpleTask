@@ -30,7 +30,7 @@ export default function CompanyPage({
     setError('');
     myCompanies(isSysadmin && scope === 'all' ? undefined : 'mine')
       .then((r) => setCompanies(r.companies ?? []))
-      .catch((e) => setError(e instanceof Error ? e.message : '加载失败'))
+      .catch((e) => setError(e instanceof Error ? e.message : t('common.loadFailed')))
       .finally(() => setLoading(false));
   }, [isSysadmin, scope]);
 

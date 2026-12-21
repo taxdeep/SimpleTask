@@ -8,18 +8,19 @@ import {
   removeMember,
   setMemberRole,
 } from '../lib/api';
-import { useLang } from '../lib/i18n';
+import { useLang, type TKey } from '../lib/i18n';
 
-const ROLE_LABEL: Record<string, string> = {
-  owner: '所有者',
-  admin: '管理员',
-  accountant: '会计',
-  viewer: '只读',
+const ROLE_KEY: Record<string, TKey> = {
+  owner: 'role.owner',
+  admin: 'role.admin',
+  accountant: 'role.accountant',
+  viewer: 'role.viewer',
 };
 
 export default function MembersPage(_props: { userId?: string }) {
   const { companyID = '' } = useParams();
   const { t } = useLang();
+  const roleLabel = (r: string) => (ROLE_KEY[r] ? t(ROLE_KEY[r]) : r);
   const [members, setMembers] = useState<Member[]>([]);
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
@@ -33,7 +34,7 @@ export default function MembersPage(_props: { userId?: string }) {
       const r = await listMembers(companyID);
       setMembers(r.members ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败');
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
   }
 
@@ -49,11 +50,11 @@ export default function MembersPage(_props: { userId?: string }) {
     setBusy(true);
     try {
       await addMember(companyID, email, role);
-      setOk(`已添加 ${email} 为 ${ROLE_LABEL[role] ?? role}`);
+      setOk(t('members.added').replace('{email}', email).replace('{role}', roleLabel(role)));
       setEmail('');
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '添加成员失败');
+      setError(err instanceof Error ? err.message : t('members.addFailed'));
     } finally {
       setBusy(false);
     }
@@ -64,10 +65,10 @@ export default function MembersPage(_props: { userId?: string }) {
     setOk('');
     try {
       await setMemberRole(companyID, m.UserID, next);
-      setOk(`${m.Email} 的{t('mem.role')}已改为 ${ROLE_LABEL[next] ?? next}`);
+      setOk(t('members.roleChanged').replace('{email}', m.Email).replace('{role}', roleLabel(next)));
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '修改角色失败');
+      setError(err instanceof Error ? err.message : t('members.roleFailed'));
     }
   }
 
@@ -76,10 +77,10 @@ export default function MembersPage(_props: { userId?: string }) {
     setOk('');
     try {
       await removeMember(companyID, m.UserID);
-      setOk(`已移除 ${m.Email}`);
+      setOk(t('members.removed').replace('{email}', m.Email));
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '移除失败');
+      setError(err instanceof Error ? err.message : t('members.removeFailed'));
     }
   }
 
@@ -89,7 +90,7 @@ export default function MembersPage(_props: { userId?: string }) {
         <section className="card">
           <h2>{t('mem.add')}</h2>
           <p className="muted small">
-            用户需先由系统管理员创建。添加后，该用户即可切换到此公司，并拥有下面指定的角色。
+            {t('members.hintLong')}
           </p>
           <form className="form-row" onSubmit={handleAdd}>
             <label className="grow">
@@ -97,10 +98,10 @@ export default function MembersPage(_props: { userId?: string }) {
               <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="user@example.com" />
             </label>
             <label>
-              角色
+              {t('mem.role')}
               <select value={role} onChange={(e) => setRole(e.target.value)}>
                 {ROLES.map((r) => (
-                  <option key={r} value={r}>{ROLE_LABEL[r]}</option>
+                  <option key={r} value={r}>{roleLabel(r)}</option>
                 ))}
               </select>
             </label>
@@ -124,7 +125,7 @@ export default function MembersPage(_props: { userId?: string }) {
                   <td>
                     <select value={m.Role} onChange={(e) => changeRole(m, e.target.value)}>
                       {ROLES.map((r) => (
-                        <option key={r} value={r}>{ROLE_LABEL[r]}</option>
+                        <option key={r} value={r}>{roleLabel(r)}</option>
                       ))}
                     </select>
                   </td>

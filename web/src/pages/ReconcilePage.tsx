@@ -12,6 +12,7 @@ import {
   startReconciliation,
   updateReconciliation,
 } from '../lib/api';
+import { postableAccounts } from '../lib/accounts';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import { useLang } from '../lib/i18n';
 import { todayStr } from '../lib/fiscalYear';
@@ -23,6 +24,27 @@ function lastMonthEnd(iso: string): string {
   const d = new Date(`${iso.slice(0, 7)}-01T00:00:00Z`);
   d.setUTCDate(0);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * The statement date after `last` (YYYY-MM-DD): a month-end statement is
+ * followed by the next month's end (2026-01-31 → 2026-02-28); a statement
+ * cut mid-month keeps its day (2026-01-15 → 2026-02-15, clamped to the
+ * month's last day).
+ */
+export function nextStatementDate(last: string): string {
+  const [y, m, d] = last.split('-').map(Number);
+  const daysIn = (yy: number, mm: number) => new Date(Date.UTC(yy, mm, 0)).getUTCDate(); // mm 1-based
+  const ny = m === 12 ? y + 1 : y;
+  const nm = m === 12 ? 1 : m + 1;
+  const day = d === daysIn(y, m) ? daysIn(ny, nm) : Math.min(d, daysIn(ny, nm));
+  return `${ny}-${String(nm).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** The default statement date: the one after the last completed reconciliation, else last month's end. */
+function defaultStatementDate(history: Reconciliation[]): string {
+  const last = history.find((r) => r.status === 'completed');
+  return last ? nextStatementDate(last.statement_date) : lastMonthEnd(todayStr());
 }
 
 const money = (s: string) => fmtUnits(toUnits(s));
@@ -71,7 +93,7 @@ export default function ReconcilePage() {
   const latestCompleted = history.find((r) => r.status === 'completed');
 
   const toOptions = (type: ChartAccount['type']): ComboOption[] =>
-    chart.filter((a) => a.type === type && a.is_postable).map((a) => ({
+    postableAccounts(chart, { types: [type], bank: false }).map((a) => ({
       value: a.code,
       label: `${a.code} · ${a.name}`,
       keywords: a.name,
@@ -104,7 +126,7 @@ export default function ReconcilePage() {
         const pick = accs?.find((a) => a.id === wanted) ?? accs?.[0];
         if (pick) setAccountID(pick.id);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : '加载失败'))
+      .catch((e) => setError(e instanceof Error ? e.message : t('common.loadFailed')))
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -131,6 +153,8 @@ export default function ReconcilePage() {
       setInterestAccount(rep.interest_account ?? '');
     } else {
       setReport(null);
+      // A new reconciliation starts where the last one ended.
+      setStmtDate(defaultStatementDate(list));
     }
   }
 
@@ -246,7 +270,7 @@ export default function ReconcilePage() {
               <label className="grow">
                 {t('recon.selectAccount')}
                 <select value={accountID} onChange={(e) => setAccountID(e.target.value)}>
-                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.account_number} · {a.name}</option>)}
+                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.account_number ? `${a.account_number} · ${a.name}` : a.name}</option>)}
                 </select>
               </label>
               {latestCompleted && (

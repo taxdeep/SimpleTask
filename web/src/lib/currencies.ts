@@ -1,24 +1,77 @@
+import { useEffect, useMemo, useState } from 'react';
 import type { ComboOption } from '../components/Combobox';
+import { myCompanies } from './api';
+
+/** Known currency names, per UI language. */
+const NAMES: Record<string, { zh: string; en: string }> = {
+  CAD: { zh: '加元', en: 'Canadian dollar' },
+  USD: { zh: '美元', en: 'US dollar' },
+  EUR: { zh: '欧元', en: 'Euro' },
+  GBP: { zh: '英镑', en: 'Pound sterling' },
+  CNY: { zh: '人民币', en: 'Chinese yuan' },
+  HKD: { zh: '港币', en: 'Hong Kong dollar' },
+  JPY: { zh: '日元', en: 'Japanese yen' },
+  AUD: { zh: '澳元', en: 'Australian dollar' },
+  MXN: { zh: '墨西哥比索', en: 'Mexican peso' },
+  CHF: { zh: '瑞士法郎', en: 'Swiss franc' },
+  SGD: { zh: '新加坡元', en: 'Singapore dollar' },
+};
+
+/** Options for the given currency codes (all known ones when omitted), with
+ *  the name in the UI language as hint; the other language's name is still
+ *  searchable. */
+export function currencyChoices(lang: 'zh' | 'en', codes?: string[]): ComboOption[] {
+  const list = codes && codes.length ? codes : Object.keys(NAMES);
+  return list.map((c) => {
+    const n = NAMES[c];
+    return {
+      value: c,
+      label: c,
+      hint: n ? n[lang] : undefined,
+      keywords: n ? (lang === 'zh' ? n.en : n.zh) : undefined,
+    };
+  });
+}
 
 /**
- * Suggestions for currency inputs. These are only hints: currency fields use
- * the Combobox in free-text mode, so any ISO 4217 code can still be typed.
+ * Suggestions for free-text currency inputs (English hint, Chinese names
+ * searchable). Prefer currencyChoices / useCompanyCurrencies, which follow the
+ * UI language and the company's enabled currencies.
  */
-export const currencyOptions: ComboOption[] = [
-  { value: 'CAD', label: 'CAD', hint: '加元 Canadian dollar' },
-  { value: 'USD', label: 'USD', hint: '美元 US dollar' },
-  { value: 'EUR', label: 'EUR', hint: '欧元 Euro' },
-  { value: 'GBP', label: 'GBP', hint: '英镑 Pound sterling' },
-  { value: 'CNY', label: 'CNY', hint: '人民币 Chinese yuan' },
-  { value: 'HKD', label: 'HKD', hint: '港币 Hong Kong dollar' },
-  { value: 'JPY', label: 'JPY', hint: '日元 Japanese yen' },
-  { value: 'AUD', label: 'AUD', hint: '澳元 Australian dollar' },
-  { value: 'MXN', label: 'MXN', hint: '墨西哥比索 Mexican peso' },
-  { value: 'CHF', label: 'CHF', hint: '瑞士法郎 Swiss franc' },
-  { value: 'SGD', label: 'SGD', hint: '新加坡元 Singapore dollar' },
-];
+export const currencyOptions: ComboOption[] = currencyChoices('en');
 
 /** Normalise a typed currency code. */
 export function normCurrency(v: string): string {
   return v.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+}
+
+/**
+ * The currencies a company may transact in: its base currency first, then the
+ * foreign currencies enabled under Company › Currencies. `loaded` turns true
+ * once the company has been read.
+ */
+export function useCompanyCurrencies(companyID: string): { base: string; codes: string[]; loaded: boolean } {
+  const [state, setState] = useState<{ base: string; allowed: string[]; loaded: boolean }>({
+    base: 'CAD',
+    allowed: [],
+    loaded: false,
+  });
+  useEffect(() => {
+    let live = true;
+    myCompanies()
+      .then((r) => {
+        const c = (r.companies ?? []).find((x) => x.ID === companyID);
+        if (!live || !c) return;
+        setState({ base: c.BaseCurrency || 'CAD', allowed: c.AllowedCurrencies ?? [], loaded: true });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [companyID]);
+  const codes = useMemo(
+    () => [state.base, ...state.allowed.filter((c) => c && c !== state.base)],
+    [state.base, state.allowed],
+  );
+  return { base: state.base, codes, loaded: state.loaded };
 }

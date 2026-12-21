@@ -163,10 +163,10 @@ func ensureTaxAccount(ctx context.Context, tx Execer, companyID, base string, a 
 	for c := start; c < start+10; c++ {
 		code := strconv.Itoa(c)
 		var typ, name, control string
-		var postable bool
+		var postable, active bool
 		err := tx.QueryRowContext(ctx, `
-			SELECT type::text, name, control_module, is_postable FROM gl.accounts
-			WHERE company_id = $1 AND code = $2`, companyID, code).Scan(&typ, &name, &control, &postable)
+			SELECT type::text, name, control_module, is_postable, is_active FROM gl.accounts
+			WHERE company_id = $1 AND code = $2`, companyID, code).Scan(&typ, &name, &control, &postable, &active)
 		if errors.Is(err, sql.ErrNoRows) {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable)
@@ -179,12 +179,18 @@ func ensureTaxAccount(ctx context.Context, tx Execer, companyID, base string, a 
 			return "", err
 		}
 		// The default code holds the right kind of account: it is the tax
-		// account (as provisioned, or renamed by the company).
-		if c == start && typ == a.typ && control == "" && postable {
-			return code, nil
-		}
-		// A later code holding this very account (created by an earlier run).
-		if typ == a.typ && name == a.name && control == "" && postable {
+		// account (as provisioned, or renamed by the company). Or a later
+		// code holds this very account (created by an earlier run). The tax
+		// codes post to it, so an inactive one is reactivated: left inactive,
+		// every document with the tax would be refused.
+		if typ == a.typ && control == "" && postable && (c == start || name == a.name) {
+			if !active {
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE gl.accounts SET is_active = TRUE, version = version + 1
+					WHERE company_id = $1 AND code = $2`, companyID, code); err != nil {
+					return "", fmt.Errorf("provision: reactivate tax account %s: %w", code, err)
+				}
+			}
 			return code, nil
 		}
 	}

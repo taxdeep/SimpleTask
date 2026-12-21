@@ -2,6 +2,7 @@ package currency
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	currencyapi "citus/core/currency/api"
@@ -16,11 +17,18 @@ type fakeStore struct {
 }
 
 func (f *fakeStore) LookupLatestRate(_ context.Context, _ platform.Tx, foreign, base string, typ currencyapi.RateType, on platform.Date) (currencyapi.Rate, error) {
-	r, ok := f.rates[foreign+"|"+string(typ)+"|"+string(on)]
-	if !ok {
+	// The latest rate on or before on, like the real store.
+	var best currencyapi.Rate
+	found := false
+	for _, r := range f.rates {
+		if r.Foreign == foreign && r.Type == typ && r.EffectiveDate <= on && (!found || r.EffectiveDate > best.EffectiveDate) {
+			best, found = r, true
+		}
+	}
+	if !found {
 		return currencyapi.Rate{}, platform.ErrRateMissing
 	}
-	return r, nil
+	return best, nil
 }
 
 func (f *fakeStore) RecordRate(_ context.Context, _ platform.Tx, r currencyapi.Rate) error {
@@ -37,6 +45,10 @@ func (f *fakeStore) MinorPlaces(_ context.Context, _ platform.Tx, code string) (
 
 func (f *fakeStore) BaseCurrency(_ context.Context, _ platform.Tx) (string, error) {
 	return f.base, nil
+}
+
+func (f *fakeStore) KnownCurrencies(_ context.Context, _ platform.Tx) (map[string]bool, error) {
+	return map[string]bool{"CAD": true, "USD": true, "EUR": true, "GBP": true, "JPY": true}, nil
 }
 
 func TestPreviousDay(t *testing.T) {
@@ -125,4 +137,41 @@ type stubSource struct {
 
 func (s *stubSource) Fetch(_ context.Context, base string, on platform.Date) ([]currencyapi.Rate, error) {
 	return s.fetch(base, on)
+}
+
+// TestConvertToBase_StaleRate (D12): a rate more than DefaultMaxRateAge days
+// old is not used; the source is asked, and without a fresh rate the
+// conversion fails rather than converting at an old rate.
+func TestConvertToBase_StaleRate(t *testing.T) {
+	rate, _ := platform.NewMoneyFromString("1.30")
+	old := map[string]currencyapi.Rate{
+		"USD|closing|2026-01-10": {Foreign: "USD", Base: "CAD", Type: currencyapi.RateClosing, EffectiveDate: "2026-01-10", Rate: rate, Source: "manual"},
+	}
+	amt, _ := platform.NewMoneyFromString("100")
+
+	// Within the window (2026-01-17 is 7 days after): used.
+	svc := NewService(&fakeStore{base: "CAD", places: 2, rates: old})
+	if _, _, err := svc.ConvertToBase(context.Background(), nil, "USD", amt, "2026-01-18"); err != nil {
+		t.Fatalf("7-day-old rate must be used: %v", err)
+	}
+	// Past the window, no source: missing.
+	_, _, err := svc.ConvertToBase(context.Background(), nil, "USD", amt, "2026-01-19")
+	if !errors.Is(err, platform.ErrRateMissing) {
+		t.Fatalf("stale rate: want ErrRateMissing, got %v", err)
+	}
+	// Past the window with a source: the fresh rate is fetched and used.
+	src := &stubSource{fetch: func(base string, on platform.Date) ([]currencyapi.Rate, error) {
+		r, _ := platform.NewMoneyFromString("1.40")
+		return []currencyapi.Rate{{Foreign: "USD", Base: base, Type: currencyapi.RateClosing, EffectiveDate: on, Rate: r, Source: "test"}}, nil
+	}}
+	svc = NewService(&fakeStore{base: "CAD", places: 2, rates: old}, WithRateSource(src))
+	got, _, err := svc.ConvertToBase(context.Background(), nil, "USD", amt, "2026-01-31")
+	if err != nil || got.String() != "140" {
+		t.Fatalf("fetched rate: got %s %v", got, err)
+	}
+	// No limit: the old rate is used.
+	svc = NewService(&fakeStore{base: "CAD", places: 2, rates: old}, WithMaxRateAge(0))
+	if _, _, err := svc.ConvertToBase(context.Background(), nil, "USD", amt, "2026-03-01"); err != nil {
+		t.Fatalf("no limit: %v", err)
+	}
 }

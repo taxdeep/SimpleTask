@@ -1,5 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { createSetup } from '../lib/api';
+import { useLang } from '../lib/i18n';
 
 export default function SetupPage({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState('');
@@ -9,16 +10,17 @@ export default function SetupPage({ onDone }: { onDone: () => void }) {
   const [currency, setCurrency] = useState('CAD');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const { t } = useLang();
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
     if (password.length < 10) {
-      setError('密码至少 10 位');
+      setError(t('setup.pwShort'));
       return;
     }
     if (password !== password2) {
-      setError('两次输入的密码不一致');
+      setError(t('setup.pwMismatch'));
       return;
     }
     setBusy(true);
@@ -26,7 +28,7 @@ export default function SetupPage({ onDone }: { onDone: () => void }) {
       await createSetup({ email, password, company_name: company, base_currency: currency });
       await onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '设置失败');
+      setError(err instanceof Error ? err.message : t('setup.failed'));
     } finally {
       setBusy(false);
     }
@@ -35,37 +37,36 @@ export default function SetupPage({ onDone }: { onDone: () => void }) {
   return (
     <div className="login-wrap">
       <form className="card login-card" onSubmit={handleSubmit}>
-        <h1>欢迎使用账本</h1>
+        <h1>{t('setup.title')}</h1>
         <p className="muted">
-          首次启动，请设置<strong>系统管理员</strong>账号。该账号可以创建公司、创建用户，
-          并在任意公司分配角色。
+          {t('setup.introPre')}<strong>{t('setup.introStrong')}</strong>{t('setup.introPost')}
         </p>
 
         <label>
-          系统管理员邮箱
+          {t('setup.email')}
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required placeholder="you@example.com" />
         </label>
         <label>
-          密码（至少 10 位）
+          {t('setup.password')}
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required placeholder="••••••••••" />
         </label>
         <label>
-          确认密码
+          {t('setup.confirm')}
           <input type="password" value={password2} onChange={(e) => setPassword2(e.target.value)} autoComplete="new-password" required placeholder="••••••••••" />
         </label>
         <label>
-          账套名称
+          {t('setup.companyName')}
           <input value={company} onChange={(e) => setCompany(e.target.value)} required />
         </label>
         <label>
-          本位币
+          {t('admin.currency')}
           <input value={currency} onChange={(e) => setCurrency(e.target.value)} className="w-60" required />
         </label>
 
         {error && <div className="error">{error}</div>}
 
         <button className="primary" type="submit" disabled={busy}>
-          {busy ? '创建中…' : '创建并进入'}
+          {busy ? t('setup.creating') : t('setup.submit')}
         </button>
       </form>
     </div>

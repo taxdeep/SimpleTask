@@ -105,6 +105,16 @@ func (f *stFixture) rate(cur, effective, rate string) {
 		_, err := tx.ExecContext(context.Background(), `
 			INSERT INTO currency.rates (company_id, foreign_cur, base_cur, rate_type, effective_date, rate)
 			VALUES ($1, $2, 'CAD', 'closing', $3, $4)`, string(f.cid), cur, effective, rate)
+		if err != nil {
+			return err
+		}
+		// A currency with a rate is one the company uses: enable it.
+		_, err = tx.ExecContext(context.Background(), `
+			UPDATE tenancy.companies
+			SET allowed_currencies = CASE WHEN allowed_currencies = '' THEN $2
+			    WHEN position($2 in allowed_currencies) > 0 THEN allowed_currencies
+			    ELSE allowed_currencies || ',' || $2 END
+			WHERE id = $1`, string(f.cid), cur)
 		return err
 	}))
 }
@@ -292,6 +302,10 @@ func TestBankForeignCurrency(t *testing.T) {
 	ctx := context.Background()
 	f.rate("USD", "2025-12-31", "1.35")
 	f.rate("USD", "2026-01-11", "1.3333")
+	f.must(f.tx(func(tx platform.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE tenancy.companies SET allowed_currencies = 'USD' WHERE id = $1`, string(tx.CompanyID()))
+		return err
+	}))
 	var acc bank.Account
 	f.must(f.tx(func(tx platform.Tx) error {
 		var err error

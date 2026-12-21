@@ -55,6 +55,24 @@ func (s *Store) RecordRate(ctx context.Context, tx platform.Tx, r currencyapi.Ra
 	return err
 }
 
+// KnownCurrencies returns the codes in currency.currencies.
+func (s *Store) KnownCurrencies(ctx context.Context, tx platform.Tx) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM currency.currencies`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) MinorPlaces(ctx context.Context, tx platform.Tx, code string) (int32, error) {
 	var p int32
 	err := tx.QueryRowContext(ctx, `

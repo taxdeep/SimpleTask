@@ -119,10 +119,10 @@ func (s *Service) Fetch(ctx context.Context, base string, on platform.Date) ([]c
 	}
 	// We need the EUR/base cross to convert. ECB always quotes EUR itself (1.0),
 	// but the CSV may or may not include a EUR row; treat EUR as exactly 1.
-	eurBase := ""
+	eurBase, eurDate := "", ""
 	for _, r := range rows {
 		if r.currency == base {
-			eurBase = r.value
+			eurBase, eurDate = r.value, r.date
 			break
 		}
 	}
@@ -142,7 +142,14 @@ func (s *Service) Fetch(ctx context.Context, base string, on platform.Date) ([]c
 		return nil, fmt.Errorf("fx: bad base rate %q", baseValue)
 	}
 
-	out := make([]currencyapi.Rate, 0, len(rows))
+	out := make([]currencyapi.Rate, 0, len(rows)+1)
+	if !baseIsEUR {
+		// EUR itself as a foreign currency: 1 EUR = the base's own quote.
+		out = append(out, currencyapi.Rate{
+			Foreign: "EUR", Base: base, Type: currencyapi.RateClosing,
+			EffectiveDate: platform.Date(eurDate), Rate: baseM, Source: "ecb",
+		})
+	}
 	for _, r := range rows {
 		if r.currency == base || r.currency == "EUR" {
 			continue // no need to store the base-against-itself or EUR row
@@ -223,7 +230,9 @@ func (s *Service) download(ctx context.Context, on string) ([]ecbRow, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "text/csv")
-	req.Header.Set("Accept-Encoding", "gzip")
+	// No explicit Accept-Encoding: the transport then asks for gzip itself
+	// and decompresses transparently. Setting it by hand turns that off and
+	// hands the parser a compressed body.
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fx: fetch ECB: %w", err)
@@ -240,6 +249,10 @@ func parseECB(r io.Reader) ([]ecbRow, error) {
 	cr := csv.NewReader(r)
 	cr.FieldsPerRecord = -1
 	header, err := cr.Read()
+	if err == io.EOF {
+		// A day without observations (weekend, holiday) comes back empty.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("fx: read ECB header: %w", err)
 	}
@@ -254,6 +267,7 @@ func parseECB(r io.Reader) ([]ecbRow, error) {
 	keyCol := idx("KEY")
 	periodCol := idx("TIME_PERIOD")
 	valCol := idx("OBS_VALUE")
+	curCol := idx("CURRENCY") // the series' own currency dimension, when present
 	if keyCol < 0 || periodCol < 0 || valCol < 0 {
 		return nil, fmt.Errorf("fx: ECB CSV missing expected columns (KEY/TIME_PERIOD/OBS_VALUE)")
 	}
@@ -269,8 +283,13 @@ func parseECB(r io.Reader) ([]ecbRow, error) {
 		if len(rec) <= max(keyCol, periodCol, valCol) {
 			continue
 		}
-		key := strings.TrimSpace(rec[keyCol])
-		currency := currencyFromKey(key)
+		currency := ""
+		if curCol >= 0 && curCol < len(rec) {
+			currency = strings.ToUpper(strings.TrimSpace(rec[curCol]))
+		}
+		if currency == "" {
+			currency = currencyFromKey(strings.TrimSpace(rec[keyCol]))
+		}
 		if currency == "" {
 			continue
 		}
@@ -288,9 +307,13 @@ func parseECB(r io.Reader) ([]ecbRow, error) {
 }
 
 // currencyFromKey extracts the currency code from a series key like
-// "D.USD.EUR.SP00.A" (second dot-separated dimension).
+// "D.USD.EUR.SP00.A" (second dot-separated dimension). The API now prefixes
+// the dataflow ("EXR.D.USD.EUR.SP00.A"); that prefix is skipped.
 func currencyFromKey(key string) string {
 	parts := strings.Split(key, ".")
+	if len(parts) > 0 && strings.EqualFold(parts[0], "EXR") {
+		parts = parts[1:]
+	}
 	if len(parts) < 2 {
 		return ""
 	}

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 
 	"citus/core/engineapi"
+	glapi "citus/core/gl/api"
 	"citus/core/platform"
 	armig "citus/modules/accounting/ar/migrations"
 	"citus/modules/accounting/bizdoc"
@@ -52,6 +53,18 @@ func (arModule) Permissions() []platform.Permission {
 
 func (arModule) Register(reg engineapi.Registrar) error {
 	_ = reg
+	// The chart asks before deactivating or retyping an account AR uses.
+	glapi.RegisterReferenceCheck("ar", func(ctx context.Context, tx platform.Tx, code string) ([]string, error) {
+		// Without a settings row the default cash account is the role's.
+		cash, err := glapi.RoleCode(ctx, tx, glapi.RoleDefaultCash)
+		if err != nil {
+			return nil, err
+		}
+		return glapi.SettingReferences(ctx, tx, "ar.settings", code, []glapi.SettingRef{
+			{Column: "default_account", Default: "4000", Label: "AR settings: default income account"},
+			{Column: "default_bank_account", Default: cash, Label: "AR settings: default bank account"},
+		})
+	})
 	return nil
 }
 
@@ -65,6 +78,11 @@ func NewService(eng engineapi.Engine) *Service { return &Service{eng: eng} }
 
 // PostInvoice posts an AR invoice: debit AR control, credit income (+ tax).
 func (s *Service) PostInvoice(ctx context.Context, tx platform.Tx, inv InvoiceInput) (Invoice, error) {
+	cur, cerr := glapi.DocumentCurrency(ctx, tx, inv.Currency)
+	if cerr != nil {
+		return Invoice{}, cerr
+	}
+	inv.Currency = cur
 	return s.postInvoice(ctx, tx, inv)
 }
 
@@ -73,6 +91,11 @@ func (s *Service) PostInvoice(ctx context.Context, tx platform.Tx, inv InvoiceIn
 // InvoiceID. Whatever is not allocated stays on the receipt as unapplied
 // cash (a customer credit) that can be allocated later.
 func (s *Service) RecordReceipt(ctx context.Context, tx platform.Tx, pay PaymentInput) (Payment, error) {
+	cur, cerr := glapi.DocumentCurrency(ctx, tx, pay.Currency)
+	if cerr != nil {
+		return Payment{}, cerr
+	}
+	pay.Currency = cur
 	return s.recordReceipt(ctx, tx, pay)
 }
 

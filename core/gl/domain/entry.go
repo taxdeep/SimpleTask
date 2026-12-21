@@ -157,3 +157,27 @@ const (
 	EntryReversal  EntryType = "reversal"
 	EntryOpening   EntryType = "opening"
 )
+
+// CheckAccountCurrency enforces which currency an account may be kept in
+// (the QuickBooks rule): the base currency always; a foreign currency only on
+// an asset or liability account (bank, card, receivable, payable, loan), and
+// only one the company has enabled. Income, expense and equity accounts are
+// kept in the base currency: their totals feed the base-currency income
+// statement and closes directly, and are never revalued.
+func CheckAccountCurrency(accountType, currency, base string, allowed []string) error {
+	if currency == base {
+		return nil
+	}
+	if accountType != "asset" && accountType != "liability" {
+		return Refuse("gl.account_currency_type",
+			"gl: %s accounts are kept in the base currency %s; only asset and liability accounts may use %s",
+			accountType, base, currency)
+	}
+	for _, a := range allowed {
+		if a == currency {
+			return nil
+		}
+	}
+	return Refuse("gl.currency_not_enabled",
+		"gl: %s is not enabled for this company; add it under Company › Currencies first", currency)
+}

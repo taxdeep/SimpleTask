@@ -1,11 +1,13 @@
 import { FormEvent, useState } from 'react';
 import { login } from '../lib/api';
+import { useLang } from '../lib/i18n';
 
 export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   const [email, setEmail] = useState('lei@example.com');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const { t } = useLang();
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -15,7 +17,7 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
       await login(email, password);
       await onLogin();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '登录失败');
+      setError(err instanceof Error ? err.message : t('login.failed'));
     } finally {
       setBusy(false);
     }
@@ -24,10 +26,10 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   return (
     <div className="login-wrap">
       <form className="card login-card" onSubmit={handleSubmit}>
-        <h1>账本</h1>
-        <p className="muted">登录以管理你的账套</p>
+        <h1>{t('login.title')}</h1>
+        <p className="muted">{t('login.subtitle')}</p>
         <label>
-          邮箱
+          {t('login.email')}
           <input
             type="email"
             value={email}
@@ -37,7 +39,7 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
           />
         </label>
         <label>
-          密码
+          {t('login.password')}
           <input
             type="password"
             value={password}
@@ -48,7 +50,7 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
         </label>
         {error && <div className="error">{error}</div>}
         <button className="primary" type="submit" disabled={busy}>
-          {busy ? '登录中…' : '登录'}
+          {busy ? t('login.signingIn') : t('login.submit')}
         </button>
       </form>
     </div>

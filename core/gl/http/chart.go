@@ -29,7 +29,60 @@ func (s *ChartServer) Register(r chi.Router) {
 		r.Post("/", s.create)
 		r.Put("/{code}", s.update)
 		r.Delete("/{code}", s.deactivate)
+		r.Post("/{code}/activate", s.reactivate)
 	})
+	// System account roles; changing one is admin-only, like every chart
+	// write (core/http/guard.go).
+	r.Get("/api/c/{companyID}/gl/account-roles", s.roles)
+	r.Put("/api/c/{companyID}/gl/account-roles/{role}", s.setRole)
+}
+
+func (s *ChartServer) reactivate(w http.ResponseWriter, req *http.Request) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+	code := chi.URLParam(req, "code")
+	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+		return s.chart.Reactivate(req.Context(), tx, code)
+	})
+	if err != nil {
+		writeGLErr(w, err, "gl.chart_reactivate_failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "code": code})
+}
+
+func (s *ChartServer) roles(w http.ResponseWriter, req *http.Request) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+	var out []glapi.RoleAssignment
+	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+		var err error
+		out, err = s.chart.Roles(req.Context(), tx)
+		return err
+	})
+	if err != nil {
+		writeGLErr(w, err, "gl.roles_failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *ChartServer) setRole(w http.ResponseWriter, req *http.Request) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+	role := glapi.Role(chi.URLParam(req, "role"))
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+		return s.chart.SetRole(req.Context(), tx, role, body.Code)
+	})
+	if err != nil {
+		writeGLErr(w, err, "gl.role_failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "role": string(role), "code": body.Code})
 }
 
 func (s *ChartServer) list(w http.ResponseWriter, req *http.Request) {

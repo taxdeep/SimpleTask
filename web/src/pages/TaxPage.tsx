@@ -6,6 +6,8 @@ import {
 } from '../lib/api';
 import type { TaxCode, TaxCodeInput, TaxReturn, TaxReturnSpec } from '../lib/api';
 import type { ChartAccount } from '../lib/types';
+import { useCompanyCurrencies } from '../lib/currencies';
+import { postableOptions } from '../lib/accounts';
 import { useLang } from '../lib/i18n';
 import { todayStr } from '../lib/fiscalYear';
 import { fmtUnits, toUnits } from '../lib/money';
@@ -85,6 +87,7 @@ export default function TaxPage() {
 // ── Returns ───────────────────────────────────────────────────────────────────
 
 function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAccount[] }) {
+  const cur = useCompanyCurrencies(companyID);
   const { t } = useLang();
   const [returns, setReturns] = useState<TaxReturn[]>([]);
   const [spec, setSpec] = useState<TaxReturnSpec>(() => {
@@ -100,9 +103,8 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const bankOpts = useMemo<ComboOption[]>(() => accounts
-    .filter((a) => a.type === 'asset' && a.is_postable && a.is_active && !a.control_module)
-    .map((a) => ({ value: a.code, label: `${a.code} · ${a.name}`, hint: a.currency })), [accounts]);
+  // Tax is paid in the base currency, from a cash or bank account kept in it.
+  const bankOpts = useMemo<ComboOption[]>(() => postableOptions(accounts, { types: ['asset'], currency: cur.base, base: cur.base }), [accounts, cur.base]);
 
   async function reload() {
     try {
@@ -310,6 +312,7 @@ const blankForm = (group: boolean): CodeForm => ({
 });
 
 function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAccount[] }) {
+  const cur = useCompanyCurrencies(companyID);
   const { t } = useLang();
   const [codes, setCodes] = useState<TaxCode[]>([]);
   const [form, setForm] = useState<CodeForm | null>(null);
@@ -318,10 +321,10 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
   const [busy, setBusy] = useState(false);
 
   const opts = (type: string) => accounts
-    .filter((a) => a.type === type && a.is_postable && a.is_active && !a.control_module)
+    .filter((a) => a.type === type && a.is_postable && a.is_active && !a.control_module && (!cur.loaded || a.currency === cur.base))
     .map<ComboOption>((a) => ({ value: a.code, label: `${a.code} · ${a.name}` }));
-  const liabOpts = useMemo(() => opts('liability'), [accounts]); // eslint-disable-line react-hooks/exhaustive-deps
-  const assetOpts = useMemo(() => opts('asset'), [accounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const liabOpts = useMemo(() => opts('liability'), [accounts, cur.base, cur.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const assetOpts = useMemo(() => opts('asset'), [accounts, cur.base, cur.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const singleOpts = useMemo<ComboOption[]>(() => codes.filter((c) => !c.is_group && c.is_active)
     .map((c) => ({ value: c.code, label: `${c.code} · ${c.name}`, hint: pct(c.rate) })), [codes]);
 

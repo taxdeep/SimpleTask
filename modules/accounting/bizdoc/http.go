@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"citus/core/contracts"
+	gl_domain "citus/core/gl/domain"
 	"citus/core/platform"
 	"citus/modules/accounting/settle"
 )
@@ -23,7 +24,10 @@ func HTTPError(module string, err error) (status int, code, msg string, ok bool)
 	var ie *InputError
 	var ce *ConflictError
 	var te *contracts.TaxError
+	var ge *gl_domain.InputError
 	switch {
+	case errors.As(err, &ge): // a ledger refusal keeps its own gl.* code
+		return http.StatusUnprocessableEntity, ge.Code, ge.Msg, true
 	case errors.As(err, &te): // a tax code refused (unknown, inactive, not in effect…)
 		return http.StatusUnprocessableEntity, te.Code, te.Msg, true
 	case errors.As(err, &ce):

@@ -324,15 +324,18 @@ func TestChartSafeguards(t *testing.T) {
 		return a, err
 	}
 
-	wantCode(t, "type of a used account", update("1000", glapi.ChartInput{Name: "Cash", Type: "liability", Currency: "CAD", IsPostable: true}), "gl.account_in_use")
-	wantCode(t, "currency of a used account", update("1000", glapi.ChartInput{Name: "Cash", Type: "asset", Currency: "USD", IsPostable: true}), "gl.account_in_use")
-	wantCode(t, "unpostable with a balance", update("1000", glapi.ChartInput{Name: "Cash", Type: "asset", Currency: "CAD"}), "gl.account_has_balance")
+	// 1000 is the default cash account (a system role): only its name may change.
+	wantCode(t, "type of a system account", update("1000", glapi.ChartInput{Name: "Cash", Type: "liability", Currency: "CAD", IsPostable: true}), "gl.account_system")
+	wantCode(t, "deactivate a system account", deactivate("1000"), "gl.account_system")
 	if err := update("1000", glapi.ChartInput{Name: "Cash at bank", Type: "asset", Currency: "CAD", IsPostable: true}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
+	wantCode(t, "type of a used account", update("4000", glapi.ChartInput{Name: "Sales", Type: "expense", Currency: "CAD", IsPostable: true}), "gl.account_in_use")
+	wantCode(t, "currency of a used account", update("4000", glapi.ChartInput{Name: "Sales", Type: "income", Currency: "USD", IsPostable: true}), "gl.account_in_use")
+	wantCode(t, "unpostable with a balance", update("4000", glapi.ChartInput{Name: "Sales", Type: "income", Currency: "CAD"}), "gl.account_has_balance")
 	wantCode(t, "closing target type", update("3100", glapi.ChartInput{Name: "CYE", Type: "asset", Currency: "CAD", IsPostable: true}), "gl.account_closing_target")
 	wantCode(t, "deactivate a closing target", deactivate("3200"), "gl.account_closing_target")
-	wantCode(t, "deactivate with a balance", deactivate("1000"), "gl.account_has_balance")
+	wantCode(t, "deactivate with a balance", deactivate("4000"), "gl.account_has_balance")
 	if err := deactivate("nope"); !errors.Is(err, gl_store.ErrNotFound) {
 		t.Fatalf("unknown account: %v", err)
 	}
@@ -360,6 +363,23 @@ func TestChartSafeguards(t *testing.T) {
 	wantCode(t, "duplicate code", err, "gl.account_exists")
 	_, err = create(glapi.ChartInput{Code: "6200", Name: "Bad", Type: "stuff"})
 	wantCode(t, "bad type", err, "gl.bad_account_type")
+	// Account currency: foreign only on an asset / liability account, and only
+	// once the company has enabled that currency.
+	_, err = create(glapi.ChartInput{Code: "4100", Name: "US sales", Type: "income", Currency: "USD", IsPostable: true})
+	wantCode(t, "foreign income account", err, "gl.account_currency_type")
+	_, err = create(glapi.ChartInput{Code: "1050", Name: "US cash", Type: "asset", Currency: "USD", IsPostable: true})
+	wantCode(t, "currency not enabled", err, "gl.currency_not_enabled")
+	wantCode(t, "update to a currency not enabled", update("6100", glapi.ChartInput{Name: "Travel", Type: "asset", Currency: "USD", IsPostable: true}), "gl.currency_not_enabled")
+	if err := e.tx(func(tx platform.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE tenancy.companies SET allowed_currencies = 'USD' WHERE id = $1`, string(tx.CompanyID()))
+		return err
+	}); err != nil {
+		t.Fatalf("enable USD: %v", err)
+	}
+	if a, err := create(glapi.ChartInput{Code: "1050", Name: "US cash", Type: "asset", Currency: "USD", IsPostable: true}); err != nil || a.Currency != "USD" {
+		t.Fatalf("create an enabled foreign asset: %+v %v", a, err)
+	}
+	wantCode(t, "foreign expense account", update("6100", glapi.ChartInput{Name: "Travel", Type: "expense", Currency: "USD", IsPostable: true}), "gl.account_currency_type")
 	if err := update("6100", glapi.ChartInput{Name: "Travel", Type: "asset", Currency: "USD", IsPostable: true}); err != nil {
 		t.Fatalf("change an unused account: %v", err)
 	}
@@ -369,4 +389,92 @@ func TestChartSafeguards(t *testing.T) {
 	// A posting to an inactive account is refused with a code.
 	_, err = e.post(manualReq("x", "2026-05-02", cadLine("6100", "1.00", ""), cadLine("1000", "", "1.00")))
 	wantCode(t, "inactive account", err, "gl.account_not_found")
+}
+
+// TestAccountAuditRules covers COA audit D2, D3 and the system roles:
+// a foreign account only takes its own currency; a reversal never posts to
+// an inactive account until it is reactivated; the roles API.
+func TestAccountAuditRules(t *testing.T) {
+	e := newJEEnv(t)
+	ctx := context.Background()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if err := e.tx(func(tx platform.Tx) error {
+			_, err := tx.ExecContext(ctx, q, args...)
+			return err
+		}); err != nil {
+			t.Fatalf("exec: %v", err)
+		}
+	}
+	exec(`UPDATE tenancy.companies SET allowed_currencies = 'USD' WHERE id = $1`, string(companyID))
+	exec(`INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable) VALUES
+		($1, '1050', 'US cash', 'asset', 'USD', TRUE),
+		($1, '1010', 'Bank', 'asset', 'CAD', TRUE),
+		($1, '6100', 'Travel', 'expense', 'CAD', TRUE)`, string(companyID))
+
+	// D2: USD into the USD account (and its CAD counterpart into a base
+	// account) posts; a CAD line on the USD account is refused.
+	usd := glapi.Line{AccountCode: "1050", Currency: "USD", Rate: money("1.35"),
+		Debit: money("10"), BaseDebit: money("13.50"), Credit: platform.ZeroMoney(), BaseCredit: platform.ZeroMoney()}
+	if _, err := e.post(manualReq("fx1", "2026-05-01", usd, cadLine("4000", "", "13.50"))); err != nil {
+		t.Fatalf("USD on a USD account: %v", err)
+	}
+	_, err := e.post(manualReq("fx2", "2026-05-01", cadLine("1050", "5.00", ""), cadLine("4000", "", "5.00")))
+	wantCode(t, "CAD on a USD account", err, "gl.account_currency_mismatch")
+
+	// D3: 6100 nets to zero, is deactivated; reversing the first entry would
+	// post to it again, so it is refused until 6100 is reactivated.
+	first, err := e.post(manualReq("t1", "2026-05-02", cadLine("6100", "10.00", ""), cadLine("1000", "", "10.00")))
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	if _, err := e.post(manualReq("t2", "2026-05-03", cadLine("1000", "10.00", ""), cadLine("6100", "", "10.00"))); err != nil {
+		t.Fatalf("offset: %v", err)
+	}
+	if err := e.tx(func(tx platform.Tx) error { return e.store.Deactivate(ctx, tx, "6100") }); err != nil {
+		t.Fatalf("deactivate 6100: %v", err)
+	}
+	_, err = e.reverseManual(first.EntryID, "2026-05-04", "rv1")
+	wantCode(t, "reverse onto an inactive account", err, "gl.account_inactive")
+	if err := e.tx(func(tx platform.Tx) error { return e.store.Reactivate(ctx, tx, "6100") }); err != nil {
+		t.Fatalf("reactivate: %v", err)
+	}
+	if _, err := e.reverseManual(first.EntryID, "2026-05-04", "rv2"); err != nil {
+		t.Fatalf("reverse after reactivation: %v", err)
+	}
+
+	// Roles: fixed roles cannot move; an editable one moves to a suitable
+	// account, and the protection moves with it.
+	setRole := func(r glapi.Role, code string) error {
+		return e.tx(func(tx platform.Tx) error { return e.store.SetRole(ctx, tx, r, code) })
+	}
+	wantCode(t, "move a fixed role", setRole(glapi.RoleARControl, "1010"), "gl.role_fixed")
+	wantCode(t, "cash role on income", setRole(glapi.RoleDefaultCash, "4000"), "gl.bad_role_account")
+	wantCode(t, "cash role on a USD account", setRole(glapi.RoleDefaultCash, "1050"), "gl.bad_role_account")
+	if err := setRole(glapi.RoleDefaultCash, "1010"); err != nil {
+		t.Fatalf("move default cash: %v", err)
+	}
+	var roles []glapi.RoleAssignment
+	if err := e.tx(func(tx platform.Tx) error {
+		var err error
+		roles, err = e.store.Roles(ctx, tx)
+		return err
+	}); err != nil {
+		t.Fatalf("roles: %v", err)
+	}
+	got := map[glapi.Role]string{}
+	for _, r := range roles {
+		got[r.Role] = r.Code
+	}
+	if got[glapi.RoleDefaultCash] != "1010" || got[glapi.RoleRetainedEarnings] != "3200" || len(roles) != len(glapi.Roles) {
+		t.Fatalf("roles: %+v", roles)
+	}
+	wantCode(t, "deactivate the new cash account", e.tx(func(tx platform.Tx) error { return e.store.Deactivate(ctx, tx, "1010") }), "gl.account_system")
+	// A bank account may be the default cash account; an AR/AP one may not.
+	exec(`INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable, control_module) VALUES
+		($1, '1020', 'Chequing', 'asset', 'CAD', TRUE, 'bank'), ($1, '1210', 'AR', 'asset', 'CAD', TRUE, 'ar')`, string(companyID))
+	if err := setRole(glapi.RoleDefaultCash, "1020"); err != nil {
+		t.Fatalf("bank account as default cash: %v", err)
+	}
+	wantCode(t, "AR control as default cash", setRole(glapi.RoleDefaultCash, "1210"), "gl.bad_role_account")
 }

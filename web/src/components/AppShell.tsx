@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { useLang } from '../lib/i18n';
 import { logout } from '../lib/api';
@@ -54,13 +54,22 @@ export default function AppShell({
 
   // Every nav item is an exact route, so highlight it only on an exact match.
   // (Home is /c/:id, which must NOT light up on /c/:id/ar.)
+  // The running server's version (GET /api/version), shown under the rail.
+  const [version, setVersion] = useState('');
+  useEffect(() => {
+    fetch('/api/version')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((v) => v && typeof v.version === 'string' && setVersion(v.version))
+      .catch(() => {});
+  }, []);
+
   const active = (to: string) => !!to && location.pathname === to;
 
   return (
     <div className="shell">
       {/* ── Left: vertical icon rail ─────────────────────────────────────── */}
       <nav className="shell-rail">
-        <div className="shell-rail-logo" title={company?.Name || 'Ledger'}>账</div>
+        <div className="shell-rail-logo" title={company?.Name || 'Citus'}>C</div>
         {nav.map((n) => (
           <Link
             key={n.to}
@@ -77,6 +86,9 @@ export default function AppShell({
           <span className="shell-rail-icon">📚</span>
           <span className="shell-rail-label">{t('nav.companies')}</span>
         </Link>
+        {version && (
+          <div className="shell-rail-version" title={`Citus ${t('shell.version')} ${version}`}>v{version}</div>
+        )}
       </nav>
 
       {/* ── Right: top toolbar + content ─────────────────────────────────── */}

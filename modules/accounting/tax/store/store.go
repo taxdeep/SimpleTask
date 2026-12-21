@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	glapi "citus/core/gl/api"
 	"citus/core/platform"
 	"citus/modules/accounting/tax"
 )
@@ -202,12 +203,10 @@ func checkAccount(ctx context.Context, tx platform.Tx, code, typ, errCode string
 	if code == "" {
 		return tax.Refuse(errCode, "tax: choose the %s account", typ)
 	}
-	var ok bool
-	err := tx.QueryRowContext(ctx, `
-		SELECT type::text = $3 AND is_postable AND is_active AND control_module = ''
-		FROM gl.accounts WHERE company_id = $1 AND code = $2`,
-		string(tx.CompanyID()), code, typ).Scan(&ok)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !ok) {
+	_, err := glapi.CheckAccount(ctx, tx, code, glapi.Requirement{
+		Types: []glapi.AccountType{glapi.AccountType(typ)}, Control: glapi.NoControl})
+	var p *glapi.AccountProblem
+	if errors.As(err, &p) {
 		return tax.Refuse(errCode, "tax: account %s must be an active, postable %s account (not a control account)", code, typ)
 	}
 	return err

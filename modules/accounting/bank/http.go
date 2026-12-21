@@ -226,8 +226,13 @@ func (s *Server) createAccount(w http.ResponseWriter, req *http.Request) {
 		return e
 	})
 	if err != nil {
+		code := "bank.create_failed"
+		var ie *gl_domain.InputError
+		if errors.As(err, &ie) {
+			code = ie.Code
+		}
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
-			"code": "bank.create_failed", "message": err.Error(),
+			"code": code, "message": err.Error(),
 		})
 		return
 	}

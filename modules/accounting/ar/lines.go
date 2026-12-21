@@ -42,6 +42,10 @@ func glLine(account string, amt, rate platform.Money, debit bool, currency, cont
 func (s *Service) buildSale(ctx context.Context, tx platform.Tx, currency string, date platform.Date,
 	contact string, in []InvoiceLineInput, rate platform.Money, credit bool) (sale, error) {
 	out := sale{gl: make([]glapi.Line, 0, len(in)+2), lineTax: make([]platform.Money, len(in))}
+	arControl, err := glapi.RoleCode(ctx, tx, glapi.RoleARControl)
+	if err != nil {
+		return sale{}, err
+	}
 	calc, taxErr := s.eng.Tax()
 	for i, l := range in {
 		amt := l.UnitPrice.MulNoRound(l.Qty.Decimal()).RoundToMinorUnits(2)
@@ -64,7 +68,9 @@ func (s *Service) buildSale(ctx context.Context, tx platform.Tx, currency string
 			}
 			acct := tl.SalesAccount
 			if acct == "" {
-				acct = DefaultTaxOutput
+				if acct, err = glapi.RoleCode(ctx, tx, glapi.RoleSalesTax); err != nil {
+					return sale{}, err
+				}
 			}
 			out.gl = append(out.gl, glLine(acct, tl.Amount, rate, credit, currency, contact, tl.Code))
 			out.tax = out.tax.Add(tl.Amount)
@@ -73,7 +79,7 @@ func (s *Service) buildSale(ctx context.Context, tx platform.Tx, currency string
 		}
 	}
 	out.gross = out.net.Add(out.tax)
-	out.gl = append(out.gl, controlLine(DefaultARControl, out.gross, rate, !credit, currency, contact, out.gl))
+	out.gl = append(out.gl, controlLine(arControl, out.gross, rate, !credit, currency, contact, out.gl))
 	return out, nil
 }
 

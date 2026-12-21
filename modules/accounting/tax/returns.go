@@ -417,18 +417,20 @@ func (s *Service) Pay(ctx context.Context, tx platform.Tx, id string, in Payment
 		return r, Refuse("tax.bad_date", "tax: the payment date is YYYY-MM-DD")
 	}
 	co := string(tx.CompanyID())
-	var cashOK bool
-	if err := tx.QueryRowContext(ctx, `
-		SELECT type::text = 'asset' AND is_postable AND is_active AND control_module = ''
-		FROM gl.accounts WHERE company_id = $1 AND code = $2`, co, in.AccountCode).Scan(&cashOK); err != nil || !cashOK {
-		return r, Refuse("tax.bad_payment_account", "tax: pay from an active, postable asset account (bank / cash)")
-	}
-	var base string
-	if err := tx.QueryRowContext(ctx, `SELECT base_currency FROM tenancy.companies WHERE id = $1`, co).Scan(&base); err != nil {
+	base, err := glapi.BaseCurrency(ctx, tx)
+	if err != nil {
 		return r, err
 	}
-	if base == "" {
-		base = "CAD"
+	// The remittance is in the base currency: a bank-module account in the
+	// base currency qualifies, AR / AP control accounts do not.
+	_, err = glapi.CheckAccount(ctx, tx, in.AccountCode, glapi.Requirement{
+		Types: []glapi.AccountType{glapi.AccountAsset}, Control: glapi.OpenControl, Currency: base})
+	var p *glapi.AccountProblem
+	if errors.As(err, &p) {
+		return r, Refuse("tax.bad_payment_account", "tax: pay from an active, postable asset account (bank / cash) in %s", base)
+	}
+	if err != nil {
+		return r, err
 	}
 
 	// Per tax account: the base balance the return's lines left on it.

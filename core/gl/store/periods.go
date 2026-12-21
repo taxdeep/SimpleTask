@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	glapi "citus/core/gl/api"
+	gl_domain "citus/core/gl/domain"
 	"citus/core/platform"
 )
 
@@ -306,48 +307,37 @@ func (s *Store) LockFiscalYear(ctx context.Context, tx platform.Tx, fiscalYear i
 	return rows.Err()
 }
 
-// equityTarget resolves one equity account by preferred code, falling back to
-// the first equity account by code.
+// equityTarget is a closing target account.
 type equityTarget struct{ Code, Name string }
 
-// equityTargets returns the two equity targets: the current-year earnings
-// account (prefer 3100) and the retained-earnings account (prefer 3200). If
-// the preferred code is absent, each falls back to the first equity account
-// (ordered by code), so a company with only one equity account still works.
+// equityTargets returns the two closing targets: the accounts playing the
+// current-year-earnings role (month-end close, default 3100) and the
+// retained-earnings role (year-end close, default 3200). Each must be an
+// active, postable equity account; a missing one is refused rather than
+// silently replaced by another equity account, which would post a year's
+// earnings somewhere the user did not choose.
 func (s *Store) equityTargets(ctx context.Context, tx platform.Tx) (cy, re equityTarget, err error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT code, name FROM gl.accounts
-		WHERE company_id = $1 AND type = 'equity'
-		ORDER BY code`, string(tx.CompanyID()))
-	if err != nil {
-		return equityTarget{}, equityTarget{}, fmt.Errorf("gl: equity targets: %w", err)
-	}
-	defer rows.Close()
-	type acc struct{ Code, Name string }
-	var all []acc
-	for rows.Next() {
-		var a acc
-		if err := rows.Scan(&a.Code, &a.Name); err != nil {
-			return equityTarget{}, equityTarget{}, err
+	get := func(role glapi.Role) (equityTarget, error) {
+		code, err := glapi.RoleCode(ctx, tx, role)
+		if err != nil {
+			return equityTarget{}, err
 		}
-		all = append(all, a)
-	}
-	if err := rows.Err(); err != nil {
-		return equityTarget{}, equityTarget{}, err
-	}
-	if len(all) == 0 {
-		return equityTarget{}, equityTarget{}, errors.New("gl: no equity account for closing")
-	}
-	find := func(code string) acc {
-		for _, a := range all {
-			if a.Code == code {
-				return a
-			}
+		var t equityTarget
+		var typ string
+		var postable, active bool
+		err = tx.QueryRowContext(ctx, `
+			SELECT code, name, type::text, is_postable, is_active FROM gl.accounts
+			WHERE company_id = $1 AND code = $2`, string(tx.CompanyID()), code).
+			Scan(&t.Code, &t.Name, &typ, &postable, &active)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && (typ != "equity" || !postable || !active)) {
+			return equityTarget{}, gl_domain.Refuse("gl.closing_account_missing",
+				"gl: the %s account %s must be an active, postable equity account", role, code)
 		}
-		// Fall back to the first equity account by code.
-		return all[0]
+		return t, err
 	}
-	c := find("3100")
-	r := find("3200")
-	return equityTarget{c.Code, c.Name}, equityTarget{r.Code, r.Name}, nil
+	if cy, err = get(glapi.RoleCurrentEarnings); err != nil {
+		return
+	}
+	re, err = get(glapi.RoleRetainedEarnings)
+	return
 }

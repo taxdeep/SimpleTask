@@ -31,19 +31,23 @@ func New() *Store { return &Store{} }
 // ErrNotFound is returned when a requested row does not exist.
 var ErrNotFound = gl_service.ErrNotFound
 
-// AccountByCode returns a chart-of-accounts node by code, scoped to the
-// transaction's company (ADR 3: explicit company_id filter as second line of
-// defence behind RLS).
+// AccountByCode returns an active chart-of-accounts node by code, scoped to
+// the transaction's company (ADR 3: explicit company_id filter as second line
+// of defence behind RLS). It share-locks the row until the transaction ends,
+// so a concurrent deactivation (FOR UPDATE in accountState) waits for the
+// posting and then sees its balance, instead of deactivating an account a
+// posting is about to use.
 func (s *Store) AccountByCode(ctx context.Context, tx platform.Tx, code string) (glapi.Account, error) {
 	companyID := tx.CompanyID()
 	row := tx.QueryRowContext(ctx, `
-		SELECT id, code, name, type::text, is_postable, control_module
+		SELECT id, code, name, type::text, is_postable, control_module, currency
 		FROM gl.accounts
-		WHERE company_id = $1 AND code = $2 AND is_active = TRUE`,
+		WHERE company_id = $1 AND code = $2 AND is_active = TRUE
+		FOR SHARE`,
 		string(companyID), code)
 	var a glapi.Account
 	var typ string
-	if err := row.Scan(&a.ID, &a.Code, &a.Name, &typ, &a.IsPostable, &a.ControlModule); err != nil {
+	if err := row.Scan(&a.ID, &a.Code, &a.Name, &typ, &a.IsPostable, &a.ControlModule, &a.Currency); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return a, ErrNotFound
 		}
@@ -51,6 +55,36 @@ func (s *Store) AccountByCode(ctx context.Context, tx platform.Tx, code string) 
 	}
 	a.Type = glapi.AccountType(typ)
 	return a, nil
+}
+
+// InactiveAccounts returns the codes of the given accounts that are inactive,
+// share-locking the rows read (see AccountByCode).
+func (s *Store) InactiveAccounts(ctx context.Context, tx platform.Tx, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT code, is_active FROM gl.accounts
+		WHERE company_id = $1 AND id::text = ANY($2)
+		ORDER BY code
+		FOR SHARE`,
+		string(tx.CompanyID()), ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var code string
+		var active bool
+		if err := rows.Scan(&code, &active); err != nil {
+			return nil, err
+		}
+		if !active {
+			out = append(out, code)
+		}
+	}
+	return out, rows.Err()
 }
 
 // PeriodForDate returns the period containing the date, scoped to the company.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	glapi "citus/core/gl/api"
 	"citus/core/platform"
 )
 
@@ -29,7 +30,7 @@ type Source struct {
 // more adds other allocating documents (credit notes) to the same routes:
 // their own POST path, their GET parameter, and in doc_id / DELETE lookups.
 // Writes need the accountant role (the company guard's default for writes).
-func Mount(r chi.Router, db *platform.DB, s Spec, paymentsPath string, more ...Source) {
+func Mount(r chi.Router, db *platform.DB, gl glapi.Poster, s Spec, paymentsPath string, more ...Source) {
 	sources := append([]Source{{Spec: s, Path: paymentsPath, Param: "payment_id"}}, more...)
 
 	r.Get("/allocations", func(w http.ResponseWriter, req *http.Request) {
@@ -81,7 +82,7 @@ func Mount(r chi.Router, db *platform.DB, s Spec, paymentsPath string, more ...S
 			}
 			var out []Allocation
 			err := db.InTx(req.Context(), cid, func(tx platform.Tx) error {
-				if err := Allocate(req.Context(), tx, src.Spec, pid, items); err != nil {
+				if err := Allocate(req.Context(), tx, gl, src.Spec, pid, items); err != nil {
 					return err
 				}
 				var err error
@@ -104,7 +105,7 @@ func Mount(r chi.Router, db *platform.DB, s Spec, paymentsPath string, more ...S
 			for _, src := range sources {
 				// An allocation id lives in exactly one table; a miss is a
 				// plain not_found that leaves the transaction usable.
-				if err = Unallocate(req.Context(), tx, src.Spec, aid); err == nil {
+				if err = Unallocate(req.Context(), tx, gl, src.Spec, aid); err == nil {
 					return nil
 				}
 				if e, ok := AsError(err); !ok || e.Code != "alloc.not_found" {

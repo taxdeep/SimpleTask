@@ -68,6 +68,18 @@ func (apModule) Permissions() []platform.Permission {
 
 func (apModule) Register(reg engineapi.Registrar) error {
 	_ = reg
+	// The chart asks before deactivating or retyping an account AP uses.
+	glapi.RegisterReferenceCheck("ap", func(ctx context.Context, tx platform.Tx, code string) ([]string, error) {
+		// Without a settings row the default cash account is the role's.
+		cash, err := glapi.RoleCode(ctx, tx, glapi.RoleDefaultCash)
+		if err != nil {
+			return nil, err
+		}
+		return glapi.SettingReferences(ctx, tx, "ap.settings", code, []glapi.SettingRef{
+			{Column: "default_account", Default: "6000", Label: "AP settings: default expense account"},
+			{Column: "default_bank_account", Default: cash, Label: "AP settings: default bank account"},
+		})
+	})
 	return nil
 }
 
@@ -164,6 +176,12 @@ func (s *Service) PostBill(ctx context.Context, tx platform.Tx, b BillInput) (Bi
 	if len(b.Lines) == 0 {
 		return Bill{}, errNoLines
 	}
+	cur, cerr := glapi.DocumentCurrency(ctx, tx, b.Currency)
+	if cerr != nil {
+		return Bill{}, cerr
+	}
+	b.Currency = cur
+
 	no, err := Numbers.Consume(ctx, tx, "bill", b.BillNo)
 	if err != nil {
 		return Bill{}, err
@@ -237,9 +255,14 @@ func (s *Service) PostBill(ctx context.Context, tx platform.Tx, b BillInput) (Bi
 // balance of BillID. Whatever is not allocated stays on the payment as a
 // vendor prepayment that can be allocated later.
 func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentInput) (Payment, error) {
+	cur, cerr := glapi.DocumentCurrency(ctx, tx, p.Currency)
+	if cerr != nil {
+		return Payment{}, cerr
+	}
+	p.Currency = cur
 	if p.Amount.IsZero() && len(p.CreditApplications) > 0 {
 		// Only applying vendor credits (BL-01 §2.9): nothing is paid.
-		applied, err := applyCredits(ctx, tx, p.VendorID, p.Currency, p.CreditApplications)
+		applied, err := applyCredits(ctx, tx, s.eng.GL().Poster(), p.VendorID, p.Currency, p.CreditApplications)
 		if err != nil {
 			return Payment{}, err
 		}
@@ -252,13 +275,17 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 		return Payment{}, err
 	}
 	if p.AccountCode == "" {
-		acct, err := bizdoc.SettingText(ctx, tx, "ap.settings", "default_bank_account", DefaultCashAccount)
+		cash, err := glapi.RoleCode(ctx, tx, glapi.RoleDefaultCash)
+		if err != nil {
+			return Payment{}, err
+		}
+		acct, err := bizdoc.SettingText(ctx, tx, "ap.settings", "default_bank_account", cash)
 		if err != nil {
 			return Payment{}, err
 		}
 		p.AccountCode = acct
 	}
-	if err := bizdoc.CheckCashAccount(ctx, tx, p.AccountCode); err != nil {
+	if err := bizdoc.CheckCashAccount(ctx, tx, p.AccountCode, p.Currency); err != nil {
 		return Payment{}, err
 	}
 	no, err := Numbers.Consume(ctx, tx, "payment", p.PaymentNo)
@@ -276,6 +303,10 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 	if err != nil {
 		return Payment{}, err
 	}
+	apControl, err := glapi.RoleCode(ctx, tx, glapi.RoleAPControl)
+	if err != nil {
+		return Payment{}, err
+	}
 
 	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
 		IdempotencyKey: p.IdemKey,
@@ -285,7 +316,7 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 		Memo:           "AP payment " + p.PaymentNo,
 		Lines: []glapi.Line{
 			{
-				AccountCode: DefaultAPControl,
+				AccountCode: apControl,
 				Debit:       p.Amount,
 				BaseDebit:   p.Amount.MulNoRound(rate.Decimal()).RoundToMinorUnits(2),
 				Currency:    p.Currency,
@@ -327,21 +358,21 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 	// left for the payment's own allocations is already reduced.
 	applied := platform.ZeroMoney()
 	if len(p.CreditApplications) > 0 {
-		if applied, err = applyCredits(ctx, tx, p.VendorID, p.Currency, p.CreditApplications); err != nil {
+		if applied, err = applyCredits(ctx, tx, s.eng.GL().Poster(), p.VendorID, p.Currency, p.CreditApplications); err != nil {
 			return Payment{}, err
 		}
 	}
 	allocated := platform.ZeroMoney()
 	switch {
 	case len(p.Allocations) > 0:
-		if err := settle.Allocate(ctx, tx, Settle, payID, p.Allocations); err != nil {
+		if err := settle.Allocate(ctx, tx, s.eng.GL().Poster(), Settle, payID, p.Allocations); err != nil {
 			return Payment{}, err
 		}
 		for _, a := range p.Allocations {
 			allocated = allocated.Add(a.Amount)
 		}
 	case p.BillID != "":
-		amt, err := settle.AllocateUpTo(ctx, tx, Settle, payID, p.BillID, p.Amount)
+		amt, err := settle.AllocateUpTo(ctx, tx, s.eng.GL().Poster(), Settle, payID, p.BillID, p.Amount)
 		if err != nil {
 			return Payment{}, err
 		}

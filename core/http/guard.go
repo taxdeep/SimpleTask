@@ -71,6 +71,7 @@ func requiredRank(method, sub string) int {
 		hasSegPrefix(sub, "members"),
 		hasSegPrefix(sub, "gl/periods"),
 		hasSegPrefix(sub, "gl/accounts"),
+		hasSegPrefix(sub, "gl/account-roles"),
 		hasSegPrefix(sub, "tax"),
 		hasSegPrefix(sub, "fx"): // fetching rates is configuration; reads are viewer
 		return rankAdmin

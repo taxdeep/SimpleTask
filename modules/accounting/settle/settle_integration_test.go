@@ -101,7 +101,7 @@ func (f *fixture) receipt(contact, amount string, in ar.PaymentInput) (ar.Paymen
 }
 
 func (f *fixture) allocate(spec settle.Spec, paymentID string, items ...settle.Item) error {
-	return f.tx(func(tx platform.Tx) error { return settle.Allocate(context.Background(), tx, spec, paymentID, items) })
+	return f.tx(func(tx platform.Tx) error { return settle.Allocate(context.Background(), tx, nil, spec, paymentID, items) })
 }
 
 // doc returns amount_paid and the list status of an invoice/bill.
@@ -243,11 +243,11 @@ func TestARAllocation(t *testing.T) {
 	})
 
 	t.Run("unallocate", func(t *testing.T) {
-		f.must(f.tx(func(tx platform.Tx) error { return settle.Unallocate(ctx, tx, S, allocI1) }))
+		f.must(f.tx(func(tx platform.Tx) error { return settle.Unallocate(ctx, tx, nil, S, allocI1) }))
 		if p, s := f.doc(S, i1); p != "0" || s != "posted" {
 			t.Errorf("i1 = %s %s, want 0 posted", p, s)
 		}
-		err := f.tx(func(tx platform.Tx) error { return settle.Unallocate(ctx, tx, S, allocI1) })
+		err := f.tx(func(tx platform.Tx) error { return settle.Unallocate(ctx, tx, nil, S, allocI1) })
 		wantCode(t, "twice", err, "alloc.not_found")
 	})
 
@@ -294,7 +294,7 @@ func TestARAllocation(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			errs[0] = f.tx(func(tx platform.Tx) error {
-				err := settle.Allocate(ctx, tx, S, ra.ID, []settle.Item{{DocID: i7, Amount: m("300")}})
+				err := settle.Allocate(ctx, tx, nil, S, ra.ID, []settle.Item{{DocID: i7, Amount: m("300")}})
 				close(allocated)
 				<-release
 				return err
@@ -376,7 +376,7 @@ func TestAllocationHTTP(t *testing.T) {
 	f.must(err)
 
 	router := chi.NewRouter()
-	router.Route("/api/c/{companyID}/ar", func(rt chi.Router) { settle.Mount(rt, f.db, ar.Settle, "receipts") })
+	router.Route("/api/c/{companyID}/ar", func(rt chi.Router) { settle.Mount(rt, f.db, nil, ar.Settle, "receipts") })
 	base := "/api/c/" + string(f.cid) + "/ar"
 	do := func(method, path, body string) (int, map[string]any, []byte) {
 		rec := httptest.NewRecorder()

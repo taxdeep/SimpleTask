@@ -152,3 +152,52 @@ func TestFetchBackStopsOnError(t *testing.T) {
 		t.Fatalf("fetchBack returned nil error, want DeadlineExceeded")
 	}
 }
+
+// TestParseECBEmptyDay: a day without observations comes back as an empty
+// body, which is "no rows", not an error (fetchBack then steps back a day).
+func TestParseECBEmptyDay(t *testing.T) {
+	rows, err := parseECB(strings.NewReader(""))
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("empty body: rows=%v err=%v", rows, err)
+	}
+}
+
+// TestParseECBCurrentFormat: the live API prefixes keys with the dataflow and
+// carries a CURRENCY column (captured from data-api.ecb.europa.eu, 2026-12).
+func TestParseECBCurrentFormat(t *testing.T) {
+	csv := strings.Join([]string{
+		"KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE",
+		"EXR.D.CAD.EUR.SP00.A,D,CAD,EUR,SP00,A,2026-12-18,1.5453",
+		"EXR.D.USD.EUR.SP00.A,D,USD,EUR,SP00,A,2026-12-18,1.1",
+	}, "\n")
+	rows, err := parseECB(strings.NewReader(csv))
+	if err != nil || len(rows) != 2 || rows[0].currency != "CAD" || rows[1].currency != "USD" {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+	if got := currencyFromKey("EXR.D.USD.EUR.SP00.A"); got != "USD" {
+		t.Fatalf("prefixed key: %q", got)
+	}
+}
+
+// TestFetchIncludesEUR: with a non-EUR base, EUR itself is returned as a
+// foreign currency at the base's own quote (ECB has no EUR row).
+func TestFetchIncludesEUR(t *testing.T) {
+	s := NewService()
+	s.downloadFn = func(_ context.Context, on string) ([]ecbRow, error) {
+		return []ecbRow{
+			{currency: "CAD", date: on, value: "1.5"},
+			{currency: "USD", date: on, value: "1.2"},
+		}, nil
+	}
+	got, err := s.Fetch(context.Background(), "CAD", platform.Date("2026-12-18"))
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	rates := map[string]string{}
+	for _, r := range got {
+		rates[r.Foreign] = r.Rate.String() + "@" + string(r.EffectiveDate)
+	}
+	if rates["EUR"] != "1.5@2026-12-18" || rates["USD"] != "1.25@2026-12-18" || rates["CAD"] != "" {
+		t.Fatalf("rates = %v", rates)
+	}
+}

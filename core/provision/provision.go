@@ -58,6 +58,12 @@ func Company(ctx context.Context, tx Execer, companyID, baseCurrency string) err
 		return err
 	}
 
+	// The system account roles (AR / AP control, closing targets, opening
+	// balance equity, exchange gain or loss, …); see roles.go.
+	if err := EnsureRoles(ctx, tx, companyID); err != nil {
+		return err
+	}
+
 	// Twelve open periods for the current fiscal year so the first entry can be
 	// posted immediately (ADR 2.2).
 	// The current and the next fiscal year, from the company's fiscal_year_start.

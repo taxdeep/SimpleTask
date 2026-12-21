@@ -47,7 +47,7 @@ export default function DashboardPage() {
       setIncome(b);
       setSheet(c);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败');
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -131,7 +131,7 @@ export default function DashboardPage() {
             <ul className="dash-list bank">
               <li>
                 <div>
-                  <p>1000 现金</p>
+                  <p>{t('dash.cashAccount')}</p>
                   <p className="muted">{t('dash.bank.balance')}</p>
                 </div>
                 <b>{fmt(parseFloat(cash))} {cur}</b>

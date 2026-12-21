@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	glapi "citus/core/gl/api"
 	gl_domain "citus/core/gl/domain"
@@ -59,6 +60,9 @@ type Store interface {
 	PeriodByID(ctx context.Context, tx platform.Tx, periodID string) (glapi.PeriodInfo, error)
 	// BaseCurrency returns the company's functional (base) currency.
 	BaseCurrency(ctx context.Context, tx platform.Tx) (string, error)
+	// InactiveAccounts returns the codes of the given accounts (by id) that
+	// are inactive, share-locking every row read.
+	InactiveAccounts(ctx context.Context, tx platform.Tx, ids []string) ([]string, error)
 }
 
 // StoredEntry is what the store persists.
@@ -159,8 +163,12 @@ func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostReques
 		return glapi.PostedEntry{}, err
 	}
 
-	// Resolve accounts (postable + control account checks happen here and again
-	// in the DB).
+	// Resolve accounts (postable, control and currency checks happen here and
+	// again in the DB).
+	base, err := glapi.BaseCurrency(ctx, tx)
+	if err != nil {
+		return glapi.PostedEntry{}, err
+	}
 	accountIDs := make(map[string]string, len(req.Lines))
 	for _, l := range req.Lines {
 		acc, err := s.accountForLine(ctx, tx, l.AccountCode)
@@ -171,9 +179,12 @@ func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostReques
 			return glapi.PostedEntry{}, gl_domain.Refuse("gl.account_not_postable",
 				"gl: account is not postable: %s", l.AccountCode)
 		}
-		if acc.ControlModule != "" && acc.ControlModule != req.Source.Module {
+		if glapi.RestrictsPosting(acc.ControlModule) && acc.ControlModule != req.Source.Module {
 			return glapi.PostedEntry{}, gl_domain.Refuse("gl.control_account",
 				"gl: account %s is a control account owned by %s", l.AccountCode, acc.ControlModule)
+		}
+		if err := glapi.CheckLineCurrency(acc.Code, acc.Currency, l.Currency, base); err != nil {
+			return glapi.PostedEntry{}, gl_domain.Refuse("gl.account_currency_mismatch", "gl: %v", err)
 		}
 		// Store the account's UUID so the line row references the real id.
 		accountIDs[l.AccountCode] = acc.ID
@@ -396,6 +407,22 @@ func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.Reverse
 				req.Source.Module, orig.SourceModule)
 		}
 		srcModule, srcID = req.Source.Module, req.Source.ID
+	}
+
+	// A reversal posts to the original accounts: each must still be active,
+	// or the reversal would leave a balance on an inactive account that no
+	// posting could clear. Reactivate the account first.
+	ids := make([]string, 0, len(orig.Lines))
+	for _, l := range orig.Lines {
+		ids = append(ids, l.AccountID)
+	}
+	inactive, err := s.store.InactiveAccounts(ctx, tx, ids)
+	if err != nil {
+		return glapi.PostedEntry{}, err
+	}
+	if len(inactive) > 0 {
+		return glapi.PostedEntry{}, gl_domain.Refuse("gl.account_inactive",
+			"gl: account %s is inactive; reactivate it before reversing this entry", strings.Join(inactive, ", "))
 	}
 
 	// An entry may be reversed at most once (ADR 2.1).

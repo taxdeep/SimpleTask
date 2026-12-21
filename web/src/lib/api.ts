@@ -14,6 +14,7 @@ import type {
   Reconciliation,
   ReconciliationInput,
   ChartAccount,
+  AccountRole,
   ChartInput,
   Company,
   CreateEntryRequest,
@@ -30,6 +31,11 @@ import type {
 const BASE = '/api';
 
 /** Readable text for authorization errors from the server's company guard. */
+/** The server's own message without its module prefix, for details only it knows. */
+function detail(body: Partial<ApiError>): string {
+  return (body.message ?? '').replace(/^\w+: /, '');
+}
+
 function friendlyError(body: Partial<ApiError>): string {
   const zh = (document.documentElement.lang || 'zh') !== 'en';
   switch (body.code) {
@@ -109,12 +115,38 @@ function friendlyError(body: Partial<ApiError>): string {
       return zh ? '请填写科目代码和名称' : 'Enter the account code and name';
     case 'gl.bad_account_type':
       return zh ? '科目类型不正确' : 'Invalid account type';
-    case 'gl.account_exists':
-      return zh ? '科目代码已存在' : 'That account code already exists';
+    case 'gl.account_currency_type':
+      return zh ? '收入、费用、权益科目只能用本位币；外币只能用于资产或负债科目（如银行、应收、应付）' : 'Income, expense and equity accounts use the base currency; only asset and liability accounts (bank, receivable, payable) may be in a foreign currency';
+    case 'gl.currency_not_enabled':
+      return zh ? '该币种未在本账套启用，请先在「账套设置 › 币种」中添加' : 'That currency is not enabled for this company; add it under Company profile › Currencies first';
+    case 'currency.rate_missing':
+      return zh ? '没有找到该日期的汇率' : 'No exchange rate found for that date';
     case 'gl.account_in_use':
       return zh ? '该科目已有凭证，类型和币种不能再修改' : 'The account has postings; its type and currency can no longer change';
     case 'gl.account_control':
       return zh ? '控制科目由业务模块管理，只能修改名称，不能停用' : 'A control account is managed by its module: only its name may change, and it cannot be deactivated';
+    case 'gl.account_currency_mismatch':
+      return zh ? '外币科目只能记入同币种的金额（本位币科目可记任何币种）' : 'A foreign-currency account only takes amounts in its own currency (a base-currency account takes any)';
+    case 'gl.account_inactive':
+      return zh ? '原凭证用到的科目已停用，请先在科目表中重新启用再冲销' : 'An account on the original entry is inactive; reactivate it in the chart of accounts before reversing';
+    case 'gl.account_system':
+      return (zh ? '这是系统科目，只能修改名称，不能停用或改类型/币种：' : 'This is a system account: only its name may change, and it cannot be deactivated or retyped: ') + detail(body);
+    case 'gl.account_referenced':
+      return (zh ? '该科目仍被引用，请先修改引用处：' : 'The account is still referenced; change these first: ') + detail(body);
+    case 'gl.account_has_period_balance':
+      return zh ? '该科目在未结账期间仍有发生额，请先完成期末结转再停用' : 'The account has activity in a period not yet closed; close the period before deactivating it';
+    case 'gl.closing_account_missing':
+      return zh ? '找不到可用的结转科目（本年利润/留存收益），请在科目表的「系统科目」中检查' : 'No usable closing account (current earnings / retained earnings); check System accounts in the chart of accounts';
+    case 'gl.role_fixed':
+      return zh ? '这个系统科目由业务模块固定，不能更换' : 'This system role is fixed by its module and cannot move';
+    case 'gl.bad_role_account':
+      return (zh ? '所选科目不适合该用途：' : 'That account cannot hold this role: ') + detail(body);
+    case 'gl.account_exists':
+      return zh ? '科目代码已存在' : 'An account with that code already exists';
+    case 'bank.code_block_full':
+      return zh ? '银行科目代码段 1010–1099 已用完' : 'The bank account code block 1010–1099 is full';
+    case 'company.currency_in_use':
+      return (zh ? '该币种仍在使用，不能移除：' : 'That currency is still in use and cannot be removed: ') + detail(body);
     case 'gl.account_closing_target':
       return zh ? '3100 / 3200 是期末结转科目，不能改类型或停用' : '3100 / 3200 receive the period closes; their type cannot change and they cannot be deactivated';
     case 'gl.account_has_balance':
@@ -252,7 +284,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     if (res.status === 401 && path !== '/me' && path !== '/auth/login') {
       window.location.assign('/');
     }
-    throw new Error(friendlyError(body) || body.message || `请求失败 (${res.status})`);
+    const zh = (document.documentElement.lang || 'zh') !== 'en';
+    throw new Error(friendlyError(body) || body.message || (zh ? `请求失败 (${res.status})` : `Request failed (${res.status})`));
   }
   if (res.status === 204) {
     return undefined as T;
@@ -1103,6 +1136,25 @@ export async function deactivateChartAccount(
   return request(`/c/${companyID}/gl/accounts/${code}`, { method: 'DELETE' });
 }
 
+/** POST /api/c/{companyID}/gl/accounts/{code}/activate — reactivate an account. */
+export async function reactivateChartAccount(companyID: string, code: string): Promise<{ status: string }> {
+  return request(`/c/${companyID}/gl/accounts/${code}/activate`, { method: 'POST' });
+}
+
+/** GET /api/c/{companyID}/gl/account-roles — the system accounts. */
+export async function listAccountRoles(companyID: string): Promise<AccountRole[]> {
+  return request(`/c/${companyID}/gl/account-roles`);
+}
+
+/** PUT /api/c/{companyID}/gl/account-roles/{role} — move an editable role to another account. */
+export async function setAccountRole(companyID: string, role: string, code: string): Promise<{ status: string }> {
+  return request(`/c/${companyID}/gl/account-roles/${role}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+}
+
 // ── Accounting periods ───────────────────────────────────────────────────────
 
 /** GET /api/c/{companyID}/gl/periods — list periods. */
@@ -1231,4 +1283,10 @@ export async function payRunAction(
   action: 'calculate' | 'finalize' | 'reopen',
 ): Promise<PayRun> {
   return request(`${pr(companyID)}/runs/${id}/${action}`, { method: 'POST' });
+}
+
+/** The exchange rate a document dated `date` uses for `currency` (base units
+ *  per 1 foreign unit: the previous day's close, fetched if missing). */
+export async function currencyRate(companyID: string, currency: string, date: string): Promise<{ currency: string; base: string; date: string; rate: string }> {
+  return request(`/c/${companyID}/currency/rate?currency=${encodeURIComponent(currency)}&date=${encodeURIComponent(date)}`);
 }

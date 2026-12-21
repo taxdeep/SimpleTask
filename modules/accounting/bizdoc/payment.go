@@ -2,10 +2,10 @@ package bizdoc
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 
+	glapi "citus/core/gl/api"
 	"citus/core/platform"
 )
 
@@ -31,26 +31,21 @@ func CheckMethod(m string) error {
 }
 
 // CheckCashAccount validates the bank / cash account of a receipt or
-// payment: an active, postable asset account that is not a control account
-// (the Poster would refuse a control account owned by another module). It
-// reads gl.accounts directly: the engine's Accounts accessor is not wired.
-func CheckCashAccount(ctx context.Context, tx platform.Tx, code string) error {
-	var typ, control string
-	var postable, active bool
-	err := tx.QueryRowContext(ctx, `
-		SELECT type::text, is_postable, is_active, control_module
-		FROM gl.accounts WHERE company_id = $1::uuid AND code = $2`,
-		string(tx.CompanyID()), code).Scan(&typ, &postable, &active, &control)
-	if errors.Is(err, sql.ErrNoRows) {
-		return &InputError{Code: "bad_account", Msg: fmt.Sprintf("account %s not found", code)}
-	}
-	if err != nil {
-		return fmt.Errorf("bizdoc: read account: %w", err)
-	}
-	if typ != "asset" || !postable || !active || control != "" {
+// payment in currency: an active, postable asset account that is not an AR /
+// AP control account (bank-module accounts are open to every source), in the
+// base currency or in the payment's own currency (glapi.CheckLineCurrency).
+// An empty currency skips the currency rule (a default account setting).
+func CheckCashAccount(ctx context.Context, tx platform.Tx, code, currency string) error {
+	_, err := glapi.CheckAccount(ctx, tx, code, glapi.Requirement{
+		Types: []glapi.AccountType{glapi.AccountAsset}, Control: glapi.OpenControl, Currency: currency})
+	var p *glapi.AccountProblem
+	if errors.As(err, &p) {
+		if p.Reason == "currency" {
+			return &InputError{Code: "bad_account", Msg: p.Msg}
+		}
 		return &InputError{Code: "bad_account", Msg: fmt.Sprintf("account %s is not an active postable bank or cash account", code)}
 	}
-	return nil
+	return err
 }
 
 // TaxSum accumulates a document's tax by component code.
