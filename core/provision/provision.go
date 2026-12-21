@@ -52,24 +52,10 @@ func Company(ctx context.Context, tx Execer, companyID, baseCurrency string) err
 		return fmt.Errorf("provision: accounts: %w", err)
 	}
 
-	// Default Canadian tax codes. PST/RST are non-recoverable (0%), GST/HST and
-	// QST are fully recoverable -- see docs/tax-gst-design.md.
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO tax.codes (company_id, code, name, tax_type, jurisdiction, rate,
-		                       recoverable_pct, creditable_mechanism, reporting_form)
-		VALUES
-		  ($1, 'GST5',      'GST 5%',             'GST', 'CRA', 0.05,    1, 'ITC',  'GST34'),
-		  ($1, 'HST13_ON',  'HST 13% (ON)',       'HST', 'CRA', 0.13,    1, 'ITC',  'GST34'),
-		  ($1, 'HST14_NS',  'HST 14% (NS)',       'HST', 'CRA', 0.14,    1, 'ITC',  'GST34'),
-		  ($1, 'HST15',     'HST 15% (NB/NL/PE)', 'HST', 'CRA', 0.15,    1, 'ITC',  'GST34'),
-		  ($1, 'PST7_BC',   'PST 7% (BC)',        'PST', 'BC',  0.07,    0, 'NONE', 'PST'),
-		  ($1, 'PST6_SK',   'PST 6% (SK)',        'PST', 'SK',  0.06,    0, 'NONE', 'PST'),
-		  ($1, 'RST7_MB',   'RST 7% (MB)',        'RST', 'MB',  0.07,    0, 'NONE', 'PST'),
-		  ($1, 'QST9975',   'QST 9.975% (QC)',    'QST', 'QC',  0.09975, 1, 'ITR',  'QST'),
-		  ($1, 'ZERO',      'Zero-rated (recoverable)',     'GST', 'CRA', 0, 1, 'ITC', 'GST34'),
-		  ($1, 'EXEMPT',    'Exempt (not recoverable)',     'GST', 'CRA', 0, 0, 'NONE','GST34')
-		ON CONFLICT (company_id, code) DO NOTHING`, companyID); err != nil {
-		return fmt.Errorf("provision: tax codes: %w", err)
+	// The sales tax setup: tax accounts per authority, the default codes
+	// and the provinces' group codes (see tax.go).
+	if err := EnsureTaxSetup(ctx, tx, companyID); err != nil {
+		return err
 	}
 
 	// Twelve open periods for the current fiscal year so the first entry can be

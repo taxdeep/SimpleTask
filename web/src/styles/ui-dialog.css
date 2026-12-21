@@ -1,0 +1,97 @@
+/* C-DIALOG · components/06, 03-Layout-System §11 (UI-LAYOUT-103) */
+
+.ui-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: max(48px, 12vh);
+  background: var(--color-overlay);
+  opacity: 0;
+  transition: opacity var(--motion-fast);
+}
+
+.ui-dialog-overlay.is-open {
+  opacity: 1;
+}
+
+.ui-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 96px);
+  overflow: hidden;
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-dialog);
+  color: var(--color-text);
+  font-size: var(--text-base);
+}
+
+.ui-dialog--sm { width: var(--dialog-w-sm); }
+.ui-dialog--md { width: var(--dialog-w-md); }
+.ui-dialog--lg { width: var(--dialog-w-lg); }
+
+@media (max-width: 1024px) {
+  .ui-dialog { max-width: calc(100vw - var(--space-4) * 2); }
+}
+
+.ui-dialog-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  height: var(--page-header-h);
+  padding: 0 var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.ui-dialog-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ui-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+}
+
+.ui-dialog-error {
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-error-bg);
+  color: var(--color-error-solid);
+  font-size: var(--text-base);
+}
+
+.ui-dialog-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  height: var(--actionbar-h);
+  padding: 0 var(--space-4);
+  border-top: var(--border-width) solid var(--color-border);
+  background: var(--color-surface-alt);
+}
+
+.ui-dialog-footer-left,
+.ui-dialog-footer-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ui-dialog-footer-right {
+  margin-left: auto;
+}

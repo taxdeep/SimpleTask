@@ -12,6 +12,7 @@ import { rank } from '../lib/search';
 import Combobox from '../components/Combobox';
 import ListFilter, { useListFilter } from '../components/ListFilter';
 import LineGrid, { fmtAmount, parseAmount } from '../components/LineGrid';
+import DocTax, { lineAmount } from '../components/DocTax';
 import AllocationPanel, { type OpenDoc } from '../components/AllocationPanel';
 import { AllocStatusBadge, DocStatusBadge } from '../components/StatusBadge';
 import { fmtUnits, toUnits } from '../lib/money';
@@ -26,8 +27,8 @@ interface DraftLine {
   tax: string;
 }
 let nextId = 1;
-function mkLine(): DraftLine {
-  return { id: nextId++, account: '4000', description: '', qty: '1', unit_price: '', tax: '' };
+function mkLine(tax = ''): DraftLine {
+  return { id: nextId++, account: '4000', description: '', qty: '1', unit_price: '', tax };
 }
 
 /** Excel-style AR entry screen (QuickBooks/Sage-like dense invoice grid). */
@@ -41,6 +42,9 @@ export default function ArPage(_props: { userId?: string }) {
   const [receipts, setReceipts] = useState<ReceiptListItem[]>([]);
   const [customers, setCustomers] = useState<Party[]>([]);
   const [contactId, setContactId] = useState('');
+  // The document total with tax, from the tax preview.
+  const [gross, setGross] = useState('0');
+
   const [invNo, setInvNo] = useState('');
   const [invDate, setInvDate] = useState(() => todayStr());
   const [dueDate, setDueDate] = useState(() => addMonths(todayStr(), 1));
@@ -107,8 +111,19 @@ export default function ArPage(_props: { userId?: string }) {
     setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   }
 
+  // New lines start with the party's default tax code.
+  const defaultTax = customers.find((p) => p.id === contactId)?.default_tax_code ?? '';
+  const taxLines = useMemo(() => lines.map((l) => ({ amount: lineAmount(l.qty, l.unit_price), tax_code: l.tax })), [lines]);
+
+  /** Pick the party; untaxed lines take its default tax code. */
+  function pickParty(id: string) {
+    setContactId(id);
+    const tax = customers.find((p) => p.id === id)?.default_tax_code;
+    if (tax) setLines((ls) => ls.map((l) => (l.tax ? l : { ...l, tax })));
+  }
+
   function addLine() {
-    setLines((ls) => [...ls, mkLine()]);
+    setLines((ls) => [...ls, mkLine(defaultTax)]);
   }
 
   /**
@@ -176,7 +191,7 @@ export default function ArPage(_props: { userId?: string }) {
       setRcptAmount(res.Total);
       setRcptNo(`RCPT-${res.InvoiceNo}`);
       setInvNo('');
-      setLines([mkLine()]);
+      setLines([mkLine(defaultTax)]);
       reloadDocs();
     } catch (e) {
       setError(e instanceof Error ? e.message : '过账失败');
@@ -225,7 +240,7 @@ export default function ArPage(_props: { userId?: string }) {
             </div>
             <div className="fld grow">
               <span>{t('party.customer')}</span>
-              <Combobox value={contactId} onChange={setContactId} options={customersOpts} emptyLabel={t('party.select')} placeholder={t('search.typeParty')} noMatchText={t('search.noMatch')} />
+              <Combobox value={contactId} onChange={pickParty} options={customersOpts} emptyLabel={t('party.select')} placeholder={t('search.typeParty')} noMatchText={t('search.noMatch')} />
             </div>
             <div className="fld">
               <span>{t('doc.date')}</span>
@@ -304,12 +319,14 @@ export default function ArPage(_props: { userId?: string }) {
             }}
           />
 
+          <DocTax companyID={companyID} date={invDate} currency={currency} lines={taxLines} onTotal={setGross} />
+
           <div className="entry-actions">
             <button className="ghost" onClick={addLine}>+ {t('ledger.addLine')}</button>
             <span className="muted small">可从 Excel 直接粘贴多行 · 拖单元格右下角小方块向下可批量填充</span>
             <div className="totals">
-              <span className="lbl">{t('doc.total')}</span>
-              <b>{fmtAmount(total)} {currency}</b>
+              <span className="lbl">{t('doc.grandTotal')}</span>
+              <b>{fmtUnits(toUnits(gross))} {currency}</b>
             </div>
             <button className="primary" onClick={handleInvoice} disabled={busy}>
               {busy ? '过账中…' : t('ar.postInvoice')}

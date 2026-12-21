@@ -13,11 +13,11 @@
 | 5 结构 | Portal → 遮罩 → `<div role="dialog" aria-modal="true" aria-labelledby>` → 标题栏（`h2` 标题 `--text-md` + 右端 C-ICONBUTTON `X`）→ 内容（`<form>`，字段用 `Field layout="left"`）→ 底栏（左：可选危险按钮；右：`[取消] [主操作]`，主操作最右）。 |
 | 6 状态 | 打开 / 关闭（opacity 过渡 `--motion-fast`，无位移 / 缩放动画）；`busy`（提交中：字段 Read-only，主按钮 Loading，取消与 `X` Disabled）。 |
 | 7 鼠标 | 点击 `X` 或「取消」关闭。**点击遮罩不关闭**（防止误触丢失输入）。Dialog 不可拖动、不可调整大小。 |
-| 8 键盘 | `Esc` = 取消（内部有打开的菜单时先关菜单）；`Enter`：焦点在单行输入控件上时 = 主操作；`Ctrl+Enter` 在任何位置 = 主操作；`Tab` / `Shift+Tab` 在 Dialog 内循环（焦点陷阱）。 |
+| 8 键盘 | `Esc` = 取消（内部有打开的菜单时先关菜单）；`Enter`：焦点在单行输入控件上时 = 主操作；`Ctrl+Enter` 在任何位置 = 主操作；`Tab` / `Shift+Tab` 在 Dialog 内循环（焦点陷阱）。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9 焦点 | 打开时焦点移到第一个可编辑字段（无字段则主按钮）；关闭后焦点**必须**回到触发它的元素；若该元素已不存在，回到页面的初始焦点元素。 |
 | 10 校验 | 点主操作时校验；错误显示在字段下（`layout="left"` 预留行）与 Dialog 内容区顶部的 C-MESSAGEBAR（后端错误）；焦点移到第一个错误字段。有未保存改动时按 `Esc` / 取消：直接关闭不确认（字段 ≤ 8 个，重填成本低）。 |
 | 11 Loading / Error | 打开时需要加载数据 → 内容区显示 C-LOADING；失败 → C-ERROR + 重试。 |
-| 12 props | `open`；`title`；`size: 'sm' \| 'md' \| 'lg'`；`onClose`；`primary: { label; onClick; loading?; variant?: 'primary' \| 'danger' }`；`cancelLabel?`（默认 `t('action.cancel')`）；`dangerLeft?: { label; onClick }`；`busy?`；`error?: string`；`children`。 |
+| 12 props | `open`；`title`；`size: 'sm' \| 'md' \| 'lg'`；`onClose`；`primary: { label; onClick; loading?; variant?: 'primary' \| 'danger' }`；`cancelLabel?`（默认 `t('action.cancel')`）；`dangerLeft?: { label; onClick }`；`busy?`；`error?: string`；`onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void`（追加键盘处理）；`children`。 |
 | 13 组合 | 背后页面设为 `inert`（不可聚焦、不可滚动）。同一时间最多一个 Dialog（加一个其上的 C-CONFIRM）。 |
 | 14 现有实现 | 无（现有页面把小表单直接平铺在页面顶部）。 |
 | 15 验收 | ①焦点陷阱有效；②关闭后焦点回到触发元素；③Esc 关闭、点遮罩不关闭；④内容超高时仅内容区滚动；⑤1024×600 下完整可见。 |
@@ -33,11 +33,11 @@
 | 5 结构 | `role="alertdialog"`；底栏 `[取消] [确认动作]`。确认按钮文案 MUST 是具体动词（「删除」「撤销对账」「关闭年度」），MUST NOT 是「确定」「是」。危险操作确认按钮 `variant="danger"`，否则 `primary`。 |
 | 6 状态 | 同 C-DIALOG；确认后进入 `busy` 直到操作结束再关闭。 |
 | 7 鼠标 | 点遮罩不关闭。 |
-| 8 键盘 | `Esc` = 取消。**`Enter` 的目标 = 当前聚焦的按钮**；危险确认的初始焦点在「取消」，因此直接按 Enter 是取消；非危险确认的初始焦点在确认按钮。 |
+| 8 键盘 | `Esc` = 取消。**`Enter` 的目标 = 当前聚焦的按钮**；危险确认的初始焦点在「取消」，因此直接按 Enter 是取消；非危险确认的初始焦点在确认按钮。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9 焦点 | 见 8；关闭后回到触发元素。 |
 | 10 校验 | 无。本期不使用「输入名称以确认」。 |
 | 11 Loading / Error | 操作失败：关闭 ConfirmDialog，错误进页面 MessageBar。 |
-| 12 props / API | 命令式：`confirm({ title, body, confirmLabel, danger?: boolean }): Promise<boolean>`（`ui/confirm.tsx` 导出；内部用一个挂在根节点的宿主组件）。 |
+| 12 props / API | 命令式：`confirm({ title, body, confirmLabel, danger?: boolean }): Promise<boolean>`（`ui/confirm.tsx` 导出；内部用一个挂在根节点的宿主组件）。宿主组件支持 `onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void`（追加键盘处理，与 `Esc` / `Enter` 共存）。 |
 | 13 组合 | 可出现在 Dialog 之上。 |
 | 14 现有实现 | 替换全部 `window.confirm`（ReconcilePage、PeriodsPage、PayrollPage、MembersPage 等）。 |
 | 15 验收 | ①`grep -rn "window.confirm\|confirm(" web/src/pages` 只剩 `ui/confirm` 的调用；②危险确认默认焦点在「取消」；③按钮文案是具体动词。 |
@@ -53,10 +53,10 @@
 | 5 结构 | Portal → `<aside role="complementary" aria-labelledby>` → 标题栏（标题 + `X`）→ 内容（可滚动）。无底栏。 |
 | 6 状态 | 打开 / 关闭（仅 opacity 过渡）。 |
 | 7 鼠标 | 点 `X` 关闭；点击页面其他位置不关闭。 |
-| 8 键盘 | `Esc`（焦点在 Drawer 内时）关闭；不设焦点陷阱。 |
+| 8 键盘 | `Esc`（焦点在 Drawer 内时）关闭；不设焦点陷阱。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9 焦点 | 打开时焦点移到标题栏的 `X`；关闭后回到触发元素。 |
 | 10～11 | 内容加载用 C-LOADING / C-ERROR。 |
-| 12 props | `open` `title` `onClose` `children`。 |
+| 12 props | `open` `title` `onClose` `children`；`onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void`（追加键盘处理）。 |
 | 13 组合 | 同一时间最多一个；与 Dialog 不同时出现。 |
 | 14 现有实现 | 无。 |
 | 15 验收 | 本期无实例，不验收。 |
@@ -91,10 +91,10 @@
 | 5 结构 | Portal → `<div role="tooltip" id>`；目标元素 `aria-describedby`。 |
 | 6 状态 | 隐藏 / 显示。 |
 | 7 鼠标 | 悬停 500ms 后显示；移出立即隐藏；按下鼠标立即隐藏。 |
-| 8 键盘 | 目标获得键盘焦点时立即显示；失焦 / `Esc` 隐藏。 |
+| 8 键盘 | 目标获得键盘焦点时立即显示；失焦 / `Esc` 隐藏。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9 焦点 | 不获得焦点。 |
 | 10～11 | 无。 |
-| 12 props | `content: string`；`shortcut?: string`（以 `--text-xs`、70% 透明度追加在文字后）；`placement: 'top' \| 'bottom' \| 'right'`（默认 `top`，空间不足自动翻转）；`tone?: 'default' \| 'error'`；`children`（单个目标元素）。 |
+| 12 props | `content: string`；`shortcut?: string`（以 `--text-xs`、70% 透明度追加在文字后）；`placement: 'top' \| 'bottom' \| 'right'`（默认 `top`，空间不足自动翻转）；`tone?: 'default' \| 'error'`；`onKeyDown?: (e: KeyboardEvent<HTMLSpanElement>) => void`（追加键盘处理，与 `Esc` 隐藏共存）；`children`（单个目标元素）。 |
 | 13 组合 | Disabled 按钮也必须能触发 Tooltip（用包一层 `<span>` 监听悬停实现）。 |
 | 14 现有实现 | 替换 HTML `title` 属性（`grep 'title=' web/src` 中用于提示的全部替换）。 |
 | 15 验收 | ①键盘聚焦显示；②Disabled 按钮可显示原因；③不遮挡目标本身。 |

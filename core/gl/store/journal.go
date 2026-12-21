@@ -112,7 +112,7 @@ func (s *Store) EntryDetail(ctx context.Context, tx platform.Tx, entryID string)
 	d.JournalEntry = e
 	rows, err := tx.QueryContext(ctx, `
 		SELECT a.code, a.name, l.debit::text, l.credit::text, l.currency, l.fx_rate::text,
-		       l.base_debit::text, l.base_credit::text
+		       l.base_debit::text, l.base_credit::text, l.tax_code
 		FROM gl.journal_lines l
 		JOIN gl.accounts a ON a.id = l.account_id
 		WHERE l.company_id = $1 AND l.entry_id = $2
@@ -125,7 +125,7 @@ func (s *Store) EntryDetail(ctx context.Context, tx platform.Tx, entryID string)
 	for rows.Next() {
 		var l glapi.JournalLine
 		var debit, credit, rate, bd, bc string
-		if err := rows.Scan(&l.AccountCode, &l.AccountName, &debit, &credit, &l.Currency, &rate, &bd, &bc); err != nil {
+		if err := rows.Scan(&l.AccountCode, &l.AccountName, &debit, &credit, &l.Currency, &rate, &bd, &bc, &l.TaxCode); err != nil {
 			return d, err
 		}
 		l.Debit, l.Credit, l.Rate = mustMoney(debit), mustMoney(credit), mustMoney(rate)

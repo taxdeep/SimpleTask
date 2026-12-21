@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"citus/core/contracts"
 	"citus/core/platform"
 	"citus/modules/accounting/settle"
 )
@@ -21,7 +22,10 @@ func HTTPError(module string, err error) (status int, code, msg string, ok bool)
 	var nt *NumberTakenError
 	var ie *InputError
 	var ce *ConflictError
+	var te *contracts.TaxError
 	switch {
+	case errors.As(err, &te): // a tax code refused (unknown, inactive, not in effect…)
+		return http.StatusUnprocessableEntity, te.Code, te.Msg, true
 	case errors.As(err, &ce):
 		return http.StatusConflict, ce.Code, ce.Msg, true
 	case errors.As(err, &qe):

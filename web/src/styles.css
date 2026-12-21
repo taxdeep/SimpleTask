@@ -606,3 +606,22 @@ table.report tr.report-total td { font-weight: 700; border-top: 2px solid var(--
 @media (max-width: 900px) {
   .recon-begin-grid, .recon-columns { grid-template-columns: 1fr; }
 }
+
+/* ── Document tax block (AR / AP): subtotal, each tax, total ── */
+.doc-tax { margin: 10px 0 0 auto; width: 340px; max-width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.doc-tax-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 3px 0; }
+.doc-tax-row .lbl { color: var(--muted); }
+.doc-tax-row .amt { display: inline-flex; align-items: center; gap: 4px; text-align: right; }
+.doc-tax-row input.w-100 { width: 100px; text-align: right; padding: 2px 6px; }
+.doc-tax-row input.overridden { border-color: #9a6700; background: #fff8e1; }
+.doc-tax-row.total { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 6px; }
+.doc-tax .error.small { margin: 4px 0; }
+
+/* ── Sales tax page ── */
+.tax-summary { max-width: 460px; }
+.tax-summary tr.total td { border-top: 1px solid var(--border); }
+.tax-return { margin: 12px 0 18px; }
+.tax-return .badge-warn { margin: 8px 0; }
+.tax-code-form { margin: 8px 0 16px; background: #fafbfc; }
+.tax-code-form h3 { margin: 0 0 10px; font-size: 15px; }
+.form-row label.check { flex-direction: row; align-items: center; gap: 6px; }

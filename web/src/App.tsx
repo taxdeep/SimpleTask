@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { me, myCompanies, needsSetup, setCompanyLanguage } from './lib/api';
 import { LanguageProvider, useLang } from './lib/i18n';
+import { Loading, ToastHost, ConfirmHost } from './ui';
 import type { Company } from './lib/types';
 import AppShell from './components/AppShell';
 import LoginPage from './pages/LoginPage';
@@ -22,6 +23,12 @@ import ProfilePage from './pages/ProfilePage';
 import HomePage from './pages/HomePage';
 import ReconcilePage from './pages/ReconcilePage';
 import PayrollPage from './pages/PayrollPage';
+import TaxPage from './pages/TaxPage';
+
+const IS_DEV = (import.meta as ImportMeta & { env: { DEV: boolean } }).env.DEV;
+const UiShowcasePage = IS_DEV
+  ? lazy(() => import('./pages/UiShowcasePage'))
+  : null;
 
 /**
  * CompanyRoute wraps each company page in the AppShell and loads the company's
@@ -206,6 +213,14 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         }
       />
       <Route
+        path="/c/:companyID/tax"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <TaxPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
         path="/admin"
         element={
           isSysadmin ? (
@@ -255,6 +270,27 @@ export default function App() {
     setNeedsFirstRun(false);
   }
 
+  // The showcase is a development-only tool and deliberately avoids the login
+  // and company shell so component states can be inspected in isolation.
+  if (IS_DEV && UiShowcasePage && window.location.pathname === '/__ui') {
+    return (
+      <LanguageProvider>
+        <Routes>
+          <Route
+            path="/__ui"
+            element={
+              <Suspense fallback={<Loading variant="center" />}>
+                <UiShowcasePage />
+              </Suspense>
+            }
+          />
+        </Routes>
+        <ToastHost />
+        <ConfirmHost />
+      </LanguageProvider>
+    );
+  }
+
   if (loading) {
     return <div className="center">加载中…</div>;
   }
@@ -263,6 +299,8 @@ export default function App() {
     return (
       <LanguageProvider>
         <SetupPage onDone={handleLogin} />
+        <ToastHost />
+        <ConfirmHost />
       </LanguageProvider>
     );
   }
@@ -271,6 +309,8 @@ export default function App() {
     return (
       <LanguageProvider>
         <LoginPage onLogin={handleLogin} />
+        <ToastHost />
+        <ConfirmHost />
       </LanguageProvider>
     );
   }
@@ -278,6 +318,8 @@ export default function App() {
   return (
     <LanguageProvider>
       <AppRoutes userId={userId} isSysadmin={isSysadmin} />
+      <ToastHost />
+      <ConfirmHost />
     </LanguageProvider>
   );
 }

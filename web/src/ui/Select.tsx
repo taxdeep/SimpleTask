@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type KeyboardEventHandler } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { usePopover } from './popover';
@@ -18,6 +18,7 @@ export interface SelectProps {
   disabled?: boolean;
   invalid?: boolean;
   ariaLabel?: string;
+  onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
   id?: string;
 }
 
@@ -38,6 +39,7 @@ export function Select({
   disabled = false,
   invalid = false,
   ariaLabel,
+  onKeyDown,
   id,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
@@ -98,6 +100,8 @@ export function Select({
   };
 
   const handleKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented) return;
     if (disabled) return;
 
     if (!open) {

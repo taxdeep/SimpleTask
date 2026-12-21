@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type KeyboardEventHandler,
   type ReactElement,
   type RefObject,
 } from 'react';
@@ -31,6 +32,7 @@ export interface MenuProps {
   trigger: ReactElement;
   items: MenuEntry[];
   align?: 'start' | 'end';
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
 }
 
 const MENU_MIN_WIDTH = 160;
@@ -46,7 +48,7 @@ function isSelectable(entry: MenuEntry): entry is MenuItem {
  * own onKeyDown (now exposed by C-BUTTON / C-ICONBUTTON); no wrapper key
  * capture is used.
  */
-export function Menu({ trigger, items, align = 'start' }: MenuProps) {
+export function Menu({ trigger, items, align = 'start', onKeyDown }: MenuProps) {
   const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const menuId = useId();
@@ -105,6 +107,8 @@ export function Menu({ trigger, items, align = 'start' }: MenuProps) {
   };
 
   const handleMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented) return;
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault();

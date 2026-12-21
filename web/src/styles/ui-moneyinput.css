@@ -1,0 +1,73 @@
+/* C-MONEY · MoneyInput — shared control appearance, right aligned, tabular
+   numerals (components/02 UI-INPUT-001/002, 03 C-MONEY item 4, UI-FONT-002). */
+
+.ui-moneyinput {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 var(--control-px);
+  font-family: inherit;
+  font-size: var(--text-base);
+  line-height: 20px;
+  font-variant-numeric: var(--font-numeric);
+  text-align: right;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-none);
+  outline: none;
+}
+
+.ui-moneyinput::placeholder {
+  color: var(--color-text-placeholder);
+}
+
+.ui-moneyinput:hover:not(.is-disabled):not(.is-readonly):not(.is-calculated) {
+  border-color: var(--n-400);
+}
+
+.ui-moneyinput.is-readonly {
+  background: var(--color-surface-alt);
+}
+
+/* Calculated (UI-STATE-003): read-only with the calculated background. */
+.ui-moneyinput.is-calculated {
+  background: var(--color-surface-calc);
+  color: var(--color-text);
+}
+
+.ui-moneyinput.is-disabled {
+  background: var(--color-surface-alt);
+  color: var(--color-text-disabled);
+  border-color: var(--color-border);
+  cursor: not-allowed;
+}
+
+.ui-moneyinput.is-invalid {
+  background: var(--color-error-bg);
+  border-color: var(--color-error-solid);
+}
+
+.ui-moneyinput:focus {
+  outline: var(--focus-width) solid var(--color-focus-ring);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+.ui-moneyinput.is-invalid:focus {
+  outline-color: var(--color-error-solid);
+}
+
+/* Grid cell editor — no border/radius/background (05 Data-Grid §B.6). */
+.ui-moneyinput.is-grid {
+  height: 100%;
+  padding-left: var(--cell-px);
+  padding-right: var(--cell-px);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.ui-moneyinput.is-grid:focus {
+  outline: none;
+}

@@ -1,0 +1,52 @@
+/* C-TOAST · components/06 item 4/6. Success feedback only. */
+
+.ui-toast-stack {
+  position: fixed;
+  right: var(--space-4);
+  bottom: calc(var(--statusbar-h) + var(--space-4));
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.ui-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 360px;
+  min-height: 36px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--color-success-border);
+  border-left: var(--indicator-width) solid var(--color-success);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-base);
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity var(--motion-fast);
+}
+
+.ui-toast.is-open {
+  opacity: 1;
+}
+
+.ui-toast-icon {
+  flex: 0 0 auto;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--color-success);
+}
+
+.ui-toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

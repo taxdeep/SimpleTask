@@ -220,3 +220,42 @@ purchase_line
 - BC Ministry of Finance《Provincial Sales Tax Act / PST 指南》：https://www2.gov.bc.ca/assets/gov/taxes/sales-taxes/publications/pst-109-printers-publishers.pdf
 - PwC Worldwide Tax Summaries: Canada：https://taxsummaries.pwc.com/canada/individual/other-taxes
 - EY Global Tax News: Québec eliminates QST ITR restrictions：https://globaltaxnews.ey.com/news/2021-5049-canada-quebec-eliminates-qst-itr-restrictions-for-large-businesses
+
+---
+
+## 7. 实现状态（Citus v0.09）
+
+本节记录已落地的部分；上文的 Phase 2（按费用类别自动判定可抵比例）与 Phase 4 仍未实现。
+
+### 7.1 税码与科目
+- `tax.codes` 每个单一税码带自己的 `sales_account`（销项，负债）和 `purchase_account`（进项，资产；不可抵扣的税留空）。默认科目：
+  | 科目 | 用途 |
+  |---|---|
+  | 1300 GST/HST Input Tax Credit | GST/HST 进项（ITC） |
+  | 1310 QST Input Tax Refund | QST 进项（ITR） |
+  | 2200 GST/HST Collected | GST/HST 销项 |
+  | 2210 QST Payable | QST 销项 |
+  | 2220 / 2230 / 2240 | BC PST / SK PST / MB RST 销项 |
+- **组合税码**（`is_group`，组成在 `tax.code_parts`）：`GST_PST_BC`、`GST_PST_SK`、`GST_RST_MB`、`GST_QST`。一行单据选一个组合税码，过账时拆成各组成税的独立税行，各进各的科目。组成须为启用的单一税码，且不能有两个税属于同一张申报表（例如 GST + HST 会被拒绝）。
+- 启动时 `provision.EnsureAllTaxSetup` 给每个已有账套补建缺少的科目、税码、组合税码和税码科目（幂等，不覆盖用户的设置；默认科目代码已被占用且类型不同时，顺延到下一个空号）。
+- 维护（`/tax/codes`，管理员）：名称、科目、生效日 / 失效日、启用状态随时可改；**已被分录使用**的税码，税率、税种、省份、可抵比例、组成不能再改——税率变化时给旧码填失效日，再新建一个。组合税码的组成被停用前须先停用组合。
+- 计算时检查启用状态和生效期（单据日期），不符即拒绝（`tax.code_inactive` / `tax.code_not_effective`）。税模块不可用时，带税码的单据直接报错，不再静默不计税。
+
+### 7.2 过账
+- **AR**：销项税进税码的 `sales_account`。
+- **AP**：可抵部分进 `purchase_account`，不可抵部分（PST/RST）进该行费用科目。账单可按供应商发票调整税额（`tax_overrides`：每个税码一个金额），差额落在该税码最大的组成上，可抵部分按比例重算。这也解决了逐行舍入与供应商按单据合计舍入相差几分钱的问题。
+- **银行交易**可带税码，金额视为含税：`净额 = round(金额 / (1 + Σ税率))`，舍入差落在最大的税上；存款的税进销项科目，取款的可抵税进进项科目、不可抵税进对方科目。
+- **手工凭证**每行可带税码（只作申报标记，不计算）。
+- **外币**：每行本位币金额单独舍入，控制科目（AR/AP）或银行行取其余各行之和的差额，保证本位币借贷平衡。银行开户余额、交易、对账手续费 / 利息都按汇率折算（之前按 1 记账）。
+
+### 7.3 申报（`/tax/returns`，管理员）
+- 表：`GST34`（GST/HST）、`QST`、`PST`（按省：BC、SK、MB）。
+- 取数：带该表税码的分录行，在资产或负债科目上，`entry_date ≤ 期末`，且尚未被任何申报包含。负债科目的贷减借为销项，资产科目的借减贷为进项；期初之前的行（申报后才补录的往期单据）计入本期，并标为往期补录。
+- 销售额：GST34 / QST 为期内全部收入科目行（不含结账凭证）；PST 为带该省 PST 税码（含组合税码）的收入行。
+- 申报（file）：与上次申报的期间不得重叠；所含分录行写入 `tax.return_lines`，之后不会再被计入。只能撤销同一表最近一次、尚未付款的申报。
+- 付款 / 退款（pay）：按申报所含行冲平各税科目，净额进所选银行 / 现金科目；凭证来源模块为 `tax`，幂等键 `tax:return:<id>:pay`。付款后不能撤销（不支持反付款）。
+
+### 7.4 未做 / 已知限制
+- 可抵比例按税码固定，未按费用类别（M&E 50% 等）自动判定。
+- 单据仍是逐行计税；按单据合计计税的差额靠 AP 税额调整处理，AR 不提供调整。
+- AR/AP 设置里的 `default_tax_code` 未接入；新行默认税码取客户 / 供应商资料上的默认税码。

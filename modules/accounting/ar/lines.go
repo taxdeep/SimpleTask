@@ -36,7 +36,9 @@ func glLine(account string, amt, rate platform.Money, debit bool, currency, cont
 // credited, AR control debited for the gross — or, with credit set, of a
 // credit note, which is the same entry the other way round. On a sale the
 // whole tax is output tax payable to the authority (the recoverable split
-// only matters on purchases).
+// only matters on purchases): each component goes to its own authority's
+// payable (GST/HST collected, PST payable BC, QST payable…), named by the
+// tax code.
 func (s *Service) buildSale(ctx context.Context, tx platform.Tx, currency string, date platform.Date,
 	contact string, in []InvoiceLineInput, rate platform.Money, credit bool) (sale, error) {
 	out := sale{gl: make([]glapi.Line, 0, len(in)+2), lineTax: make([]platform.Money, len(in))}
@@ -45,8 +47,12 @@ func (s *Service) buildSale(ctx context.Context, tx platform.Tx, currency string
 		amt := l.UnitPrice.MulNoRound(l.Qty.Decimal()).RoundToMinorUnits(2)
 		out.gl = append(out.gl, glLine(l.AccountCode, amt, rate, credit, currency, contact, l.TaxCodeID))
 		out.net = out.net.Add(amt)
-		if l.TaxCodeID == "" || taxErr != nil {
+		if l.TaxCodeID == "" {
 			continue
+		}
+		if taxErr != nil {
+			// A tax code with no tax module: refuse rather than post untaxed.
+			return sale{}, fmt.Errorf("ar: tax code %s on line %d but no tax calculator: %w", l.TaxCodeID, i+1, taxErr)
 		}
 		res, err := calc.Calculate(ctx, tx, contracts.TaxRequest{Amount: amt, TaxCodeID: l.TaxCodeID, Date: date})
 		if err != nil {
@@ -56,15 +62,38 @@ func (s *Service) buildSale(ctx context.Context, tx platform.Tx, currency string
 			if tl.Amount.IsZero() {
 				continue
 			}
-			out.gl = append(out.gl, glLine(DefaultTaxOutput, tl.Amount, rate, credit, currency, contact, tl.Code))
+			acct := tl.SalesAccount
+			if acct == "" {
+				acct = DefaultTaxOutput
+			}
+			out.gl = append(out.gl, glLine(acct, tl.Amount, rate, credit, currency, contact, tl.Code))
 			out.tax = out.tax.Add(tl.Amount)
 			out.lineTax[i] = out.lineTax[i].Add(tl.Amount)
 			out.taxes.Add(tl.Code, tl.TaxType, tl.Amount, platform.ZeroMoney())
 		}
 	}
 	out.gross = out.net.Add(out.tax)
-	out.gl = append(out.gl, glLine(DefaultARControl, out.gross, rate, !credit, currency, contact, ""))
+	out.gl = append(out.gl, controlLine(DefaultARControl, out.gross, rate, !credit, currency, contact, out.gl))
 	return out, nil
+}
+
+// controlLine is the AR control line for the gross. Its base amount is the
+// balance of the other lines' base amounts, not gross × rate rounded once: on
+// a foreign-currency document each line's base is rounded on its own, and
+// the rounded parts may differ from the rounded whole by a cent, which would
+// leave the entry unbalanced in base currency.
+func controlLine(account string, gross, rate platform.Money, debit bool, currency, contact string, others []glapi.Line) glapi.Line {
+	l := glLine(account, gross, rate, debit, currency, contact, "")
+	var d, c platform.Money
+	for _, o := range others {
+		d, c = d.Add(o.BaseDebit), c.Add(o.BaseCredit)
+	}
+	if debit {
+		l.BaseDebit = c.Sub(d)
+	} else {
+		l.BaseCredit = d.Sub(c)
+	}
+	return l
 }
 
 // insertLines stores a document's lines and its tax by component.

@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"io/fs"
 	"strconv"
+	"strings"
 
+	"citus/core/contracts"
 	"citus/core/engineapi"
 	glapi "citus/core/gl/api"
 	"citus/core/platform"
@@ -65,10 +67,10 @@ func NewService(eng engineapi.Engine) *Service { return &Service{eng: eng} }
 
 // Account is one bank account as seen by the UI.
 type Account struct {
-	ID             string         `json:"id"`
-	Name           string         `json:"name"`
-	AccountNumber  string         `json:"account_number"`
-	Currency       string         `json:"currency"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	AccountNumber string `json:"account_number"`
+	Currency      string `json:"currency"`
 	// GLEntryID is (despite its name) the id of the backing gl.accounts row.
 	GLEntryID string `json:"gl_entry_id"`
 	// GLCode is that GL account's code (1010, 1011, …).
@@ -99,6 +101,7 @@ type Transaction struct {
 	Amount      platform.Money `json:"amount"` // signed: + deposit, - withdrawal
 	Status      string         `json:"status"`
 	GLEntryID   string         `json:"gl_entry_id"`
+	TaxCode     string         `json:"tax_code"`
 }
 
 // TransactionInput is the wire input for a bank transaction.
@@ -109,6 +112,10 @@ type TransactionInput struct {
 	Amount         platform.Money // signed
 	CounterAccount string         // optional GL account for the other side
 	IdemKey        string
+	// TaxCode, when set, makes Amount tax included: the counter account gets
+	// the net, each tax component its account (or, a non-recoverable tax on
+	// a withdrawal, the counter account as cost).
+	TaxCode string
 }
 
 // CreateAccount creates a bank account together with its own GL asset account.
@@ -177,16 +184,20 @@ func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountI
 		if e != nil {
 			return Account{}, e
 		}
+		rate, e := s.rate(ctx, tx, cur, platform.Date(openDate))
+		if e != nil {
+			return Account{}, e
+		}
 		if _, perr := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
 			IdempotencyKey: "bank:opening:" + acc.ID,
 			Source:         glapi.SourceRef{Module: "bank", ID: acc.ID},
 			EntryDate:      platform.Date(openDate),
 			EntryType:      glapi.EntryOpening,
 			Memo:           "Bank opening balance " + in.Name,
-			Lines: []glapi.Line{
-				{AccountCode: code, Debit: ob, BaseDebit: ob, Currency: cur, Rate: platform.NewMoneyFromInt(1)},
-				{AccountCode: DefaultOpeningEquity, Credit: ob, BaseCredit: ob, Currency: cur, Rate: platform.NewMoneyFromInt(1)},
-			},
+			Lines: balanced([]glapi.Line{
+				fxLine(code, ob, rate, true, cur, ""),
+				fxLine(DefaultOpeningEquity, ob, rate, false, cur, ""),
+			}),
 		}); perr != nil {
 			return Account{}, fmt.Errorf("bank: post opening balance: %w", perr)
 		}
@@ -278,8 +289,9 @@ func openingDate(ctx context.Context, tx platform.Tx, explicit string) (string, 
 }
 
 // ListAccounts returns all active bank accounts. Balance is the account's net
-// position in GL (opening balance + every posted journal line), so the figure
-// shown in the UI always equals the ledger. OpeningBalance is the amount entered
+// position in GL (opening balance + every posted journal line), in the
+// account's currency, so the figure shown in the UI always equals the ledger
+// and the bank statement. OpeningBalance is the amount entered
 // when the account was created, kept for display.
 func (s *Service) ListAccounts(ctx context.Context, tx platform.Tx, companyID platform.CompanyID) ([]Account, error) {
 	rows, err := tx.QueryContext(ctx, `
@@ -287,7 +299,7 @@ func (s *Service) ListAccounts(ctx context.Context, tx platform.Tx, companyID pl
 		       a.opening_balance::text, a.gl_account_id::text,
 		       COALESCE((SELECT g.code FROM gl.accounts g WHERE g.id = a.gl_account_id), ''),
 		       COALESCE((
-		           SELECT SUM(l.base_debit) - SUM(l.base_credit)
+		           SELECT SUM(l.debit) - SUM(l.credit)
 		           FROM gl.journal_lines l
 		           JOIN gl.journal_entries e ON e.id = l.entry_id
 		           WHERE l.company_id = a.company_id
@@ -320,7 +332,7 @@ func (s *Service) ListAccounts(ctx context.Context, tx platform.Tx, companyID pl
 func (s *Service) ListTransactions(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, accountID string) ([]Transaction, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id::text, account_id::text, tx_date::text, description, amount::text,
-		       status, COALESCE(gl_entry_id::text,'')
+		       status, COALESCE(gl_entry_id::text,''), tax_code
 		FROM bank.transactions
 		WHERE company_id = $1 AND account_id = $2::uuid
 		ORDER BY tx_date DESC, created_at DESC`, string(companyID), accountID)
@@ -333,7 +345,7 @@ func (s *Service) ListTransactions(ctx context.Context, tx platform.Tx, companyI
 		var t Transaction
 		var amount string
 		if err := rows.Scan(&t.ID, &t.AccountID, &t.Date, &t.Description,
-			&amount, &t.Status, &t.GLEntryID); err != nil {
+			&amount, &t.Status, &t.GLEntryID, &t.TaxCode); err != nil {
 			return nil, err
 		}
 		t.Amount, _ = platform.NewMoneyFromString(amount)
@@ -382,21 +394,56 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 	if !positive {
 		abs = platform.ZeroMoney().Sub(in.Amount)
 	}
+	// A foreign-currency account posts at the day's rate, like AR / AP.
+	rate, err := s.rate(ctx, tx, currency, in.Date)
+	if err != nil {
+		return Transaction{}, err
+	}
 
+	// The counter side: the whole amount, or with a tax code its net and the
+	// tax components. A deposit credits it (and the output tax), a
+	// withdrawal debits it (and the recoverable input tax).
+	deposit := positive
 	var lines []glapi.Line
-	if positive {
-		// deposit: bank asset increases
-		lines = []glapi.Line{
-			{AccountCode: bankCode, Debit: abs, BaseDebit: abs, Currency: currency, Rate: platform.NewMoneyFromInt(1)},
-			{AccountCode: in.CounterAccount, Credit: abs, BaseCredit: abs, Currency: currency, Rate: platform.NewMoneyFromInt(1)},
-		}
+	in.TaxCode = strings.TrimSpace(in.TaxCode)
+	if in.TaxCode == "" {
+		lines = append(lines, fxLine(in.CounterAccount, abs, rate, !deposit, currency, ""))
 	} else {
-		// withdrawal: bank asset decreases
-		lines = []glapi.Line{
-			{AccountCode: in.CounterAccount, Debit: abs, BaseDebit: abs, Currency: currency, Rate: platform.NewMoneyFromInt(1)},
-			{AccountCode: bankCode, Credit: abs, BaseCredit: abs, Currency: currency, Rate: platform.NewMoneyFromInt(1)},
+		calc, err := s.eng.Tax()
+		if err != nil {
+			return Transaction{}, fmt.Errorf("bank: tax code %s but no tax calculator: %w", in.TaxCode, err)
+		}
+		res, err := calc.Calculate(ctx, tx, contracts.TaxRequest{Amount: abs, TaxCodeID: in.TaxCode, Date: in.Date, Inclusive: true})
+		if err != nil {
+			return Transaction{}, err
+		}
+		lines = append(lines, fxLine(in.CounterAccount, res.Net, rate, !deposit, currency, in.TaxCode))
+		for _, tl := range res.Lines {
+			if tl.Amount.IsZero() {
+				continue
+			}
+			if deposit {
+				acct := tl.SalesAccount
+				if acct == "" {
+					acct = defaultTaxOutput
+				}
+				lines = append(lines, fxLine(acct, tl.Amount, rate, false, currency, tl.Code))
+				continue
+			}
+			if !tl.RecoverableAmount.IsZero() {
+				acct := tl.PurchaseAccount
+				if acct == "" {
+					acct = defaultTaxInput
+				}
+				lines = append(lines, fxLine(acct, tl.RecoverableAmount, rate, true, currency, tl.Code))
+			}
+			if !tl.NonRecoverableAmount.IsZero() {
+				lines = append(lines, fxLine(in.CounterAccount, tl.NonRecoverableAmount, rate, true, currency, tl.Code))
+			}
 		}
 	}
+	lines = append(lines, fxLine(bankCode, abs, rate, deposit, currency, ""))
+	lines = balanced(lines)
 
 	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
 		IdempotencyKey: in.IdemKey,
@@ -414,17 +461,63 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 	var amount string
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO bank.transactions (company_id, account_id, tx_date, description,
-			amount, status, gl_entry_id, idempotency_key, created_by)
-		VALUES ($1, $2::uuid, $3, $4, $5, 'posted', $6, NULLIF($7,''), NULLIF($8,'')::uuid)
+			amount, status, gl_entry_id, idempotency_key, created_by, tax_code)
+		VALUES ($1, $2::uuid, $3, $4, $5, 'posted', $6, NULLIF($7,''), NULLIF($8,'')::uuid, $9)
 		RETURNING id::text, account_id::text, tx_date::text, description, amount::text,
-		        status, COALESCE(gl_entry_id::text,'')`,
+		        status, COALESCE(gl_entry_id::text,''), tax_code`,
 		string(tx.CompanyID()), in.AccountID, string(in.Date), in.Description,
-		in.Amount.String(), post.EntryID, in.IdemKey, string(tx.UserID())).
+		in.Amount.String(), post.EntryID, in.IdemKey, string(tx.UserID()), in.TaxCode).
 		Scan(&t.ID, &t.AccountID, &t.Date, &t.Description, &amount,
-			&t.Status, &t.GLEntryID)
+			&t.Status, &t.GLEntryID, &t.TaxCode)
 	if err != nil {
 		return Transaction{}, fmt.Errorf("bank: insert transaction: %w", err)
 	}
 	t.Amount, _ = platform.NewMoneyFromString(amount)
 	return t, nil
+}
+
+// Default tax accounts, for a tax code that names none.
+const (
+	defaultTaxOutput = "2200"
+	defaultTaxInput  = "1300"
+)
+
+// rate is the base-currency rate of the account currency on a date (1 for
+// the base currency); a foreign currency without a rate is refused.
+func (s *Service) rate(ctx context.Context, tx platform.Tx, currency string, on platform.Date) (platform.Money, error) {
+	_, r, err := s.eng.Currency().Rates().ConvertToBase(ctx, tx, currency, platform.NewMoneyFromInt(1), on)
+	if err != nil {
+		return platform.Money{}, fmt.Errorf("bank: no %s exchange rate for %s: %w", currency, on, err)
+	}
+	return r, nil
+}
+
+// fxLine is a line of amt in the account currency on one side, with its base
+// amount at rate.
+func fxLine(account string, amt, rate platform.Money, debit bool, currency, taxCode string) glapi.Line {
+	base := amt.MulNoRound(rate.Decimal()).RoundToMinorUnits(2)
+	l := glapi.Line{AccountCode: account, Currency: currency, Rate: rate, TaxCodeID: taxCode}
+	if debit {
+		l.Debit, l.BaseDebit = amt, base
+	} else {
+		l.Credit, l.BaseCredit = amt, base
+	}
+	return l
+}
+
+// balanced sets the base amount of the last line (the bank side) to what
+// balances the others: each line's base is rounded on its own, and on a
+// foreign account the parts may differ from the whole by a cent.
+func balanced(lines []glapi.Line) []glapi.Line {
+	last := len(lines) - 1
+	var d, c platform.Money
+	for _, l := range lines[:last] {
+		d, c = d.Add(l.BaseDebit), c.Add(l.BaseCredit)
+	}
+	if !lines[last].Debit.IsZero() {
+		lines[last].BaseDebit = c.Sub(d)
+	} else {
+		lines[last].BaseCredit = d.Sub(c)
+	}
+	return lines
 }

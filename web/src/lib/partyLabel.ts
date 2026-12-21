@@ -8,10 +8,10 @@ import type { ComboOption } from '../components/Combobox';
  * pickers); the email is shown as a dimmed hint so two contacts with the same
  * name are still distinguishable. Phone and tax number are searchable too.
  */
-export function partyOptions(parties: Party[]): ComboOption[] {
+export function partyOptions(parties: Party[], bothMark = '（客户+供应商）'): ComboOption[] {
   return parties.map((p) => ({
     value: p.id,
-    label: p.type === 'both' ? `${p.name}（客户+供应商）` : p.name,
+    label: p.type === 'both' ? `${p.name}${bothMark}` : p.name,
     hint: p.email || undefined,
     keywords: [p.phone, p.tax_reg_no].filter(Boolean).join(' '),
   }));

@@ -1,0 +1,59 @@
+/* C-SEARCHBOX · components/02. Same control shell as C-INPUT. */
+
+.ui-searchbox {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 240px;
+  height: var(--control-h);
+}
+
+.ui-searchbox-icon {
+  position: absolute;
+  left: var(--space-2);
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.ui-searchbox input {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 calc(var(--control-px) + var(--icon-size) + var(--space-1)) 0 28px;
+  font-family: inherit;
+  font-size: var(--text-base);
+  line-height: 20px; /* UI-FONT-012 */
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-none);
+  outline: none;
+}
+
+.ui-searchbox input::placeholder {
+  color: var(--color-text-placeholder);
+}
+
+.ui-searchbox input:hover {
+  border-color: var(--n-400);
+}
+
+.ui-searchbox input:focus {
+  outline: var(--focus-width) solid var(--color-focus-ring);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+/* Hide the native search clear button; the C-ICONBUTTON replaces it. */
+.ui-searchbox input::-webkit-search-cancel-button,
+.ui-searchbox input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.ui-searchbox .ui-iconbtn {
+  position: absolute;
+  right: var(--space-1);
+}

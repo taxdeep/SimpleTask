@@ -1,0 +1,31 @@
+/* C-CONFIRM · components/06. Shares the Dialog shell; may appear above it
+   (item 13) by being appended later in document.body at the same z layer. */
+
+.ui-confirm-overlay {
+  z-index: var(--z-dialog);
+}
+
+.ui-confirm-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+}
+
+.ui-confirm-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.ui-confirm-text {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-base);
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

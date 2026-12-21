@@ -1,0 +1,43 @@
+/* C-MESSAGEBAR · components/07, UI-LAYOUT-050～053 */
+
+.ui-messagebar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--page-pad);
+  border-left: var(--indicator-width) solid currentColor;
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+
+.ui-messagebar--error {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+}
+
+.ui-messagebar--warning {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.ui-messagebar--info {
+  background: var(--color-info-bg);
+  color: var(--color-info);
+}
+
+.ui-messagebar-icon {
+  flex: 0 0 auto;
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+/* UI-LAYOUT-051: at most 3 lines, overflow remains scrollable. */
+.ui-messagebar-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 4.5em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}

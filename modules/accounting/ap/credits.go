@@ -37,6 +37,8 @@ type CreditInput struct {
 	// allocated to it at once, up to its open balance. Vendor and currency
 	// default to the bill's and must match it.
 	SourceID string
+	// TaxOverrides set tax components to the vendor credit note's amounts.
+	TaxOverrides []TaxOverride
 }
 
 // Credit is a posted vendor credit.
@@ -95,7 +97,7 @@ func (s *Service) PostCredit(ctx context.Context, tx platform.Tx, in CreditInput
 	if err != nil {
 		return Credit{}, err
 	}
-	sl, err := s.buildPurchase(ctx, tx, in.Currency, in.IssueDate, in.Lines, rate, true)
+	sl, err := s.buildPurchase(ctx, tx, in.Currency, in.IssueDate, in.Lines, rate, true, in.TaxOverrides)
 	if err != nil {
 		return Credit{}, err
 	}

@@ -1,0 +1,189 @@
+/* C-COMBOBOX · ComboBox — control appearance shared with C-INPUT, plus the
+   portalled listbox (components/02 UI-INPUT-001/002, C-COMBOBOX item 4). */
+
+.ui-combobox-anchor {
+  position: relative;
+  width: 100%;
+}
+
+.ui-combobox {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 28px 0 var(--control-px);
+  font-family: inherit;
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-none);
+  outline: none;
+  text-overflow: ellipsis;
+}
+
+.ui-combobox::placeholder {
+  color: var(--color-text-placeholder);
+}
+
+.ui-combobox:hover:not(.is-disabled):not(.is-readonly) {
+  border-color: var(--n-400);
+}
+
+.ui-combobox.is-readonly {
+  background: var(--color-surface-alt);
+}
+
+.ui-combobox.is-disabled {
+  background: var(--color-surface-alt);
+  color: var(--color-text-disabled);
+  border-color: var(--color-border);
+  cursor: not-allowed;
+}
+
+.ui-combobox.is-invalid {
+  background: var(--color-error-bg);
+  border-color: var(--color-error-solid);
+}
+
+.ui-combobox:focus {
+  outline: var(--focus-width) solid var(--color-focus-ring);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+.ui-combobox.is-invalid:focus {
+  outline-color: var(--color-error-solid);
+}
+
+/* Right-side affix: chevron or clear button (C-COMBOBOX item 4). */
+.ui-combobox-affix {
+  position: absolute;
+  top: 50%;
+  right: var(--space-1-5);
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+button.ui-combobox-affix {
+  pointer-events: auto;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font: inherit;
+}
+
+button.ui-combobox-affix:hover {
+  color: var(--color-text);
+}
+
+/* Grid cell editor — no border/radius/background, height = row height
+   (05 Data-Grid §B.6). */
+.ui-combobox.is-grid {
+  height: 100%;
+  padding-left: var(--cell-px);
+  padding-right: var(--cell-px);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.ui-combobox.is-grid:focus {
+  outline: none;
+}
+
+/* Portalled listbox. */
+.ui-combobox-menu {
+  z-index: var(--z-popover);
+  max-width: 480px;
+  max-height: var(--menu-max-h);
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-sm);
+}
+
+.ui-combobox-option {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-height: var(--menu-item-h);
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ui-combobox-option.is-active {
+  background: var(--color-primary-soft);
+}
+
+.ui-combobox-option.is-selected .ui-combobox-label {
+  font-weight: 600;
+}
+
+.ui-combobox-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ui-combobox-hint {
+  margin-left: auto;
+  max-width: 40%;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Highlighted match — Token colour (02 §Design Tokens --color-highlight). */
+.ui-combobox mark.hl {
+  background: var(--color-highlight);
+  color: inherit;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.ui-combobox-empty,
+.ui-combobox-more,
+.ui-combobox-status {
+  min-height: var(--menu-item-h);
+  padding: var(--space-0-5) var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ui-combobox-status.is-error {
+  color: var(--color-error);
+}
+
+.ui-combobox-retry {
+  margin-left: auto;
+  padding: 0;
+  font: inherit;
+  color: var(--color-primary);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.ui-combobox-spin {
+  animation: ui-combobox-spin 1s linear infinite;
+}
+
+@keyframes ui-combobox-spin {
+  to { transform: rotate(360deg); }
+}

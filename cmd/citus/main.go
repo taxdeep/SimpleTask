@@ -82,6 +82,11 @@ func main() {
 	if err := provision.EnsureAllPeriods(context.Background(), pool, time.Now()); err != nil {
 		log.Printf("ensure periods: %v", err)
 	}
+	// Bring every company's sales tax setup up to the current defaults (tax
+	// accounts per authority, group codes, code accounts); idempotent.
+	if err := provision.EnsureAllTaxSetup(context.Background(), pool); err != nil {
+		log.Printf("ensure tax setup: %v", err)
+	}
 	go provision.KeepPeriodsAhead(context.Background(), pool, 6*time.Hour)
 
 	// ── Platform services ─────────────────────────────────────────────────────
@@ -152,7 +157,7 @@ func main() {
 	reporting.Mount(r, eng)
 	ar.NewServer(arSvc, db).Register(r)
 	ap.NewServer(apSvc, db).Register(r)
-	tax.Register(r, db)
+	tax.NewServer(tax_store.New(), taxCalc, tax.NewService(eng), db).Register(r)
 	parties.NewServer(parties.NewService(), db).Register(r)
 	bank.NewServer(bankSvc, db).Register(r)
 	payroll.NewServer(payrollSvc, db).Register(r)

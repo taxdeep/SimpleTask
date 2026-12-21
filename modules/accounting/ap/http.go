@@ -7,9 +7,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
+	"citus/core/contracts"
 	"citus/core/platform"
 	"citus/modules/accounting/bizdoc"
 	"citus/modules/accounting/settle"
@@ -247,6 +249,26 @@ type billJSON struct {
 	Memo       string `json:"memo"`
 	SourceType string `json:"source_type"`
 	SourceID   string `json:"source_id"`
+	// TaxOverrides: the vendor invoice's tax per component, where it differs.
+	TaxOverrides []taxOverrideJSON `json:"tax_overrides"`
+}
+
+type taxOverrideJSON struct {
+	Code   string `json:"code"`
+	Amount string `json:"amount"`
+}
+
+// overrides decodes tax overrides; an amount that is not a number is refused.
+func overrides(in []taxOverrideJSON) ([]TaxOverride, error) {
+	out := make([]TaxOverride, 0, len(in))
+	for _, o := range in {
+		m, ok := platform.NewMoneyFromString(strings.TrimSpace(o.Amount))
+		if !ok {
+			return nil, &contracts.TaxError{Code: "tax.bad_override", Msg: "ap: tax amount " + o.Amount + " is not a number"}
+		}
+		out = append(out, TaxOverride{Code: strings.TrimSpace(o.Code), Amount: m.RoundToMinorUnits(2)})
+	}
+	return out, nil
 }
 
 func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
@@ -268,17 +290,23 @@ func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
 			SourceLineID: l.SourceLineID,
 		})
 	}
+	ovr, err := overrides(body.TaxOverrides)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "tax.bad_override", err.Error())
+		return
+	}
 	var out Bill
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+	err = s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var err error
 		out, err = s.svc.PostBill(req.Context(), tx, BillInput{
-			BillNo:   body.BillNo,
-			VendorID: body.VendorID,
-			Currency: body.Currency,
-			BillDate: platform.Date(body.BillDate),
-			DueDate:  platform.Date(body.DueDate),
-			IdemKey:  body.IdemKey,
-			Lines:    lines,
+			TaxOverrides: ovr,
+			BillNo:       body.BillNo,
+			VendorID:     body.VendorID,
+			Currency:     body.Currency,
+			BillDate:     platform.Date(body.BillDate),
+			DueDate:      platform.Date(body.DueDate),
+			IdemKey:      body.IdemKey,
+			Lines:        lines,
 
 			VendorRef:  body.VendorRef,
 			Memo:       body.Memo,

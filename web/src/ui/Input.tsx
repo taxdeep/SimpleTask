@@ -1,4 +1,11 @@
-import { useRef, type ChangeEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  useRef,
+  type ChangeEvent,
+  type FocusEvent,
+  type KeyboardEvent,
+  type KeyboardEventHandler,
+  type MouseEvent,
+} from 'react';
 
 export type InputType = 'text' | 'password' | 'email' | 'int';
 
@@ -15,6 +22,7 @@ export interface InputProps {
   align?: 'left' | 'right';
   ariaLabel?: string;
   onEnter?: () => void;
+  onKeyDown?: KeyboardEventHandler<HTMLInputElement & HTMLTextAreaElement>;
   /** 2–4 renders a textarea (C-INPUT item 5). */
   rows?: number;
   allowNegative?: boolean;
@@ -50,6 +58,7 @@ export function Input({
   align,
   ariaLabel,
   onEnter,
+  onKeyDown,
   rows,
   allowNegative = false,
   id,
@@ -94,6 +103,8 @@ export function Input({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement & HTMLTextAreaElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented) return;
     if (e.key !== 'Enter' || !onEnter) return;
     if (multiline) {
       if (e.ctrlKey) {

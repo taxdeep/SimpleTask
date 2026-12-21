@@ -1,11 +1,16 @@
 // Package tax implements Canadian consumption tax: GST/HST/PST/RST/QST tax
 // codes and their recoverability. It provides the contracts.TaxCalculator
-// extension point used by ar/ap when posting documents.
+// extension point used by ar/ap/bank when posting documents.
 //
 // The central idea (docs/tax-gst-design.md): one document line can carry both
 // a recoverable tax (GST/HST/QST -> ITC/ITR) and a non-recoverable tax
-// (PST/RST -> part of cost). The calculator therefore returns each component
-// split into RecoverableAmount and NonRecoverableAmount.
+// (PST/RST -> part of cost). A line therefore names one code, which may be a
+// group of components (GST + PST in BC, GST + QST in Quebec, as QuickBooks'
+// combined rates and Sage's "GP" codes), and the calculator returns each
+// component with its RecoverableAmount / NonRecoverableAmount and the GL
+// accounts it posts to: each authority has its own payable (and, where tax is
+// recoverable, its own receivable), so the returns can be filed from the
+// ledger.
 package tax
 
 import (
@@ -13,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+
+	"github.com/shopspring/decimal"
 
 	"citus/core/contracts"
 	"citus/core/engineapi"
@@ -33,6 +40,7 @@ func (taxModule) Permissions() []platform.Permission {
 	return []platform.Permission{
 		{Key: "tax.code.read", Description: "Read tax codes"},
 		{Key: "tax.code.write", Description: "Manage tax codes"},
+		{Key: "tax.return.write", Description: "File and pay sales tax returns"},
 	}
 }
 
@@ -44,25 +52,68 @@ func (m taxModule) Register(reg engineapi.Registrar) error {
 	return nil
 }
 
-// ErrTaxCodeNotFound is returned when the requested tax code does not exist.
+// ErrTaxCodeNotFound is returned by the store when the requested tax code
+// does not exist.
 var ErrTaxCodeNotFound = errors.New("tax: tax code not found")
 
-// TaxCode is a persisted consumption-tax code.
+// Refuse builds a coded refusal (contracts.TaxError).
+func Refuse(code, format string, args ...any) *contracts.TaxError {
+	return &contracts.TaxError{Code: code, Msg: fmt.Sprintf(format, args...)}
+}
+
+// TaxCode is a persisted consumption-tax code. A group code (IsGroup) has no
+// rate of its own: its Parts are applied, each to the pre-tax amount.
 type TaxCode struct {
-	ID                 string
-	Code               string
-	Name               string
-	TaxType            string // GST|HST|PST|RST|QST
-	Jurisdiction       string // CRA|BC|SK|MB|QC
-	Rate               platform.Money // 0.05 for 5%
-	RecoverablePct     platform.Money // 0..1
-	CreditableMechanism string        // ITC|ITR|NONE|SELF_ASSESS|REBATE
-	ReportingForm      string        // GST34|QST|PST
-	IsActive           bool
+	ID                  string         `json:"id"`
+	Code                string         `json:"code"`
+	Name                string         `json:"name"`
+	TaxType             string         `json:"tax_type"`     // GST|HST|PST|RST|QST, GROUP for a group
+	Jurisdiction        string         `json:"jurisdiction"` // CRA|BC|SK|MB|QC
+	Rate                platform.Money `json:"rate"`         // 0.05 for 5%; a group: the sum
+	RecoverablePct      platform.Money `json:"recoverable_pct"`
+	CreditableMechanism string         `json:"creditable_mechanism"` // ITC|ITR|NONE
+	ReportingForm       string         `json:"reporting_form"`       // GST34|QST|PST
+	SalesAccount        string         `json:"sales_account"`
+	PurchaseAccount     string         `json:"purchase_account"`
+	EffectiveFrom       string         `json:"effective_from"` // YYYY-MM-DD or ""
+	EffectiveTo         string         `json:"effective_to"`
+	IsActive            bool           `json:"is_active"`
+	IsGroup             bool           `json:"is_group"`
+	// Parts are the components of a group code, in order.
+	Parts []TaxCode `json:"parts,omitempty"`
+	// InUse says journal lines carry the code (its rate and parts are fixed).
+	InUse bool `json:"in_use"`
+}
+
+// CodeInput creates or updates a code. A group names its Parts (codes);
+// a single code its type, jurisdiction, rate, recoverable share and
+// accounts.
+type CodeInput struct {
+	Code            string   `json:"code"`
+	Name            string   `json:"name"`
+	TaxType         string   `json:"tax_type"`
+	Jurisdiction    string   `json:"jurisdiction"`
+	Rate            string   `json:"rate"`            // 0.05 for 5%
+	RecoverablePct  string   `json:"recoverable_pct"` // 0..1
+	SalesAccount    string   `json:"sales_account"`
+	PurchaseAccount string   `json:"purchase_account"`
+	EffectiveFrom   string   `json:"effective_from"`
+	EffectiveTo     string   `json:"effective_to"`
+	IsActive        *bool    `json:"is_active"`
+	Parts           []string `json:"parts"`
+}
+
+// CodeAdmin maintains the tax codes (tax_store.Store implements it).
+type CodeAdmin interface {
+	List(ctx context.Context, tx platform.Tx, all bool) ([]TaxCode, error)
+	Create(ctx context.Context, tx platform.Tx, in CodeInput) (TaxCode, error)
+	Update(ctx context.Context, tx platform.Tx, code string, in CodeInput) (TaxCode, error)
 }
 
 // Store is the persistence boundary for tax codes.
 type Store interface {
+	// Code loads a code (active or not) with its parts; ErrTaxCodeNotFound
+	// if it does not exist.
 	Code(ctx context.Context, tx platform.Tx, code string) (TaxCode, error)
 }
 
@@ -74,36 +125,116 @@ type Calculator struct {
 // NewCalculator constructs the tax calculator.
 func NewCalculator(s Store) *Calculator { return &Calculator{store: s} }
 
-// Calculate computes the tax components for a taxable amount.
+// usable checks that a code may be applied on a date.
+func usable(c TaxCode, date platform.Date) error {
+	if !c.IsActive {
+		return Refuse("tax.code_inactive", "tax: code %s is inactive", c.Code)
+	}
+	d := string(date)
+	if d != "" && ((c.EffectiveFrom != "" && d < c.EffectiveFrom) || (c.EffectiveTo != "" && d > c.EffectiveTo)) {
+		return Refuse("tax.code_not_effective", "tax: code %s is not in effect on %s (%s to %s)",
+			c.Code, d, orOpen(c.EffectiveFrom), orOpen(c.EffectiveTo))
+	}
+	return nil
+}
+
+func orOpen(s string) string {
+	if s == "" {
+		return "…"
+	}
+	return s
+}
+
+// Components resolves the codes a line's code applies: the code itself, or
+// a group's parts, each checked to be usable on the date.
+func Components(code TaxCode, date platform.Date) ([]TaxCode, error) {
+	if err := usable(code, date); err != nil {
+		return nil, err
+	}
+	if !code.IsGroup {
+		return []TaxCode{code}, nil
+	}
+	if len(code.Parts) == 0 {
+		return nil, Refuse("tax.bad_group", "tax: group code %s has no components", code.Code)
+	}
+	for _, p := range code.Parts {
+		if err := usable(p, date); err != nil {
+			return nil, err
+		}
+	}
+	return code.Parts, nil
+}
+
+// Calculate computes the tax components of an amount.
 //
-// The amount passed in TaxRequest.Amount is the pre-tax base (net). Each code
-// is applied independently to that base (never tax-on-tax), which matches the
-// Canadian rule that GST, PST and QST are each calculated on the pre-tax price.
+// For an exclusive request (the usual case) the amount is the pre-tax base:
+// each component is applied to it independently (never tax-on-tax), the
+// Canadian rule for GST, PST and QST, and rounded to cents.
+//
+// For an inclusive request the amount includes the tax: the net is
+// amount / (1 + total rate), rounded, and the components are computed on
+// that net; any cent left by the rounding goes to the largest component, so
+// that net + tax equals the amount exactly.
 func (c *Calculator) Calculate(ctx context.Context, tx platform.Tx, req contracts.TaxRequest) (contracts.TaxResult, error) {
 	code, err := c.store.Code(ctx, tx, req.TaxCodeID)
+	if errors.Is(err, ErrTaxCodeNotFound) {
+		return contracts.TaxResult{}, Refuse("tax.code_not_found", "tax: no tax code %s", req.TaxCodeID)
+	}
 	if err != nil {
 		return contracts.TaxResult{}, err
 	}
-	if !code.IsActive {
-		return contracts.TaxResult{}, fmt.Errorf("tax: code %s is inactive", code.Code)
+	parts, err := Components(code, req.Date)
+	if err != nil {
+		return contracts.TaxResult{}, err
 	}
 
-	// tax = base × rate, rounded to the company's minor units (2 dp for CAD).
-	taxAmt := req.Amount.MulNoRound(code.Rate.Decimal()).RoundToMinorUnits(2)
+	net := req.Amount
+	if req.Inclusive {
+		total := decimal.Zero
+		for _, p := range parts {
+			total = total.Add(p.Rate.Decimal())
+		}
+		n, _ := platform.NewMoneyFromString(req.Amount.Decimal().Div(decimal.NewFromInt(1).Add(total)).Round(2).String())
+		net = n
+	}
 
-	recoverable := taxAmt.MulNoRound(code.RecoverablePct.Decimal()).RoundToMinorUnits(2)
-	nonRecoverable := taxAmt.Sub(recoverable)
+	res := contracts.TaxResult{Net: net}
+	var sum platform.Money
+	largest := -1
+	for _, p := range parts {
+		amt := net.MulNoRound(p.Rate.Decimal()).RoundToMinorUnits(2)
+		sum = sum.Add(amt)
+		res.Lines = append(res.Lines, contracts.TaxLine{
+			Code:            p.Code,
+			Amount:          amt,
+			TaxType:         p.TaxType,
+			Jurisdiction:    p.Jurisdiction,
+			Mechanism:       p.CreditableMechanism,
+			RecoverablePct:  p.RecoverablePct,
+			SalesAccount:    p.SalesAccount,
+			PurchaseAccount: p.PurchaseAccount,
+		})
+		if largest < 0 || amt.Cmp(res.Lines[largest].Amount) > 0 {
+			largest = len(res.Lines) - 1
+		}
+	}
+	if req.Inclusive && largest >= 0 {
+		if diff := req.Amount.Sub(net).Sub(sum); !diff.IsZero() && !res.Lines[largest].Amount.IsZero() {
+			res.Lines[largest].Amount = res.Lines[largest].Amount.Add(diff)
+		}
+	}
+	for i := range res.Lines {
+		SplitRecoverable(&res.Lines[i])
+	}
+	return res, nil
+}
 
-	return contracts.TaxResult{Lines: []contracts.TaxLine{{
-		Code:               code.Code,
-		Amount:             taxAmt,
-		TaxType:            code.TaxType,
-		Jurisdiction:       code.Jurisdiction,
-		Mechanism:          code.CreditableMechanism,
-		RecoverablePct:     code.RecoverablePct,
-		RecoverableAmount:  recoverable,
-		NonRecoverableAmount: nonRecoverable,
-	}}}, nil
+// SplitRecoverable sets a component's recoverable and non-recoverable parts
+// from its amount and recoverable percentage (used again after a user
+// overrides the amount to match a vendor's invoice).
+func SplitRecoverable(l *contracts.TaxLine) {
+	l.RecoverableAmount = l.Amount.MulNoRound(l.RecoverablePct.Decimal()).RoundToMinorUnits(2)
+	l.NonRecoverableAmount = l.Amount.Sub(l.RecoverableAmount)
 }
 
 var _ contracts.TaxCalculator = (*Calculator)(nil)

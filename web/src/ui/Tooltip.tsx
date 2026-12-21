@@ -5,6 +5,8 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent,
+  type KeyboardEventHandler,
   type ReactElement,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,6 +18,7 @@ export interface TooltipProps {
   shortcut?: string;
   placement?: TooltipPlacement;
   tone?: 'default' | 'error';
+  onKeyDown?: KeyboardEventHandler<HTMLSpanElement>;
   children: ReactElement;
 }
 
@@ -38,6 +41,7 @@ export function Tooltip({
   shortcut,
   placement = 'top',
   tone = 'default',
+  onKeyDown,
   children,
 }: TooltipProps) {
   const id = useId();
@@ -134,7 +138,9 @@ export function Tooltip({
         onMouseDown={hide}
         onFocus={showNow}
         onBlur={hide}
-        onKeyDown={(e) => {
+        onKeyDown={(e: KeyboardEvent<HTMLSpanElement>) => {
+          onKeyDown?.(e);
+          if (e.defaultPrevented) return;
           if (e.key === 'Escape') hide();
         }}
       >

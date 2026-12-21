@@ -259,6 +259,7 @@ function EntryDetail({
 }) {
   const { t } = useLang();
   const foreign = d.lines.some((l) => parseFloat(l.rate) !== 1);
+  const taxed = d.lines.some((l) => l.tax_code);
   return (
     <div className="journal-detail-body">
       <table className="report">
@@ -271,6 +272,7 @@ function EntryDetail({
             {foreign && <th className="num">{t('ledger.rate')}</th>}
             {foreign && <th className="num">{t('journal.baseDebit')}</th>}
             {foreign && <th className="num">{t('journal.baseCredit')}</th>}
+            {taxed && <th>{t('doc.tax')}</th>}
           </tr>
         </thead>
         <tbody>
@@ -285,6 +287,7 @@ function EntryDetail({
               {foreign && <td className="num">{parseFloat(l.rate)}</td>}
               {foreign && <td className="num">{amt(l.base_debit)}</td>}
               {foreign && <td className="num">{amt(l.base_credit)}</td>}
+              {taxed && <td>{l.tax_code}</td>}
             </tr>
           ))}
         </tbody>

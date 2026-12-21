@@ -10,6 +10,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"citus/core/currency"
+	currency_store "citus/core/currency/store"
 	"citus/core/engine"
 	glapi "citus/core/gl/api"
 	gl_service "citus/core/gl/service"
@@ -43,7 +45,7 @@ func newRecFixture(t *testing.T) *recFixture {
 	}
 	db := platform.NewDB(pool, platform.DBConfig{})
 	glStore := gl_store.New()
-	eng := engine.New(db, engine.WithGLPoster(gl_service.NewService(glStore)), engine.WithGLReports(glStore))
+	eng := engine.New(db, engine.WithCurrency(currency.NewService(currency_store.New())), engine.WithGLPoster(gl_service.NewService(glStore)), engine.WithGLReports(glStore))
 	return &recFixture{t: t, db: db, cid: platform.CompanyID(adm.CompanyID),
 		bank: bank.NewService(eng), ar: ar.NewService(eng), ap: ap.NewService(eng)}
 }

@@ -43,7 +43,7 @@ var rankNames = map[int]string{
 //	viewer     — read anything (every GET)
 //	accountant — record transactions: journal entries, AR, AP, bank, parties
 //	admin      — configuration and period control: chart of accounts, tax
-//	             codes, periods (status, month/year-end close, opening a
+//	             codes and returns (filing, payment), periods (status, month/year-end close, opening a
 //	             year), fiscal year start, members; and payroll, reads
 //	             included, because pay amounts are confidential
 //
@@ -58,6 +58,10 @@ func requiredRank(method, sub string) int {
 		return rankViewer
 	}
 	switch {
+	case sub == "tax/calculate":
+		// A pure computation (the tax a draft line would carry) that writes
+		// nothing: anyone who may see documents may preview it.
+		return rankViewer
 	case sub == "language":
 		// The UI language is a display preference stored on the company;
 		// any member may switch it.

@@ -28,13 +28,27 @@ type TaxRequest struct {
 	Amount    platform.Money
 	TaxCodeID string // tax code chosen on the document
 	Date      platform.Date
+	// Inclusive says Amount already includes the tax (a bank movement, a
+	// receipt total): the calculator splits it into the net (TaxResult.Net)
+	// and the tax components, which then add up to Amount exactly.
+	Inclusive bool
 }
+
+// TaxError is a tax request the calculator refuses for a reason the user can
+// act on (unknown, inactive or not-yet-effective code); Code is the API code.
+type TaxError struct{ Code, Msg string }
+
+func (e *TaxError) Error() string { return e.Msg }
 
 // TaxResult is the computed tax lines. A tax module returns one or more
 // component tax amounts (e.g. GST 5%, PST, combined HST).
 type TaxResult struct {
-	// Lines are the tax components, each with its own code and amount.
+	// Lines are the tax components, each with its own code and amount. A
+	// group code (e.g. GST + PST in BC) yields one line per component.
 	Lines []TaxLine
+	// Net is the pre-tax amount: the request amount, or for an inclusive
+	// request the amount less the tax.
+	Net platform.Money
 }
 
 // TaxLine is one tax component.
@@ -64,6 +78,12 @@ type TaxLine struct {
 	// NonRecoverableAmount = Amount - RecoverableAmount, posted to the expense
 	// or asset account (tax included cost).
 	NonRecoverableAmount platform.Money
+	// SalesAccount receives this tax when charged on a sale (the authority's
+	// payable: GST/HST collected, PST payable BC, QST payable…).
+	SalesAccount string
+	// PurchaseAccount receives the recoverable part when paid on a purchase
+	// (GST/HST ITC, QST ITR). Empty for a tax with nothing to recover.
+	PurchaseAccount string
 }
 
 // TaxCalculator is implemented by the tax module and used by ar/ap (ADR D8:

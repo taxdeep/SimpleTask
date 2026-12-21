@@ -13,11 +13,11 @@
 | 5 结构 | 一个 C-PANEL（无内边距）包住三段：`<DocumentHeader>` / `<EditGrid>` / `<footer>`（左：备注类字段或提示，右：`<TotalsPanel>`）。 |
 | 6 状态 | `mode: 'edit' \| 'readonly'`。`readonly` 时把所有子控件设为 Read-only（不是 Disabled），表格不显示尾部空行与删除列。本期所有实例都是 `edit`（系统没有查看已过账单据的界面，见 OQ-02）。 |
 | 7 鼠标 | 无自身行为。 |
-| 8 键盘 | `F6` / `Shift+F6` 在 Header ↔ Grid ↔ ActionBar 之间循环移动焦点（UI-KEY-013）。 |
+| 8 键盘 | `F6` / `Shift+F6` 在 Header ↔ Grid ↔ ActionBar 之间循环移动焦点（UI-KEY-013）。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9 焦点 | 页面打开时初始焦点 = 页面文档指定的字段（默认 Header 第一个可编辑字段）。 |
 | 10 校验 | 汇集子区域的错误数给 ActionBar 显示（UI-LAYOUT-073）。 |
 | 11 Loading / Error | 选项数据（科目、往来单位等）首次加载期间：整个 DocumentLayout 显示 C-LOADING 骨架形态；加载失败：C-ERROR（带重试）。提交中：Header 与 Grid 变为 Read-only，ActionBar 主按钮 Loading。 |
-| 12 props | `header: ReactNode`；`grid: ReactNode`；`footerLeft?: ReactNode`；`totals?: ReactNode`；`mode`；`busy?: boolean`。 |
+| 12 props | `header: ReactNode`；`grid: ReactNode`；`footerLeft?: ReactNode`；`totals?: ReactNode`；`mode`；`busy?: boolean`；`onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void`（追加键盘处理）。 |
 | 13 组合 | 放在 Body（或 tabpanel）中且是唯一子元素。 |
 | 14 现有实现 | 替换 `.card.entry-card` / `.entry-doc` 结构。 |
 | 15 验收 | ①任何行数下 Header 与 Footer 位置不动，只有 Grid 内部滚动；②视口高 600px 时 Grid 至少显示 3 行；③`busy` 时不可编辑。 |
@@ -33,11 +33,11 @@
 | 5 结构 | `<div class="doc-header" role="group" aria-label>` → 多个 `<Field layout="top">`。字段顺序固定为（存在的才出现）：**单据号 → 往来单位 → 单据日期 → 到期日 → 币种 → 汇率 → 参考 / 摘要**。页面文档可声明例外。 |
 | 6 状态 | `readOnly`：所有字段 Read-only。 |
 | 7 鼠标 | 无。 |
-| 8 键盘 | Tab 顺序 = DOM 顺序。最后一个字段按 `Tab` → 焦点进入明细表格第 1 行第 1 个可编辑单元格（自然 Tab 序即可实现）。任一字段按 `Enter` → 移到下一个字段（等同 Tab；最后一个字段进入表格）。菜单打开的 ComboBox / Select 中 `Enter` 先用于选中。 |
+| 8 键盘 | Tab 顺序 = DOM 顺序。最后一个字段按 `Tab` → 焦点进入明细表格第 1 行第 1 个可编辑单元格（自然 Tab 序即可实现）。任一字段按 `Enter` → 移到下一个字段（等同 Tab；最后一个字段进入表格）。菜单打开的 ComboBox / Select 中 `Enter` 先用于选中。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9 焦点 | 见 8。 |
 | 10 校验 | 字段错误：控件 Invalid + Tooltip 文案（C-FIELD `layout="top"` 规则），并计入 ActionBar 错误摘要。 |
 | 11 Loading / Error | 由 C-DOCLAYOUT 统一处理。 |
-| 12 props | `children: Field[]`；`readOnly?`；`ariaLabel`。 |
+| 12 props | `children: Field[]`；`readOnly?`；`ariaLabel`；`onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void`（追加键盘处理）。 |
 | 13 组合 | 只作为 C-DOCLAYOUT 的 `header`。 |
 | 14 现有实现 | 替换 `.entry-head` + `.fld`。 |
 | 15 验收 | ①Enter 逐字段前进并最终进入表格；②出现字段错误时高度不变；③换行结果与页面文档一致。 |
@@ -73,11 +73,11 @@
 | 5 结构 | `<div role="toolbar" aria-label>` → `left` 插槽 → `hint` 区（`flex: 1`，文字居左，单行省略）→ `right` 插槽。 |
 | 6 状态 | 由内部按钮体现。 |
 | 7 鼠标 | — |
-| 8 键盘 | 内部按钮按 DOM 顺序进入 Tab 序列（左组 → 右组）。页面快捷键见 07。 |
+| 8 键盘 | 内部按钮按 DOM 顺序进入 Tab 序列（左组 → 右组）。页面快捷键见 07。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9 焦点 | `F6` 到达 ActionBar 时聚焦主按钮。 |
 | 10 校验 | `hint` 区按 UI-LAYOUT-073 显示错误摘要。 |
 | 11 Loading / Error | 提交中：主按钮 `loading`，其余按钮 Disabled（`disabledReason = t('ui.action.busy')`）。 |
-| 12 props | `left?: ReactNode`；`right: ReactNode`；`hint?: { tone: 'error' \| 'warning' \| 'muted'; text: string }`。 |
+| 12 props | `left?: ReactNode`；`right: ReactNode`；`hint?: { tone: 'error' \| 'warning' \| 'muted'; text: string }`；`onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void`（追加键盘处理）。 |
 | 13 组合 | 按钮集合与顺序 MUST 用 07 的标准定义（`ui/actions.ts` 导出的构造函数），页面不得手写顺序。 |
 | 14 现有实现 | 替换 `.entry-actions`。 |
 | 15 验收 | ①按钮顺序符合 UI-BUTTON-030；②提交中不可重复提交；③任何状态下按钮位置不变。 |

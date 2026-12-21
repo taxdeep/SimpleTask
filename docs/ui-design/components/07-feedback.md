@@ -29,11 +29,11 @@
 | 5 结构 | `<div role="alert">`（`error`）或 `role="status"`（其他）→ 图标（`XCircle` / `AlertTriangle` / `Info`）→ 文字 → 可选动作（`link` 按钮，最多 1 个）→ 可选 `X`。 |
 | 6 状态 | tone：`error` / `warning` / `info`（色值 UI-COLOR-032 / 031 / 034）。 |
 | 7 鼠标 | 点 `X` 关闭（`dismissible` 时）。 |
-| 8 键盘 | `X` 可 Tab 聚焦。出现时不抢焦点（焦点按 UI-KEY-031 移到第一个错误字段，而不是 MessageBar）。 |
+| 8 键盘 | `X` 可 Tab 聚焦。出现时不抢焦点（焦点按 UI-KEY-031 移到第一个错误字段，而不是 MessageBar）。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9 焦点 | 见 8。 |
 | 10 校验 | — |
 | 11 Loading / Error | — |
-| 12 props | `tone`；`children`（文字）；`action?: { label, onClick }`；`dismissible?: boolean`（`error` 默认 `true`，其余默认 `false`）；`onDismiss?`。 |
+| 12 props | `tone`；`children`（文字）；`action?: { label, onClick }`；`dismissible?: boolean`（`error` 默认 `true`，其余默认 `false`）；`onDismiss?`；`onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void`（追加键盘处理）。 |
 | 13 组合 | 位置与数量规则见 UI-LAYOUT-050～053。后端错误文案沿用 `lib/api.ts` 已有的错误码 → 文案映射，MUST NOT 把原始英文异常或 `String(e)` 直接显示给用户；未映射的错误显示 `ui.error.generic`（「操作失败，请重试。」）并附后端 `message`（若有）。 |
 | 14 现有实现 | 替换各页位置不一的 `.error` 块。 |
 | 15 验收 | ①所有页面错误出现在同一位置；②出现时 Body 滚动位置不变；③再次提交时旧错误先清除。 |
@@ -82,9 +82,9 @@
 | 5 结构 | `<div role="alert">` → 图标 + 主文字（`ui.error.load`：「无法加载数据」）→ 次文字（映射后的错误文案）→ `secondary` 按钮「重试」（`ui.action.retry`）。 |
 | 6 状态 | 重试中：按钮 Loading。 |
 | 7 鼠标 | 点重试重新请求。 |
-| 8 键盘 | 重试按钮可聚焦；出现时不抢焦点。 |
+| 8 键盘 | 重试按钮可聚焦；出现时不抢焦点。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9～11 | — |
-| 12 props | `message?: string`；`onRetry: () => void`；`retrying?: boolean`；`inline?: boolean`。 |
-| 13 组合 | 403（无权限）情形：主文字改为 `ui.error.forbidden`（「没有权限查看此内容」），不显示重试按钮。401 由 `App.tsx` 现有逻辑回到登录页，保持。 |
+| 12 props | `message?: string`；`onRetry: () => void`；`retrying?: boolean`；`inline?: boolean`；`forbidden?: boolean`（403 无权限，默认 `false`）；`onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void`（追加键盘处理）。 |
+| 13 组合 | `forbidden` 为 `true`（403 无权限）情形：主文字改为 `ui.error.forbidden`（「没有权限查看此内容」），不显示重试按钮。401 由 `App.tsx` 现有逻辑回到登录页，保持。 |
 | 14 现有实现 | 现有页面多为 `.catch(() => {})` 静默吞掉或 `setError(String(e))`。迁移时：**主数据区**的加载失败 MUST 显示 C-ERROR；辅助数据（如下拉选项）加载失败 → 对应选择器显示错误行（C-COMBOBOX 项 11）。 |
 | 15 验收 | ①断网刷新页面：每个数据区显示 C-ERROR 与重试；②重试成功后恢复正常；③403 不显示重试。 |

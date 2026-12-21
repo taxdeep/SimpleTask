@@ -69,11 +69,11 @@
 | 5 结构 | 触发器（C-BUTTON `secondary` + `ChevronDown`，或 C-ICONBUTTON `MoreHorizontal`）→ Portal 菜单 `role="menu"` → 项 `role="menuitem"`（可选前置图标 + 文字 + 右侧快捷键提示 `--text-xs` `--color-text-muted`）→ 分隔线（1px `--color-border`，上下 `--space-1`）。单选项用 `role="menuitemradio"`，选中项前置 `Check` 图标。 |
 | 6 状态 | 项：Default；Hover / 键盘高亮 `--color-primary-soft`；Disabled `--color-text-disabled`；危险项文字 `--color-error`。 |
 | 7 鼠标 | 点击触发器开 / 关；点击项执行并关闭；点击菜单外关闭。 |
-| 8 键盘 | 触发器聚焦时 `Enter` / `Space` / `↓` 打开并高亮第一项；`↑` `↓` 移动（跳过 Disabled，首尾循环）；`Home` / `End` 到首 / 尾；`Enter` / `Space` 执行；`Esc` 关闭；`Tab` 关闭并继续正常 Tab；输入字母跳到首个以该字母开头的项。 |
+| 8 键盘 | 触发器聚焦时 `Enter` / `Space` / `↓` 打开并高亮第一项；`↑` `↓` 移动（跳过 Disabled，首尾循环）；`Home` / `End` 到首 / 尾；`Enter` / `Space` 执行；`Esc` 关闭；`Tab` 关闭并继续正常 Tab；输入字母跳到首个以该字母开头的项。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9 焦点 | 打开时焦点进入菜单（`aria-activedescendant` 方式，DOM 焦点留在菜单容器）；关闭后焦点回到触发器。 |
 | 10 校验 | 无。 |
 | 11 Loading / Error | 无。 |
-| 12 props | `trigger: ReactElement`；`items: Array<{ id; label; icon?; shortcut?; danger?; disabled?; disabledReason?; checked?; onSelect } \| 'separator'>`；`align: 'start' \| 'end'`（默认 `start`）。 |
+| 12 props | `trigger: ReactElement`；`items: Array<{ id; label; icon?; shortcut?; danger?; disabled?; disabledReason?; checked?; onSelect } \| 'separator'>`；`align: 'start' \| 'end'`（默认 `start`）；`onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void`（追加键盘处理）。 |
 | 13 组合 | 菜单内所有项都 Disabled 或 `items` 为空时，触发器 MUST NOT 渲染（没有可用的更多操作就不显示「更多」）。 |
 | 14 现有实现 | 无，新增。定位逻辑复用 Combobox 的 `place()`。 |
 | 15 验收 | ①全键盘可操作；②关闭后焦点回触发器；③贴近视口底部时向上翻转；④空菜单不渲染触发器。 |
@@ -89,11 +89,11 @@
 | 5 结构 | `role="radiogroup"` → 多个 `role="radio"` 按钮。 |
 | 6 状态 | 未选：背景 `--color-surface`、文字 `--color-text-secondary`；Hover：背景 `--color-hover`；选中：背景 `--color-primary-soft`、文字 `--color-primary`、字重 600；Disabled：UI-STATE-009。 |
 | 7 鼠标 | 点击某段即选中。 |
-| 8 键盘 | 整组占一个 Tab 位（焦点在选中段）；`←` `→` 切换并立即生效。 |
+| 8 键盘 | 整组占一个 Tab 位（焦点在选中段）；`←` `→` 切换并立即生效。调用方可通过 `onKeyDown` 追加键盘处理（见项 12）。 |
 | 9 焦点 | 焦点环画在当前段上。 |
 | 10 校验 | 无。 |
 | 11 Loading / Error | 无。 |
-| 12 props | `value`；`onChange`；`options: Array<{ value; label; disabled? }>`；`ariaLabel`。 |
+| 12 props | `value`；`onChange`；`options: Array<{ value; label; disabled? }>`；`ariaLabel`；`onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void`（追加键盘处理）。 |
 | 13 组合 | 只出现在 TopBar 与 Toolbar。 |
 | 14 现有实现 | 替换 `.lang-switch`、Home / Company 页的 `.scope-tabs`。 |
 | 15 验收 | ①方向键可切换；②选中段样式正确；③切换不引起宽度变化（各段宽度由内容决定且选中态字重变化不改变宽度：用 `::after` 隐藏的粗体副本占位）。 |

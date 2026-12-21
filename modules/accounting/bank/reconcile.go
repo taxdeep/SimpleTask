@@ -451,6 +451,15 @@ func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id
 		return Reconciliation{}, fmt.Errorf("bank: reconciliation version: %w", err)
 	}
 	keySuffix := fmt.Sprintf("%s:v%d", id, version)
+	// Adjustments are in the account currency; their base uses the
+	// statement-date rate (1 for a base-currency account).
+	var rate platform.Money
+	if !r.ServiceCharge.IsZero() || !r.InterestEarned.IsZero() {
+		var err error
+		if rate, err = s.rate(ctx, tx, currency, platform.Date(r.StatementDate)); err != nil {
+			return Reconciliation{}, recFail("adjustment_post_failed", "%v", err)
+		}
+	}
 	var svcEntryID, interestEntryID string
 	// Service charge: bank already deducted it, so debit the expense and credit
 	// the bank asset to bring the books in line with the statement.
@@ -461,10 +470,10 @@ func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id
 			EntryDate:      platform.Date(r.StatementDate),
 			EntryType:      glapi.EntryNormal,
 			Memo:           "Bank service charge (reconciliation " + r.StatementDate + ")",
-			Lines: []glapi.Line{
-				{AccountCode: r.ServiceChargeAccount, Debit: r.ServiceCharge, BaseDebit: r.ServiceCharge, Currency: currency, Rate: platform.NewMoneyFromInt(1)},
-				{AccountCode: bankCode, Credit: r.ServiceCharge, BaseCredit: r.ServiceCharge, Currency: currency, Rate: platform.NewMoneyFromInt(1)},
-			},
+			Lines: balanced([]glapi.Line{
+				fxLine(r.ServiceChargeAccount, r.ServiceCharge, rate, true, currency, ""),
+				fxLine(bankCode, r.ServiceCharge, rate, false, currency, ""),
+			}),
 		})
 		if err != nil {
 			return Reconciliation{}, recFail("adjustment_post_failed", "cannot post the service charge: %v", err)
@@ -480,10 +489,10 @@ func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id
 			EntryDate:      platform.Date(r.StatementDate),
 			EntryType:      glapi.EntryNormal,
 			Memo:           "Bank interest earned (reconciliation " + r.StatementDate + ")",
-			Lines: []glapi.Line{
-				{AccountCode: bankCode, Debit: r.InterestEarned, BaseDebit: r.InterestEarned, Currency: currency, Rate: platform.NewMoneyFromInt(1)},
-				{AccountCode: r.InterestAccount, Credit: r.InterestEarned, BaseCredit: r.InterestEarned, Currency: currency, Rate: platform.NewMoneyFromInt(1)},
-			},
+			Lines: balanced([]glapi.Line{
+				fxLine(r.InterestAccount, r.InterestEarned, rate, false, currency, ""),
+				fxLine(bankCode, r.InterestEarned, rate, true, currency, ""),
+			}),
 		})
 		if err != nil {
 			return Reconciliation{}, recFail("adjustment_post_failed", "cannot post the interest: %v", err)

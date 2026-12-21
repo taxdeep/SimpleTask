@@ -12,6 +12,7 @@ import { rank } from '../lib/search';
 import Combobox from '../components/Combobox';
 import ListFilter, { useListFilter } from '../components/ListFilter';
 import LineGrid, { fmtAmount, parseAmount } from '../components/LineGrid';
+import DocTax, { lineAmount, type TaxOverrides } from '../components/DocTax';
 import AllocationPanel, { type OpenDoc } from '../components/AllocationPanel';
 import { AllocStatusBadge, DocStatusBadge } from '../components/StatusBadge';
 import { fmtUnits, toUnits } from '../lib/money';
@@ -26,8 +27,8 @@ interface DraftLine {
   tax: string;
 }
 let nextId = 1;
-function mkLine(): DraftLine {
-  return { id: nextId++, account: '6000', description: '', qty: '1', unit_price: '', tax: '' };
+function mkLine(tax = ''): DraftLine {
+  return { id: nextId++, account: '6000', description: '', qty: '1', unit_price: '', tax };
 }
 
 /** Excel-style AP entry screen (QuickBooks/Sage-like dense bill grid). */
@@ -41,6 +42,11 @@ export default function ApPage(_props: { userId?: string }) {
   const [payments, setPayments] = useState<PaymentListItem[]>([]);
   const [vendors, setVendors] = useState<Party[]>([]);
   const [vendorId, setVendorId] = useState('');
+  // The document total with tax, from the tax preview.
+  const [gross, setGross] = useState('0');
+  // The vendor invoice's tax amounts, where they differ from the computed.
+  const [overrides, setOverrides] = useState<TaxOverrides>({});
+
   const [billNo, setBillNo] = useState('');
   const [billDate, setBillDate] = useState(() => todayStr());
   const [dueDate, setDueDate] = useState(() => addMonths(todayStr(), 1));
@@ -107,8 +113,19 @@ export default function ApPage(_props: { userId?: string }) {
     setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   }
 
+  // New lines start with the party's default tax code.
+  const defaultTax = vendors.find((p) => p.id === vendorId)?.default_tax_code ?? '';
+  const taxLines = useMemo(() => lines.map((l) => ({ amount: lineAmount(l.qty, l.unit_price), tax_code: l.tax })), [lines]);
+
+  /** Pick the party; untaxed lines take its default tax code. */
+  function pickParty(id: string) {
+    setVendorId(id);
+    const tax = vendors.find((p) => p.id === id)?.default_tax_code;
+    if (tax) setLines((ls) => ls.map((l) => (l.tax ? l : { ...l, tax })));
+  }
+
   function addLine() {
-    setLines((ls) => [...ls, mkLine()]);
+    setLines((ls) => [...ls, mkLine(defaultTax)]);
   }
 
   /**
@@ -169,6 +186,7 @@ export default function ApPage(_props: { userId?: string }) {
           unit_price: l.unit_price || '0',
           tax_code_id: l.tax || undefined,
         })),
+        tax_overrides: Object.entries(overrides).map(([code, amount]) => ({ code, amount })),
       });
       setOkMsg(`账单 ${res.BillNo} 已过账 · 合计 ${res.Total} · GL ${res.GLEntryID.slice(0, 8)}…`);
       setLastBillID(res.ID);
@@ -176,7 +194,8 @@ export default function ApPage(_props: { userId?: string }) {
       setPayAmount(res.Total);
       setPayNo(`PAY-${res.BillNo}`);
       setBillNo('');
-      setLines([mkLine()]);
+      setLines([mkLine(defaultTax)]);
+      setOverrides({});
       reloadDocs();
     } catch (e) {
       setError(e instanceof Error ? e.message : '过账失败');
@@ -225,7 +244,7 @@ export default function ApPage(_props: { userId?: string }) {
             </div>
             <div className="fld grow">
               <span>{t('party.vendor')}</span>
-              <Combobox value={vendorId} onChange={setVendorId} options={vendorsOpts} emptyLabel={t('party.select')} placeholder={t('search.typeParty')} noMatchText={t('search.noMatch')} />
+              <Combobox value={vendorId} onChange={pickParty} options={vendorsOpts} emptyLabel={t('party.select')} placeholder={t('search.typeParty')} noMatchText={t('search.noMatch')} />
             </div>
             <div className="fld">
               <span>{t('ap.billDate')}</span>
@@ -304,12 +323,14 @@ export default function ApPage(_props: { userId?: string }) {
             }}
           />
 
+          <DocTax companyID={companyID} date={billDate} currency={currency} lines={taxLines} overrides={overrides} onOverrides={setOverrides} onTotal={setGross} />
+
           <div className="entry-actions">
             <button className="ghost" onClick={addLine}>+ {t('ledger.addLine')}</button>
             <span className="muted small">可从 Excel 直接粘贴多行 · 拖单元格右下角小方块向下可批量填充</span>
             <div className="totals">
-              <span className="lbl">{t('doc.total')}</span>
-              <b>{fmtAmount(total)} {currency}</b>
+              <span className="lbl">{t('doc.grandTotal')}</span>
+              <b>{fmtUnits(toUnits(gross))} {currency}</b>
             </div>
             <button className="primary" onClick={handleBill} disabled={busy}>
               {busy ? '过账中…' : t('ap.postBill')}

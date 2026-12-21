@@ -259,6 +259,8 @@ export interface Party {
   currency: string;
   is_active: boolean;
   notes: string;
+  /** Tax code new document lines start with ("" = none). */
+  default_tax_code?: string;
 }
 
 /** Wire input for creating/editing a party. */
@@ -271,6 +273,7 @@ export interface PartyInput {
   tax_reg_no: string;
   currency: string;
   notes: string;
+  default_tax_code?: string;
 }
 
 // ── Bank ──────────────────────────────────────────────────────────────────────
@@ -361,6 +364,7 @@ export interface BankTransaction {
   amount: string;
   status: string;
   gl_entry_id: string;
+  tax_code?: string;
 }
 
 // ── Chart of accounts ──────────────────────────────────────────────────────────

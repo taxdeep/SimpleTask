@@ -33,6 +33,8 @@ func TestRequiredRank(t *testing.T) {
 		{http.MethodPost, "gl/accounts", rankAdmin},
 		{http.MethodPut, "gl/accounts/4000", rankAdmin},
 		{http.MethodPost, "tax/codes", rankAdmin},
+		{http.MethodPost, "tax/returns", rankAdmin},
+		{http.MethodPost, "tax/calculate", rankViewer},
 		{http.MethodPost, "taxonomy", rankAccountant}, // segment boundary, not a "tax" prefix
 
 		// Payroll is confidential: even reads need admin.

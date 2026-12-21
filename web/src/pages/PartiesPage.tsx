@@ -4,6 +4,7 @@ import {
   createParty,
   deleteParty,
   listParties,
+  listTaxCodes,
   updateParty,
 } from '../lib/api';
 import { useLang } from '../lib/i18n';
@@ -12,12 +13,14 @@ import { currencyOptions, normCurrency } from '../lib/currencies';
 import Combobox from '../components/Combobox';
 import ListFilter, { useListFilter } from '../components/ListFilter';
 import type { Party, PartyInput } from '../lib/types';
+import type { TaxCode } from '../lib/api';
+import { taxOptions } from '../lib/partyLabel';
 
 type Kind = 'customer' | 'vendor';
 
 const emptyForm: PartyInput = {
   type: 'customer', name: '', email: '', phone: '', address: '',
-  tax_reg_no: '', currency: 'CAD', notes: '',
+  tax_reg_no: '', currency: 'CAD', notes: '', default_tax_code: '',
 };
 
 export default function PartiesPage({ kind }: { kind: Kind }) {
@@ -26,6 +29,11 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   const [parties, setParties] = useState<Party[]>([]);
   const [form, setForm] = useState<PartyInput>(emptyForm);
   const [editingId, setEditingId] = useState('');
+  const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
+  const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
+  useEffect(() => {
+    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
+  }, [companyID]);
   const [q, setQ, listRef] = useListFilter<HTMLElement>();
   const shownParties = useMemo(() => rank(parties, q, (p) => [p.name, p.email, p.phone, p.tax_reg_no, p.address, p.notes]), [parties, q]);
   const [error, setError] = useState('');
@@ -80,7 +88,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
     setForm({
       type: p.type, name: p.name, email: p.email, phone: p.phone,
       address: p.address, tax_reg_no: p.tax_reg_no, currency: p.currency,
-      notes: p.notes,
+      notes: p.notes, default_tax_code: p.default_tax_code ?? '',
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -134,6 +142,10 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
               <label className="grow">
                 {t('party.taxNo')}
                 <input value={form.tax_reg_no} onChange={set('tax_reg_no')} />
+              </label>
+              <label>
+                {t('party.defaultTax')}
+                <Combobox value={form.default_tax_code ?? ''} onChange={(v) => setForm((f) => ({ ...f, default_tax_code: v }))} options={taxOpts} emptyLabel={t('doc.noTax')} placeholder={t('doc.noTax')} noMatchText={t('search.noMatch')} />
               </label>
               <label className="grow">
                 {t('party.address')}

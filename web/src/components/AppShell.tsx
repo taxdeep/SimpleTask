@@ -46,6 +46,7 @@ export default function AppShell({
     { to: `${base}/chart`, key: 'nav.chart', icon: '📊', show: !!companyID },
     { to: `${base}/reports`, key: 'nav.reports', icon: '📈', show: !!companyID },
     { to: `${base}/periods`, key: 'nav.periods', icon: '🗓️', show: !!companyID },
+    { to: `${base}/tax`, key: 'nav.tax', icon: '🧮', show: !!companyID },
     { to: `${base}/members`, key: 'nav.members', icon: '👥', show: !!companyID },
     { to: `${base}/profile`, key: 'nav.profile', icon: '🏢', show: !!companyID },
     { to: '/admin', key: 'nav.admin', icon: '⚙️', show: !!isSysadmin },

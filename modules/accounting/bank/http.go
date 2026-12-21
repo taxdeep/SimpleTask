@@ -10,6 +10,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"citus/core/contracts"
+	gl_domain "citus/core/gl/domain"
 	"citus/core/platform"
 )
 
@@ -257,6 +259,7 @@ type txJSON struct {
 	Description    string `json:"description"`
 	Amount         string `json:"amount"`          // signed: + deposit, - withdrawal
 	CounterAccount string `json:"counter_account"` // optional GL code for other side
+	TaxCode        string `json:"tax_code"`        // optional; the amount includes the tax
 	IdemKey        string `json:"idempotency_key"`
 }
 
@@ -282,13 +285,22 @@ func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
 		out, e = s.svc.PostTransaction(req.Context(), tx, TransactionInput{
 			AccountID: body.AccountID, Date: platform.Date(body.Date),
 			Description: body.Description, Amount: amt,
-			CounterAccount: body.CounterAccount, IdemKey: body.IdemKey,
+			CounterAccount: body.CounterAccount, TaxCode: body.TaxCode, IdemKey: body.IdemKey,
 		})
 		return e
 	})
 	if err != nil {
+		code := "bank.post_failed"
+		var te *contracts.TaxError
+		var ie *gl_domain.InputError
+		switch {
+		case errors.As(err, &te):
+			code = te.Code
+		case errors.As(err, &ie):
+			code = ie.Code
+		}
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
-			"code": "bank.post_failed", "message": err.Error(),
+			"code": code, "message": err.Error(),
 		})
 		return
 	}

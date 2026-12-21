@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from 'react';
+import { useRef, type KeyboardEvent, type KeyboardEventHandler } from 'react';
 
 export interface SegmentOption {
   value: string;
@@ -11,6 +11,7 @@ export interface SegmentedProps {
   onChange: (value: string) => void;
   options: SegmentOption[];
   ariaLabel: string;
+  onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
 }
 
 /**
@@ -19,7 +20,7 @@ export interface SegmentedProps {
  * Each segment carries a hidden bold "ghost" of its label so the 600 weight
  * of the selected state cannot change the group's width (item 15 ③).
  */
-export function Segmented({ value, onChange, options, ariaLabel }: SegmentedProps) {
+export function Segmented({ value, onChange, options, ariaLabel, onKeyDown }: SegmentedProps) {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
   const selectedIndex = options.findIndex((option) => option.value === value);
   // Keep exactly one tab stop: the selected segment, or the first enabled one
@@ -37,6 +38,8 @@ export function Segmented({ value, onChange, options, ariaLabel }: SegmentedProp
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented) return;
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
     const delta = e.key === 'ArrowRight' ? 1 : -1;

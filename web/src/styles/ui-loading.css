@@ -1,0 +1,86 @@
+/* C-LOADING · components/07 item 4～6, UI-CMP-LOADING-001～004 */
+
+.ui-loading-center,
+.ui-loading-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-base);
+}
+
+.ui-loading-center {
+  width: 100%;
+  min-height: 100%;
+}
+
+.ui-loading-center svg,
+.ui-loading-inline svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: 0 0 auto;
+}
+
+.ui-loading-inline {
+  font-size: var(--text-sm);
+}
+
+/* Overlay strip: the region below stays visible and scrollable. */
+.ui-loading-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--z-popover);
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ui-loading-bar-track {
+  display: block;
+  width: 30%;
+  height: 100%;
+  background: var(--color-primary);
+  animation: ui-loading-bar-slide 1.2s linear infinite;
+}
+
+@keyframes ui-loading-bar-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(334%); }
+}
+
+/* Skeleton table: real header + 8 rows, no shimmer animation. */
+.ui-loading-skeleton {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.ui-loading-skeleton th,
+.ui-loading-skeleton td {
+  height: var(--row-h);
+  padding: 0 var(--cell-px);
+  border-bottom: var(--border-width) solid var(--color-border);
+  text-align: left;
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-secondary);
+}
+
+.ui-loading-skeleton th {
+  font-weight: var(--font-weight-semibold);
+}
+
+.ui-loading-skeleton-bar {
+  display: block;
+  width: 60%;
+  height: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--n-200);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-loading-bar-track { animation: none; }
+}

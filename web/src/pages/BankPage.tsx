@@ -5,6 +5,7 @@ import {
   listBankAccounts,
   listBankTransactions,
   postBankTransaction,
+  listTaxCodes,
   trialBalance,
 } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
@@ -14,7 +15,8 @@ import type { BalanceRow, BankAccount, BankTransaction } from '../lib/types';
 import LineGrid, { parseAmount } from '../components/LineGrid';
 import Combobox from '../components/Combobox';
 import { currencyOptions, normCurrency } from '../lib/currencies';
-import { accountOptions } from '../lib/partyLabel';
+import { accountOptions, taxOptions } from '../lib/partyLabel';
+import type { TaxCode } from '../lib/api';
 
 /** One editable bank transaction line (Excel-style batch entry). */
 interface DraftTx {
@@ -24,10 +26,12 @@ interface DraftTx {
   dir: 'in' | 'out';
   amount: string;
   counter: string;
+  /** Tax code; the amount then includes the tax. */
+  tax: string;
 }
 let nextTxId = 1;
 function mkTx(date: string): DraftTx {
-  return { id: nextTxId++, date, desc: '', dir: 'in', amount: '', counter: '' };
+  return { id: nextTxId++, date, desc: '', dir: 'in', amount: '', counter: '', tax: '' };
 }
 
 /** Bank page with an Excel-style transaction grid (QuickBooks/Sage-like). */
@@ -42,6 +46,8 @@ export default function BankPage() {
   const [selectedId, setSelectedId] = useState(wantedId);
   const [txs, setTxs] = useState<BankTransaction[]>([]);
   const [glAccounts, setGlAccounts] = useState<BalanceRow[]>([]);
+  const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
+  const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
 
   // new account form
   const [accName, setAccName] = useState('');
@@ -82,6 +88,10 @@ export default function BankPage() {
   useEffect(() => {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyID]);
+
+  useEffect(() => {
+    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
   }, [companyID]);
 
   // Chart of accounts, for the counter-account picker.
@@ -154,6 +164,7 @@ export default function BankPage() {
           target.amount = rowVals[3].trim();
         }
         if (rowVals[4] !== undefined) target.counter = rowVals[4].trim();
+        if (rowVals[5] !== undefined) target.tax = rowVals[5].trim();
       });
       return next;
     });
@@ -172,6 +183,7 @@ export default function BankPage() {
         else if (col === 2) next[i] = { ...l, dir: 'in' as const, amount: value };
         else if (col === 3) next[i] = { ...l, dir: 'out' as const, amount: value };
         else if (col === 4) next[i] = { ...l, counter: value };
+        else if (col === 5) next[i] = { ...l, tax: value };
       }
       return next;
     });
@@ -198,6 +210,7 @@ export default function BankPage() {
           description: l.desc,
           amount: signed,
           counter_account: l.counter,
+          tax_code: l.tax || undefined,
           idempotency_key: `bank:web:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
         });
         done++;
@@ -316,12 +329,20 @@ export default function BankPage() {
                     <Combobox className="cell" arrowOpens={false} value={l.counter} onChange={(v) => updateTx(l.id, { counter: v })} options={counterOptions} noMatchText={t('search.noMatch')} placeholder={t('search.typeAcct')} />
                   ),
                 },
+                {
+                  title: t('bank.taxCode'),
+                  width: 150,
+                  get: (l) => l.tax,
+                  render: (l) => (
+                    <Combobox className="cell" arrowOpens={false} value={l.tax} onChange={(v) => updateTx(l.id, { tax: v })} options={taxOpts} noMatchText={t('search.noMatch')} emptyLabel={t('doc.noTax')} placeholder={t('doc.noTax')} />
+                  ),
+                },
               ]}
             />
 
             <div className="entry-actions">
               <button className="ghost" type="button" onClick={addTx}>+ {t('doc.addLine')}</button>
-              <span className="muted small">可从 Excel 直接粘贴多行 · 拖右下角小方块向下批量填充</span>
+              <span className="muted small">可从 Excel 直接粘贴多行 · 拖右下角小方块向下批量填充 · {t('bank.taxHint')}</span>
               <div className="totals">
                 <span className="lbl">{t('bank.deposit')}</span>
                 <b>{txLines.filter((l) => l.dir === 'in').reduce((s, l) => s + parseAmount(l.amount), 0).toFixed(2)}</b>
@@ -340,18 +361,20 @@ export default function BankPage() {
                 <th>{t('bank.date')}</th>
                 <th>{t('bank.desc')}</th>
                 <th className="num">{t('bank.amount')}</th>
+                <th>{t('doc.tax')}</th>
                 <th>{t('doc.status')}</th>
               </tr>
             </thead>
             <tbody>
               {txs.length === 0 && (
-                <tr><td colSpan={4} className="muted">{t('bank.noTx')}</td></tr>
+                <tr><td colSpan={5} className="muted">{t('bank.noTx')}</td></tr>
               )}
               {txs.map((tx) => (
                 <tr key={tx.id}>
                   <td>{tx.date}</td>
                   <td>{tx.description}</td>
                   <td className={`num ${parseFloat(tx.amount) < 0 ? 'neg' : 'pos'}`}>{tx.amount}</td>
+                  <td>{tx.tax_code || ''}</td>
                   <td>{tx.status}</td>
                 </tr>
               ))}

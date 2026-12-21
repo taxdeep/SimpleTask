@@ -1,0 +1,28 @@
+/* C-FILTERBAR · components/04. Standard toolbar content. */
+
+.ui-filterbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  height: var(--toolbar-h);
+  padding: 0 var(--page-pad);
+}
+
+.ui-filterbar-left,
+.ui-filterbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ui-filterbar-spacer {
+  flex: 1 1 auto;
+}
+
+.ui-filterbar-count {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}

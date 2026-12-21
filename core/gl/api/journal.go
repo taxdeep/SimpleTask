@@ -47,6 +47,7 @@ type JournalLine struct {
 	Rate        platform.Money `json:"rate"`
 	BaseDebit   platform.Money `json:"base_debit"`
 	BaseCredit  platform.Money `json:"base_credit"`
+	TaxCode     string         `json:"tax_code"`
 }
 
 // JournalEntryDetail is an entry with its lines.

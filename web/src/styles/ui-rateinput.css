@@ -1,0 +1,83 @@
+/* C-RATE · ExchangeRateInput — shared control appearance, sm width, right
+   aligned with tabular numerals (components/03 C-RATE item 4, UI-FONT-002),
+   plus the direction note shown outside a grid (item 5, UI-ACC-012). */
+
+.ui-rateinput-host {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.ui-rateinput {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 var(--control-px);
+  font-family: inherit;
+  font-size: var(--text-base);
+  line-height: 20px;
+  font-variant-numeric: var(--font-numeric);
+  text-align: right;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-none);
+  outline: none;
+}
+
+.ui-rateinput:hover:not(.is-disabled):not(.is-readonly):not(.is-calculated) {
+  border-color: var(--n-400);
+}
+
+.ui-rateinput.is-readonly {
+  background: var(--color-surface-alt);
+}
+
+/* Calculated (UI-STATE-003): read-only with the calculated background. */
+.ui-rateinput.is-calculated {
+  background: var(--color-surface-calc);
+  color: var(--color-text);
+}
+
+.ui-rateinput.is-disabled {
+  background: var(--color-surface-alt);
+  color: var(--color-text-disabled);
+  border-color: var(--color-border);
+  cursor: not-allowed;
+}
+
+.ui-rateinput.is-invalid {
+  background: var(--color-error-bg);
+  border-color: var(--color-error-solid);
+}
+
+.ui-rateinput:focus {
+  outline: var(--focus-width) solid var(--color-focus-ring);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+.ui-rateinput.is-invalid:focus {
+  outline-color: var(--color-error-solid);
+}
+
+/* Grid cell editor — no border/radius/background (05 Data-Grid §B.6). */
+.ui-rateinput.is-grid {
+  height: 100%;
+  padding-left: var(--cell-px);
+  padding-right: var(--cell-px);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.ui-rateinput.is-grid:focus {
+  outline: none;
+}
+
+.ui-rateinput-direction {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}

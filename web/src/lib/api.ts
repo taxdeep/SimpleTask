@@ -129,6 +129,9 @@ function friendlyError(body: Partial<ApiError>): string {
       const pr = /^payroll\.(\w+\.\w+)$/.exec(body.code ?? '')?.[1];
       const pmsg = pr ? PAYROLL_ERRORS[pr] : undefined;
       if (pmsg) return `${zh ? pmsg[0] : pmsg[1]}${body.message ? ` (${body.message})` : ''}`;
+      const tx = /^tax\.(\w+)$/.exec(body.code ?? '')?.[1];
+      const tmsg = tx ? TAX_ERRORS[tx] : undefined;
+      if (tmsg) return `${zh ? tmsg[0] : tmsg[1]}${body.message ? ` (${body.message})` : ''}`;
       const recon = /^bank\.recon\.(\w+)$/.exec(body.code ?? '')?.[1];
       const rmsg = recon ? RECON_ERRORS[recon] : undefined;
       if (rmsg) return `${zh ? rmsg[0] : rmsg[1]}${body.message ? ` (${body.message})` : ''}`;
@@ -188,6 +191,34 @@ const PAYROLL_ERRORS: Record<string, [string, string]> = {
   'settings.bad_account': ['科目须为可过账、启用、非控制科目，且类型正确（费用/负债）', 'Accounts must be active, postable, non-control, of the right type'],
   'settings.account_not_found': ['科目不存在', 'Account not found'],
   'settings.version_conflict': ['设置已被他人修改，请刷新后重试', 'Settings were changed by someone else; reload'],
+};
+
+const TAX_ERRORS: Record<string, [string, string]> = {
+  code_not_found: ['税码不存在', 'Tax code not found'],
+  code_inactive: ['税码已停用', 'The tax code is inactive'],
+  code_not_effective: ['单据日期不在该税码的生效期内', 'The document date is outside the tax code\'s effective dates'],
+  bad_group: ['组合税码不正确：至少两个启用的单一税码，且不能有两个属于同一申报表的税', 'Invalid group: at least two active single codes, no two reported on the same return'],
+  bad_override: ['税额调整不正确（不能为负，且该税码必须在单据上）', 'Invalid tax adjustment'],
+  override_unknown: ['调整的税码不在单据行上', 'The adjusted tax code is not on the document'],
+  bad_code: ['税码只能用字母、数字、- 和 _（最多 32 个字符）', 'A code is letters, digits, - and _ (up to 32)'],
+  bad_name: ['请填写税码名称', 'Enter the tax code name'],
+  code_exists: ['税码已存在', 'That tax code already exists'],
+  bad_type: ['税种须为 GST、HST、PST、RST 或 QST', 'The tax type must be GST, HST, PST, RST or QST'],
+  bad_jurisdiction: ['PST/RST 需要选择省份', 'A PST / RST needs its province'],
+  bad_rate: ['税率须在 0 到 1 之间（5% 填 0.05）', 'The rate is between 0 and 1 (0.05 for 5%)'],
+  bad_recoverable: ['可抵扣比例须在 0–1 之间；PST/RST 不可抵扣', 'The recoverable share is 0–1; PST / RST is not recoverable'],
+  bad_sales_account: ['销项税科目须为启用、可过账、非控制的负债科目', 'The sales tax account must be an active, postable, non-control liability'],
+  bad_purchase_account: ['进项税科目须为启用、可过账、非控制的资产科目', 'The purchase tax account must be an active, postable, non-control asset'],
+  bad_date: ['日期格式不正确，或结束日早于开始日', 'Invalid date, or the end is before the start'],
+  code_in_use: ['该税码已被使用，税率、税种、省份、可抵扣比例和组成不能再改（可停用后新建）', 'The code is in use: its rate, type, province, recoverable share and parts are fixed (deactivate it and create a new one)'],
+  code_in_group: ['该税码是启用中组合税码的组成部分，需先停用组合税码', 'The code is part of an active group; deactivate the group first'],
+  bad_form: ['申报表须为 GST34、QST 或 PST', 'The form must be GST34, QST or PST'],
+  bad_period: ['请填写申报期间的开始和结束日期', 'Enter the period start and end'],
+  return_overlap: ['该期间与已申报的期间重叠，下一期应从上次申报的截止日之后开始', 'The period overlaps a filed return; start after the last one'],
+  return_not_found: ['申报记录不存在', 'Return not found'],
+  return_paid: ['该申报已付款，不能撤销', 'The return is paid and cannot be withdrawn'],
+  return_not_latest: ['只能撤销同一申报表最近一次的申报', 'Only the latest return of the form can be withdrawn'],
+  bad_payment_account: ['付款账户须为启用、可过账、非控制的资产科目（银行/现金）', 'Pay from an active, postable, non-control asset account (bank / cash)'],
 };
 
 const ALLOC_ERRORS: Record<string, [string, string]> = {
@@ -329,6 +360,7 @@ export interface JournalLine {
   rate: string;
   base_debit: string;
   base_credit: string;
+  tax_code?: string;
 }
 
 export interface JournalEntryDetail extends JournalEntry {
@@ -492,6 +524,8 @@ export async function postAPBill(
     due_date?: string;
     idempotency_key: string;
     lines: APLine[];
+    /** The vendor invoice's tax amount per code, where it differs by cents. */
+    tax_overrides?: { code: string; amount: string }[];
   },
 ): Promise<APBillResult> {
   return request(`/c/${companyID}/ap/bills`, {
@@ -600,19 +634,150 @@ export async function listAPPayments(companyID: string): Promise<PaymentListItem
 // ── Tax codes ────────────────────────────────────────────────────────────────
 
 export interface TaxCode {
+  id?: string;
   code: string;
   name: string;
+  /** GST | HST | PST | RST | QST, or GROUP for a group code. */
   tax_type: string;
   jurisdiction: string;
   rate: string;
   recoverable_pct: string;
   creditable_mechanism: string;
   reporting_form: string;
+  sales_account?: string;
+  purchase_account?: string;
+  effective_from?: string;
+  effective_to?: string;
+  is_active?: boolean;
+  is_group?: boolean;
+  /** A group's components, in order. */
+  parts?: TaxCode[];
+  /** Journal lines carry the code: its rate and parts are fixed. */
+  in_use?: boolean;
 }
 
-/** GET /api/c/{companyID}/tax/codes */
-export async function listTaxCodes(companyID: string): Promise<TaxCode[]> {
-  return request(`/c/${companyID}/tax/codes`);
+/** GET /api/c/{companyID}/tax/codes — the active codes, or every code with all. */
+export async function listTaxCodes(companyID: string, all = false): Promise<TaxCode[]> {
+  return request(`/c/${companyID}/tax/codes${all ? '?all=1' : ''}`);
+}
+
+/** Create / update input of a tax code; a group gives parts only. */
+export interface TaxCodeInput {
+  code?: string;
+  name: string;
+  tax_type?: string;
+  jurisdiction?: string;
+  rate?: string;
+  recoverable_pct?: string;
+  sales_account?: string;
+  purchase_account?: string;
+  effective_from?: string;
+  effective_to?: string;
+  is_active?: boolean;
+  parts?: string[];
+}
+
+/** POST /api/c/{companyID}/tax/codes (admin) */
+export async function createTaxCode(companyID: string, body: TaxCodeInput): Promise<TaxCode> {
+  return request(`/c/${companyID}/tax/codes`, json('POST', body));
+}
+
+/** PUT /api/c/{companyID}/tax/codes/{code} (admin) */
+export async function updateTaxCode(companyID: string, code: string, body: TaxCodeInput): Promise<TaxCode> {
+  return request(`/c/${companyID}/tax/codes/${encodeURIComponent(code)}`, json('PUT', body));
+}
+
+/** One tax component of a calculated line. */
+export interface TaxPart {
+  code: string;
+  tax_type: string;
+  amount: string;
+  recoverable: string;
+}
+
+export interface TaxCalc {
+  /** Per input line, its components. */
+  lines: TaxPart[][];
+  /** Per tax code, the document's totals. */
+  taxes: TaxPart[];
+  tax_total: string;
+}
+
+/** POST /api/c/{companyID}/tax/calculate — the tax of draft lines (pre-tax amounts). */
+export async function calculateTax(companyID: string, date: string, lines: { amount: string; tax_code: string }[]): Promise<TaxCalc> {
+  return request(`/c/${companyID}/tax/calculate`, json('POST', { date, lines }));
+}
+
+// ── Sales tax returns ─────────────────────────────────────────────────────────
+
+export interface TaxReturnSpec {
+  /** GST34 | QST | PST */
+  form: string;
+  /** PST only: BC, SK, MB… */
+  jurisdiction?: string;
+  period_start: string;
+  period_end: string;
+}
+
+export interface TaxReturnLine {
+  line_id: string;
+  entry_id: string;
+  entry_no: number;
+  entry_date: string;
+  memo: string;
+  source: string;
+  tax_code: string;
+  account_code: string;
+  output: string;
+  input: string;
+  prior: boolean;
+}
+
+export interface TaxReturn {
+  id?: string;
+  form: string;
+  jurisdiction: string;
+  period_start: string;
+  period_end: string;
+  /** preview | filed | paid */
+  status: string;
+  sales: string;
+  output_tax: string;
+  input_tax: string;
+  net_tax: string;
+  prior_lines: number;
+  filed_at?: string;
+  payment_date?: string;
+  payment_account?: string;
+  payment_entry_id?: string;
+  codes: { code: string; name: string; output: string; input: string }[];
+  lines?: TaxReturnLine[];
+}
+
+/** GET …/tax/returns */
+export async function listTaxReturns(companyID: string): Promise<TaxReturn[]> {
+  return request(`/c/${companyID}/tax/returns`);
+}
+
+/** GET …/tax/returns/preview */
+export async function previewTaxReturn(companyID: string, sp: TaxReturnSpec): Promise<TaxReturn> {
+  const q = new URLSearchParams({ form: sp.form, jurisdiction: sp.jurisdiction ?? '', period_start: sp.period_start, period_end: sp.period_end });
+  return request(`/c/${companyID}/tax/returns/preview?${q}`);
+}
+
+/** POST …/tax/returns — file (admin). */
+export async function fileTaxReturn(companyID: string, sp: TaxReturnSpec): Promise<TaxReturn> {
+  return request(`/c/${companyID}/tax/returns`, json('POST', sp));
+}
+
+/** DELETE …/tax/returns/{id} — withdraw the latest unpaid return (admin). */
+export async function unfileTaxReturn(companyID: string, id: string): Promise<void> {
+  return request(`/c/${companyID}/tax/returns/${id}`, { method: 'DELETE' });
+}
+
+/** POST …/tax/returns/{id}/payment — record the payment or refund (admin). */
+export async function payTaxReturn(companyID: string, id: string, body: { date: string; account_code: string }): Promise<TaxReturn> {
+  return request(`/c/${companyID}/tax/returns/${id}/payment`, json('POST', body));
 }
 
 // ── Administration: users, companies, members ────────────────────────────────
@@ -832,6 +997,8 @@ export async function postBankTransaction(
     description: string;
     amount: string;
     counter_account?: string;
+    /** Tax code; the amount then includes the tax. */
+    tax_code?: string;
     idempotency_key: string;
   },
 ): Promise<BankTransaction> {

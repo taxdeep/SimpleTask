@@ -97,6 +97,8 @@ type BillInput struct {
 	// from (po); stored only, no conversion logic yet.
 	SourceType string
 	SourceID   string
+	// TaxOverrides set tax components to the vendor invoice's amounts.
+	TaxOverrides []TaxOverride
 }
 
 // BillLineInput is one AP bill line.
@@ -184,7 +186,7 @@ func (s *Service) PostBill(ctx context.Context, tx platform.Tx, b BillInput) (Bi
 		return Bill{}, err
 	}
 
-	pu, err := s.buildPurchase(ctx, tx, b.Currency, b.BillDate, b.Lines, rate, false)
+	pu, err := s.buildPurchase(ctx, tx, b.Currency, b.BillDate, b.Lines, rate, false, b.TaxOverrides)
 	if err != nil {
 		return Bill{}, err
 	}

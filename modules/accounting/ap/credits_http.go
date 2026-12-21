@@ -120,6 +120,8 @@ type creditJSON struct {
 	Memo      string         `json:"memo"`
 	SourceID  string         `json:"source_id"`
 	Lines     []billLineJSON `json:"lines"`
+	// TaxOverrides: the credit note's tax per component, where it differs.
+	TaxOverrides []taxOverrideJSON `json:"tax_overrides"`
 }
 
 func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
@@ -135,11 +137,17 @@ func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
 			Qty: mustMoney(l.Qty), UnitPrice: mustMoney(l.UnitPrice), TaxCodeID: l.TaxCodeID,
 			SourceLineID: l.SourceLineID})
 	}
+	ovr, err := overrides(body.TaxOverrides)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "tax.bad_override", err.Error())
+		return
+	}
 	var out Credit
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+	err = s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var e error
 		out, e = s.svc.PostCredit(req.Context(), tx, CreditInput{
-			CreditNo: body.CreditNo, VendorID: body.VendorID, Currency: body.Currency,
+			TaxOverrides: ovr,
+			CreditNo:     body.CreditNo, VendorID: body.VendorID, Currency: body.Currency,
 			IssueDate: platform.Date(body.IssueDate), IdemKey: body.IdemKey, Lines: lines,
 			VendorRef: body.VendorRef, Memo: body.Memo, SourceID: body.SourceID,
 		})

@@ -17,10 +17,11 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"citus/core/currency/currencytest"
 	"citus/core/engine"
+	glmig "citus/core/gl/migrations"
 	gl_service "citus/core/gl/service"
 	gl_store "citus/core/gl/store"
-	glmig "citus/core/gl/migrations"
 	"citus/core/platform"
 	"citus/modules/accounting/bank"
 	bankmig "citus/modules/accounting/bank/migrations"
@@ -83,7 +84,7 @@ func setup(t *testing.T) (*platform.DB, *bank.Service) {
 	// Build an engine with a real gl poster.
 	glStore := gl_store.New()
 	glSvc := gl_service.NewService(glStore)
-	eng := engine.New(pdb,
+	eng := engine.New(pdb, engine.WithCurrency(currencytest.Identity{}),
 		engine.WithGLPoster(glSvc),
 		engine.WithGLReports(glStore),
 	)

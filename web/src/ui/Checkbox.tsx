@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type KeyboardEventHandler } from 'react';
 import { Check, Minus } from 'lucide-react';
 
 export interface CheckboxProps {
@@ -8,6 +8,7 @@ export interface CheckboxProps {
   indeterminate?: boolean;
   disabled?: boolean;
   ariaLabel?: string;
+  onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
   id?: string;
 }
 
@@ -23,6 +24,7 @@ export function Checkbox({
   indeterminate = false,
   disabled = false,
   ariaLabel,
+  onKeyDown,
   id,
 }: CheckboxProps) {
   const ref = useRef<HTMLInputElement>(null);
@@ -51,6 +53,7 @@ export function Checkbox({
         disabled={disabled}
         aria-label={ariaLabel ?? label}
         onChange={(e) => onChange(e.target.checked)}
+        onKeyDown={onKeyDown}
       />
       <span className="ui-checkbox-box" aria-hidden="true">
         {indeterminate ? <Minus /> : checked ? <Check /> : null}

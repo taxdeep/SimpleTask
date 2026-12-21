@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { myCompanies, postEntry, trialBalance } from '../lib/api';
+import { listTaxCodes, myCompanies, postEntry, trialBalance } from '../lib/api';
+import type { TaxCode } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { useFiscalYear } from '../lib/useFiscalYear';
 import { useLang } from '../lib/i18n';
@@ -9,7 +10,7 @@ import LineGrid, { fmtAmount } from '../components/LineGrid';
 import Combobox from '../components/Combobox';
 import JournalList from '../components/JournalList';
 import { currencyOptions, normCurrency } from '../lib/currencies';
-import { accountOptions } from '../lib/partyLabel';
+import { accountOptions, taxOptions } from '../lib/partyLabel';
 
 /** One editable journal line. Amounts are strings (ADR D2: never JS numbers). */
 interface DraftLine {
@@ -19,6 +20,8 @@ interface DraftLine {
   credit: string;
   currency: string;
   rate: string;
+  /** Tax code the line reports under (a tax account line of a sales tax return). */
+  tax: string;
 }
 
 let nextLineId = 1;
@@ -39,7 +42,7 @@ function toBase(amount: string, l: DraftLine, base: string): number {
 }
 
 function mkLine(currency: string): DraftLine {
-  return { id: nextLineId++, account: '', debit: '', credit: '', currency, rate: '1' };
+  return { id: nextLineId++, account: '', debit: '', credit: '', currency, rate: '1', tax: '' };
 }
 
 /**
@@ -99,6 +102,12 @@ export default function LedgerPage(_props: { userId?: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, year]);
 
+  const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
+  const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
+  useEffect(() => {
+    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
+  }, [companyID]);
+
   function update(id: number, patch: Partial<DraftLine>) {
     setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   }
@@ -130,6 +139,7 @@ export default function LedgerPage(_props: { userId?: string }) {
         if (rowVals[2] !== undefined) target.credit = rowVals[2].trim();
         if (rowVals[3] !== undefined) target.currency = rowVals[3].trim() || target.currency;
         if (rowVals[4] !== undefined) target.rate = rowVals[4].trim() || '1';
+        if (rowVals[5] !== undefined) target.tax = rowVals[5].trim();
       });
       return next;
     });
@@ -138,7 +148,7 @@ export default function LedgerPage(_props: { userId?: string }) {
   /** Fill handle: copy `value` into the same column from startRow+1..endRow.
    *  Rows beyond the current grid are appended (drag down to add many lines). */
   function fillDown(startRow: number, col: number, value: string, endRow: number) {
-    const field = ['account', 'debit', 'credit', 'currency', 'rate'][col];
+    const field = ['account', 'debit', 'credit', 'currency', 'rate', 'tax'][col];
     if (!field) return;
     setLines((ls) => {
       const next = ls.slice();
@@ -183,6 +193,7 @@ export default function LedgerPage(_props: { userId?: string }) {
           base_credit: String(toBase(l.credit, l, baseCurrency)),
           currency: l.currency,
           rate: l.rate || '1',
+          tax_code_id: l.tax || undefined,
         })),
       };
       const res = await postEntry(companyID, req);
@@ -283,6 +294,14 @@ export default function LedgerPage(_props: { userId?: string }) {
                 get: (l) => l.rate,
                 set: (l, v) => update(l.id, { rate: v }),
                 kind: 'amount',
+              },
+              {
+                title: t('doc.tax'),
+                width: 130,
+                get: (l) => l.tax,
+                render: (l) => (
+                  <Combobox className="cell" arrowOpens={false} value={l.tax} onChange={(v) => update(l.id, { tax: v })} options={taxOpts} noMatchText={t('search.noMatch')} emptyLabel={t('doc.noTax')} placeholder={t('doc.noTax')} />
+                ),
               },
             ]}
             footer={(col) => {

@@ -1,4 +1,12 @@
-import { cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from 'react';
+import {
+  cloneElement,
+  isValidElement,
+  useId,
+  type KeyboardEvent,
+  type KeyboardEventHandler,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { Tooltip } from './Tooltip';
 
 export type FieldWidth = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'fill';
@@ -11,6 +19,7 @@ export interface FieldProps {
   error?: string;
   layout: FieldLayout;
   width: FieldWidth;
+  onKeyDown?: KeyboardEventHandler<HTMLElement>;
   children: ReactElement;
 }
 
@@ -19,6 +28,7 @@ type ControlProps = {
   invalid?: boolean;
   disabled?: boolean;
   readOnly?: boolean;
+  onKeyDown?: KeyboardEventHandler<HTMLElement>;
 };
 
 /**
@@ -35,6 +45,7 @@ export function Field({
   error,
   layout,
   width,
+  onKeyDown,
   children,
 }: FieldProps) {
   const generatedId = useId();
@@ -43,9 +54,18 @@ export function Field({
   const invalid = Boolean(error) || Boolean(childProps.invalid);
   const disabled = Boolean(childProps.disabled);
 
+  const childKeyDown = childProps.onKeyDown;
   const control = cloneElement(children as ReactElement<ControlProps>, {
     id,
     invalid,
+    ...(onKeyDown || childKeyDown
+      ? {
+          onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+            onKeyDown?.(e);
+            if (!e.defaultPrevented) childKeyDown?.(e);
+          },
+        }
+      : {}),
   });
 
   const cls = [
