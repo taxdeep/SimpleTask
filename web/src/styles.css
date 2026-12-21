@@ -366,6 +366,30 @@ td.nowrap { white-space: nowrap; }
 .bank-grid { display: grid; grid-template-columns: 340px 1fr; gap: 16px; }
 .bank-grid .list-card { grid-column: auto; }
 .bank-tx { grid-column: 1 / -1; }
+/* Bank page: account list on the left, the selected account full width. */
+.bank-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
+.bank-side .card { margin: 0; }
+.bank-side .list-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.bank-new { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.bank-new label { display: flex; flex-direction: column; gap: 4px; }
+.bank-row.inactive { opacity: .6; }
+.bank-row .muted { display: block; font-size: 12px; }
+.bank-inactive summary { cursor: pointer; margin: 8px 0; }
+.bank-main { margin: 0; min-width: 0; }
+.bank-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.bank-head h2 { margin: 0 0 2px; }
+.bank-balance { display: flex; flex-direction: column; align-items: flex-end; }
+.bank-balance b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.bank-edit { align-items: flex-end; gap: 8px; flex: 1; }
+.bank-edit label { display: flex; flex-direction: column; gap: 4px; }
+.bank-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0 8px; }
+.bank-actions .report-tabs { margin: 0; }
+.bank-acct-btns { display: flex; gap: 6px; }
+.bank-register-wrap { overflow-x: auto; }
+.bank-register td.cleared-cell { text-align: center; font-weight: 600; }
+.bank-register tr.voided td { color: var(--muted); text-decoration: line-through; }
+.bank-register tr.voided td .badge-muted { text-decoration: none; }
+@media (max-width: 900px) { .bank-layout { grid-template-columns: 1fr; } }
 .bank-row {
   display: flex; justify-content: space-between; align-items: center;
   width: 100%; padding: 10px 12px; margin-bottom: 6px;

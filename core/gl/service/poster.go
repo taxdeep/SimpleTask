@@ -409,6 +409,12 @@ func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.Reverse
 		srcModule, srcID = req.Source.Module, req.Source.ID
 	}
 
+	// A module may still depend on the entry (the bank cleared it in a
+	// completed reconciliation): it says so here.
+	if err := glapi.CheckReverse(ctx, tx, req.EntryID); err != nil {
+		return glapi.PostedEntry{}, err
+	}
+
 	// A reversal posts to the original accounts: each must still be active,
 	// or the reversal would leave a balance on an inactive account that no
 	// posting could clear. Reactivate the account first.

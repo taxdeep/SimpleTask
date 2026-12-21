@@ -565,6 +565,15 @@ func (s *Service) ReopenReconciliation(ctx context.Context, tx platform.Tx, id s
 	if draft > 0 {
 		return Reconciliation{}, recFail("draft_exists", "discard the reconciliation in progress first")
 	}
+	// Back to draft first: the adjustments reversed below are cleared by
+	// this very statement, and a completed statement's lines may not be
+	// reversed (the reversal guard).
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE bank.reconciliations SET status = 'draft', completed_at = NULL, completed_by = NULL,
+		       version = version + 1
+		WHERE id = $1::uuid`, id); err != nil {
+		return Reconciliation{}, fmt.Errorf("bank: reopen reconciliation: %w", err)
+	}
 	// Reverse the adjustment entries posted at completion so the bank GL
 	// balance returns to what it was before this statement was reconciled.
 	var svcEntry, interestEntry string
@@ -602,9 +611,7 @@ func (s *Service) ReopenReconciliation(ctx context.Context, tx platform.Tx, id s
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE bank.reconciliations SET status = 'draft', completed_at = NULL, completed_by = NULL,
-		       service_charge_entry_id = NULL, interest_entry_id = NULL,
-		       version = version + 1
+		UPDATE bank.reconciliations SET service_charge_entry_id = NULL, interest_entry_id = NULL
 		WHERE id = $1::uuid`, id); err != nil {
 		return Reconciliation{}, fmt.Errorf("bank: reopen reconciliation: %w", err)
 	}
@@ -674,6 +681,11 @@ func (s *Service) ReconciliationReport(ctx context.Context, tx platform.Tx, id s
 		LEFT JOIN bank.reconciliations rr ON rr.id = c.reconciliation_id
 		WHERE l.account_id = $1::uuid
 		  AND (c.reconciliation_id = $2::uuid OR e.entry_date <= $3::date)
+		  -- A voided bank transaction and its reversal cancel out: neither
+		  -- is an outstanding item (a void is refused once reconciled).
+		  AND NOT EXISTS (SELECT 1 FROM bank.transactions bt
+		                  WHERE bt.status = 'void' AND c.journal_line_id IS NULL
+		                    AND (bt.gl_entry_id = e.id OR bt.void_entry_id = e.id))
 		ORDER BY e.entry_date, e.entry_no, l.id`, gl, id, r.StatementDate)
 	if err != nil {
 		return RecReport{}, fmt.Errorf("bank: reconciliation lines: %w", err)

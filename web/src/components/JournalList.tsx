@@ -14,7 +14,7 @@ import { fmtAmount } from './LineGrid';
 const PAGE = 50;
 
 /** Labels of the modules that post entries; others show their raw name. */
-const MODULE_LABEL: Record<string, TKey> = {
+export const MODULE_LABEL: Record<string, TKey> = {
   ar: 'journal.src.ar',
   ap: 'journal.src.ap',
   bank: 'journal.src.bank',

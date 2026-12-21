@@ -367,6 +367,30 @@ export interface BankTransaction {
   tax_code?: string;
 }
 
+/** One line of a bank account's register: any ledger line on its GL account. */
+export interface RegisterLine {
+  line_id: string;
+  entry_id: string;
+  entry_no: number;
+  fiscal_year: number;
+  date: string;
+  /** Posting module: bank, ar, ap, payroll… ("" for a journal entry). */
+  source: string;
+  source_id: string;
+  entry_type: string;
+  memo: string;
+  party: string;
+  deposit: string;
+  withdrawal: string;
+  /** Running balance after this line. */
+  balance: string;
+  /** "R" reconciled, "C" ticked in the reconciliation in progress, "" open. */
+  cleared: string;
+  /** The bank transaction behind the line, if any. */
+  tx_id: string;
+  tx_status: string;
+}
+
 // ── Chart of accounts ──────────────────────────────────────────────────────────
 
 /**

@@ -93,3 +93,44 @@ type SettingRef struct {
 	Default string // the column default, in effect while the row is missing
 	Label   string
 }
+
+// ReverseGuard refuses the reversal of an entry a module still depends on
+// (an entry the bank has cleared in a completed reconciliation, say). It
+// returns nil to allow the reversal.
+type ReverseGuard func(ctx context.Context, tx platform.Tx, entryID string) error
+
+var (
+	guardMu       sync.RWMutex
+	reverseGuards = map[string]ReverseGuard{}
+)
+
+// RegisterReverseGuard records a module's reversal guard under name
+// (registering the same name again replaces it).
+func RegisterReverseGuard(name string, fn ReverseGuard) {
+	guardMu.Lock()
+	defer guardMu.Unlock()
+	reverseGuards[name] = fn
+}
+
+// CheckReverse asks every registered guard whether entryID may be reversed.
+// Every reversal (manual, a document void, a module undoing its own entry)
+// goes through it.
+func CheckReverse(ctx context.Context, tx platform.Tx, entryID string) error {
+	guardMu.RLock()
+	names := make([]string, 0, len(reverseGuards))
+	for n := range reverseGuards {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	fns := make([]ReverseGuard, len(names))
+	for i, n := range names {
+		fns[i] = reverseGuards[n]
+	}
+	guardMu.RUnlock()
+	for _, fn := range fns {
+		if err := fn(ctx, tx, entryID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

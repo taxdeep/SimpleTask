@@ -29,10 +29,15 @@ func NewServer(svc *Service, db *platform.DB) *Server {
 // Register mounts the bank routes under /api/c/{companyID}/bank.
 func (s *Server) Register(r chi.Router) {
 	r.Route("/api/c/{companyID}/bank", func(r chi.Router) {
-		r.Get("/accounts", s.listAccounts)
+		r.Get("/accounts", s.listAccounts) // ?all=1 includes inactive accounts
 		r.Post("/accounts", s.createAccount)
+		r.Put("/accounts/{accountID}", s.updateAccount)
+		r.Post("/accounts/{accountID}/deactivate", s.deactivateAccount)
+		r.Post("/accounts/{accountID}/activate", s.reactivateAccount)
+		r.Get("/accounts/{accountID}/register", s.register)
 		r.Get("/accounts/{accountID}/transactions", s.listTransactions)
 		r.Post("/transactions", s.postTransaction)
+		r.Post("/transactions/{txID}/void", s.voidTransaction)
 
 		// Reconciliation (银行对账).
 		r.Get("/accounts/{accountID}/reconciliations", s.listReconciliations)
@@ -56,15 +61,7 @@ func (s *Server) recTx(w http.ResponseWriter, req *http.Request, okStatus int, f
 		return e
 	})
 	if err != nil {
-		var re *RecError
-		switch {
-		case errors.As(err, &re) && strings.HasSuffix(re.Code, "not_found"):
-			writeJSON(w, http.StatusNotFound, map[string]string{"code": re.Code, "message": re.Message})
-		case errors.As(err, &re):
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": re.Code, "message": re.Message})
-		default:
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "bank.recon.failed", "message": err.Error()})
-		}
+		writeBankErr(w, err)
 		return
 	}
 	if out == nil {
@@ -72,6 +69,68 @@ func (s *Server) recTx(w http.ResponseWriter, req *http.Request, okStatus int, f
 		return
 	}
 	writeJSON(w, okStatus, out)
+}
+
+// writeBankErr writes a coded error: a rule violation (reconciliation, bank,
+// gl or tax) is 422 with its own code (404 for a missing record); anything
+// else is a 500.
+func writeBankErr(w http.ResponseWriter, err error) {
+	var re *RecError
+	var ie *gl_domain.InputError
+	var te *contracts.TaxError
+	switch {
+	case errors.As(err, &re) && strings.HasSuffix(re.Code, "not_found"):
+		writeJSON(w, http.StatusNotFound, map[string]string{"code": re.Code, "message": re.Message})
+	case errors.As(err, &re):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": re.Code, "message": re.Message})
+	case errors.As(err, &ie) && strings.HasSuffix(ie.Code, "not_found"):
+		writeJSON(w, http.StatusNotFound, map[string]string{"code": ie.Code, "message": err.Error()})
+	case errors.As(err, &ie):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": ie.Code, "message": err.Error()})
+	case errors.As(err, &te):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": te.Code, "message": err.Error()})
+	default:
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "bank.failed", "message": err.Error()})
+	}
+}
+
+func (s *Server) updateAccount(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		Name          string `json:"name"`
+		AccountNumber string `json:"account_number"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "bad_request", "message": err.Error()})
+		return
+	}
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.UpdateAccount(req.Context(), tx, chi.URLParam(req, "accountID"),
+			AccountUpdate{Name: body.Name, AccountNumber: body.AccountNumber})
+	})
+}
+
+func (s *Server) deactivateAccount(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.DeactivateAccount(req.Context(), tx, chi.URLParam(req, "accountID"))
+	})
+}
+
+func (s *Server) reactivateAccount(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.ReactivateAccount(req.Context(), tx, chi.URLParam(req, "accountID"))
+	})
+}
+
+func (s *Server) register(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.Register(req.Context(), tx, chi.URLParam(req, "accountID"))
+	})
+}
+
+func (s *Server) voidTransaction(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.VoidTransaction(req.Context(), tx, chi.URLParam(req, "txID"))
+	})
 }
 
 type statementJSON struct {
@@ -187,6 +246,7 @@ type accountJSON struct {
 	AccountNumber  string `json:"account_number"`
 	Currency       string `json:"currency"`
 	OpeningBalance string `json:"opening_balance"`
+	OpeningDate    string `json:"opening_date"` // optional; defaults to the fiscal year start
 }
 
 func (s *Server) listAccounts(w http.ResponseWriter, req *http.Request) {
@@ -194,7 +254,7 @@ func (s *Server) listAccounts(w http.ResponseWriter, req *http.Request) {
 	var out []Account
 	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var e error
-		out, e = s.svc.ListAccounts(req.Context(), tx, companyID)
+		out, e = s.svc.ListAccounts(req.Context(), tx, companyID, req.URL.Query().Get("all") == "1")
 		return e
 	})
 	if err != nil {
@@ -221,19 +281,12 @@ func (s *Server) createAccount(w http.ResponseWriter, req *http.Request) {
 		var e error
 		out, e = s.svc.CreateAccount(req.Context(), tx, AccountInput{
 			Name: body.Name, AccountNumber: body.AccountNumber,
-			Currency: body.Currency, OpeningBalance: ob,
+			Currency: body.Currency, OpeningBalance: ob, OpeningDate: strings.TrimSpace(body.OpeningDate),
 		})
 		return e
 	})
 	if err != nil {
-		code := "bank.create_failed"
-		var ie *gl_domain.InputError
-		if errors.As(err, &ie) {
-			code = ie.Code
-		}
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
-			"code": code, "message": err.Error(),
-		})
+		writeBankErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, out)
@@ -295,18 +348,7 @@ func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
 		return e
 	})
 	if err != nil {
-		code := "bank.post_failed"
-		var te *contracts.TaxError
-		var ie *gl_domain.InputError
-		switch {
-		case errors.As(err, &te):
-			code = te.Code
-		case errors.As(err, &ie):
-			code = ie.Code
-		}
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{
-			"code": code, "message": err.Error(),
-		})
+		writeBankErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, out)

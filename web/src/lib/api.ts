@@ -10,6 +10,7 @@ import type {
   BalanceRow,
   BankAccount,
   BankTransaction,
+  RegisterLine,
   RecReport,
   Reconciliation,
   ReconciliationInput,
@@ -167,6 +168,9 @@ function friendlyError(body: Partial<ApiError>): string {
       const recon = /^bank\.recon\.(\w+)$/.exec(body.code ?? '')?.[1];
       const rmsg = recon ? RECON_ERRORS[recon] : undefined;
       if (rmsg) return `${zh ? rmsg[0] : rmsg[1]}${body.message ? ` (${body.message})` : ''}`;
+      const bk = /^bank\.(\w+)$/.exec(body.code ?? '')?.[1];
+      const bmsg = bk ? BANK_ERRORS[bk] : undefined;
+      if (bmsg) return zh ? bmsg[0] : bmsg[1];
       const rule = /^a[rp]\.alloc\.(\w+)$/.exec(body.code ?? '')?.[1];
       const msg = rule ? ALLOC_ERRORS[rule] : undefined;
       if (!msg) return '';
@@ -175,6 +179,27 @@ function friendlyError(body: Partial<ApiError>): string {
     }
   }
 }
+
+/** bank.* codes (not reconciliation). The server message is English-only, so
+ *  the summary stands alone; entry_reconciled keeps the statement details. */
+const BANK_ERRORS: Record<string, [string, string]> = {
+  account_not_found: ['银行账户不存在', 'Bank account not found'],
+  account_inactive: ['该银行账户已停用，不能登记交易', 'The bank account is inactive; reactivate it first'],
+  account_exists: ['已有同名或同账号的银行账户', 'A bank account with that name or number already exists'],
+  account_has_balance: ['账户余额不为 0，不能停用', 'The account balance is not zero; it cannot be deactivated'],
+  recon_in_progress: ['该账户有进行中的对账，请先完成或放弃', 'A reconciliation is in progress on this account; finish or discard it first'],
+  account_system: ['该账户被设为系统默认科目（如默认收付款账户），请先在科目表里改设其他账户', 'The account is a system default (e.g. default cash); assign another account in the chart first'],
+  account_referenced: ['该账户仍被引用（如客户/供应商默认收付款账户、工资设置），请先改掉引用', 'The account is still referenced (party default bank, payroll settings…); change those first'],
+  name_required: ['请填写账户名', 'Enter the account name'],
+  account_required: ['请选择银行账户', 'Choose a bank account'],
+  amount_required: ['请填写不为 0 的金额', 'Enter a non-zero amount'],
+  date_required: ['请填写日期', 'Enter the date'],
+  idempotency_required: ['缺少幂等键', 'Missing idempotency key'],
+  counter_required: ['请选择对方科目', 'Choose a counter account'],
+  tx_not_posted: ['该交易已作废', 'The transaction is already void'],
+  tx_not_found: ['交易不存在', 'Transaction not found'],
+  entry_reconciled: ['该分录已在完成的对账中勾对；需先撤销那次对账，才能作废或冲销', 'This entry is reconciled on a completed statement; reopen that reconciliation before voiding or reversing it'],
+};
 
 const RECON_ERRORS: Record<string, [string, string]> = {
   draft_exists: ['该账户已有进行中的对账，请先完成或放弃', 'A reconciliation is already in progress for this account'],
@@ -996,21 +1021,48 @@ export async function deleteParty(companyID: string, partyID: string): Promise<{
 
 // ── Bank ──────────────────────────────────────────────────────────────────────
 
-/** GET /api/c/{companyID}/bank/accounts */
-export async function listBankAccounts(companyID: string): Promise<BankAccount[]> {
-  return request(`/c/${companyID}/bank/accounts`);
+/** GET /api/c/{companyID}/bank/accounts — active accounts; all=true adds inactive ones. */
+export async function listBankAccounts(companyID: string, all = false): Promise<BankAccount[]> {
+  return (await request<BankAccount[]>(`/c/${companyID}/bank/accounts${all ? '?all=1' : ''}`)) ?? [];
 }
 
 /** POST /api/c/{companyID}/bank/accounts */
 export async function createBankAccount(
   companyID: string,
-  input: { name: string; account_number: string; currency: string; opening_balance: string },
+  input: { name: string; account_number: string; currency: string; opening_balance: string; opening_date?: string },
 ): Promise<BankAccount> {
   return request(`/c/${companyID}/bank/accounts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
+}
+
+/** PUT …/bank/accounts/{id} — rename / renumber (the GL account is renamed too). */
+export async function updateBankAccount(
+  companyID: string, accountID: string, input: { name: string; account_number: string },
+): Promise<BankAccount> {
+  return request(`/c/${companyID}/bank/accounts/${accountID}`, json('PUT', input));
+}
+
+/** POST …/bank/accounts/{id}/deactivate — only with a zero balance and no reconciliation in progress. */
+export async function deactivateBankAccount(companyID: string, accountID: string): Promise<BankAccount> {
+  return request(`/c/${companyID}/bank/accounts/${accountID}/deactivate`, json('POST'));
+}
+
+/** POST …/bank/accounts/{id}/activate */
+export async function reactivateBankAccount(companyID: string, accountID: string): Promise<BankAccount> {
+  return request(`/c/${companyID}/bank/accounts/${accountID}/activate`, json('POST'));
+}
+
+/** GET …/bank/accounts/{id}/register — every ledger line on the account, newest first. */
+export async function bankRegister(companyID: string, accountID: string): Promise<RegisterLine[]> {
+  return (await request<RegisterLine[]>(`/c/${companyID}/bank/accounts/${accountID}/register`)) ?? [];
+}
+
+/** POST …/bank/transactions/{id}/void — reverses the entry on its own date. */
+export async function voidBankTransaction(companyID: string, txID: string): Promise<BankTransaction> {
+  return request(`/c/${companyID}/bank/transactions/${txID}/void`, json('POST'));
 }
 
 /** GET /api/c/{companyID}/bank/accounts/{accountID}/transactions */

@@ -12,6 +12,7 @@ package bank
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -79,6 +80,9 @@ func (bankModule) Register(reg engineapi.Registrar) error {
 		}
 		return nil, nil
 	})
+	// No reversal undoes an entry the bank cleared in a completed
+	// reconciliation (bank plan B3).
+	glapi.RegisterReverseGuard("bank", reconciledGuard)
 	return nil
 }
 
@@ -151,8 +155,9 @@ type TransactionInput struct {
 // 1000. Sharing one account made every bank account display the company's whole
 // cash balance.
 func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountInput) (Account, error) {
+	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		return Account{}, errors.New("bank: name required")
+		return Account{}, refuse("name_required", "a bank account needs a name")
 	}
 	// A bank account is an asset: it may be kept in the base currency or in a
 	// foreign currency the company has enabled.
@@ -339,36 +344,22 @@ func openingDate(ctx context.Context, tx platform.Tx, explicit string) (string, 
 // account's currency, so the figure shown in the UI always equals the ledger
 // and the bank statement. OpeningBalance is the amount entered
 // when the account was created, kept for display.
-func (s *Service) ListAccounts(ctx context.Context, tx platform.Tx, companyID platform.CompanyID) ([]Account, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT a.id::text, a.name, a.account_number, a.currency, a.is_active,
-		       a.opening_balance::text, a.gl_account_id::text,
-		       COALESCE((SELECT g.code FROM gl.accounts g WHERE g.id = a.gl_account_id), ''),
-		       COALESCE((
-		           SELECT SUM(l.debit) - SUM(l.credit)
-		           FROM gl.journal_lines l
-		           JOIN gl.journal_entries e ON e.id = l.entry_id
-		           WHERE l.company_id = a.company_id
-		             AND l.account_id = a.gl_account_id
-		             AND e.status = 'posted'
-		       ), 0)::text
-		FROM bank.accounts a
-		WHERE a.company_id = $1 AND a.is_active = TRUE
-		ORDER BY a.name`, string(companyID))
+func (s *Service) ListAccounts(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, includeInactive ...bool) ([]Account, error) {
+	where := ` WHERE a.company_id = $1 AND a.is_active = TRUE ORDER BY a.name`
+	if len(includeInactive) > 0 && includeInactive[0] {
+		where = ` WHERE a.company_id = $1 ORDER BY a.is_active DESC, a.name`
+	}
+	rows, err := tx.QueryContext(ctx, accountSelect+where, string(companyID))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]Account, 0)
 	for rows.Next() {
-		var a Account
-		var opening, balance string
-		if err := rows.Scan(&a.ID, &a.Name, &a.AccountNumber, &a.Currency,
-			&a.IsActive, &opening, &a.GLEntryID, &a.GLCode, &balance); err != nil {
+		a, err := scanAccount(rows)
+		if err != nil {
 			return nil, err
 		}
-		a.OpeningBalance, _ = platform.NewMoneyFromString(opening)
-		a.Balance, _ = platform.NewMoneyFromString(balance)
 		out = append(out, a)
 	}
 	return out, rows.Err()
@@ -407,32 +398,43 @@ func (s *Service) ListTransactions(ctx context.Context, tx platform.Tx, companyI
 // asset code is looked up from bank.accounts.gl_account_id.
 func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in TransactionInput) (Transaction, error) {
 	if in.AccountID == "" {
-		return Transaction{}, errors.New("bank: account required")
+		return Transaction{}, refuse("account_required", "choose a bank account")
 	}
 	if in.Amount.IsZero() {
-		return Transaction{}, errors.New("bank: amount required")
+		return Transaction{}, refuse("amount_required", "enter a deposit or a withdrawal")
 	}
 	if in.Date == "" {
-		return Transaction{}, errors.New("bank: date required")
+		return Transaction{}, refuse("date_required", "enter a date")
 	}
 	if in.IdemKey == "" {
-		return Transaction{}, errors.New("bank: idempotency_key required")
+		return Transaction{}, refuse("idempotency_required", "idempotency_key required")
 	}
 	// The counter account must be named explicitly: the correct side of a bank
 	// movement depends on the business event (sale, expense, transfer), so we
 	// never guess a default that may not exist in the chart of accounts.
 	if in.CounterAccount == "" {
-		return Transaction{}, errors.New("bank: counter_account required")
+		return Transaction{}, refuse("counter_required", "choose the counter account")
 	}
 
 	// Resolve the bank account's GL asset code and currency.
+	if !isUUID(in.AccountID) {
+		return Transaction{}, refuse("account_not_found", "bank account %s not found", in.AccountID)
+	}
 	var bankCode, currency string
-	if err := tx.QueryRowContext(ctx, `
-		SELECT acc.code, acc.currency FROM gl.accounts acc
+	var active bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT acc.code, acc.currency, ba.is_active FROM gl.accounts acc
 		JOIN bank.accounts ba ON ba.gl_account_id = acc.id
 		WHERE ba.id = $1::uuid AND ba.company_id = $2`,
-		in.AccountID, string(tx.CompanyID())).Scan(&bankCode, &currency); err != nil {
+		in.AccountID, string(tx.CompanyID())).Scan(&bankCode, &currency, &active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Transaction{}, refuse("account_not_found", "bank account %s not found", in.AccountID)
+	}
+	if err != nil {
 		return Transaction{}, fmt.Errorf("bank: resolve account: %w", err)
+	}
+	if !active {
+		return Transaction{}, refuse("account_inactive", "this bank account is inactive; reactivate it first")
 	}
 
 	positive := in.Amount.Cmp(platform.ZeroMoney()) >= 0
