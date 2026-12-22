@@ -986,3 +986,22 @@ input.w-180, select.w-180 { width: 190px; }
   .roe { border: 0; box-shadow: none; padding: 0; }
   .roe input, .roe select { border: 0; padding: 0; background: none; color: #000; appearance: none; opacity: 1; }
 }
+
+/* ── Server status and backups (v0.22) ─────────────────────────────────── */
+.ops-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 10px; }
+.ops-head h2 { margin: 0; }
+.ops-head .grow { flex: 1; }
+.ops-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.ops-tile { display: flex; flex-direction: column; gap: 3px; border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ops-tile b { font-size: 22px; line-height: 1.25; color: var(--text); }
+.ops-label { display: flex; justify-content: space-between; gap: 8px; }
+.ops-label em { display: inline-flex; align-items: center; gap: 4px; font-style: normal; font-weight: 600; color: #b42318; }
+.ops-meter { height: 6px; margin: 3px 0 5px; border-radius: 3px; background: #dbe6fd; overflow: hidden; }
+.ops-meter i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.4s; }
+.ops-meter.high { background: #fee4e2; }
+.ops-meter.high i { background: #d92d20; }
+.ops-tables { margin: 14px 0 6px; }
+.ops-tables summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.ops-tables table { max-width: 460px; margin-top: 6px; }
+.ops-actions { text-align: right; white-space: nowrap; }
+.ops-actions a { display: inline-flex; text-decoration: none; }

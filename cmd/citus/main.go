@@ -31,6 +31,7 @@ import (
 	"citus/core/identity"
 	identity_store "citus/core/identity/store"
 	"citus/core/migrate"
+	"citus/core/ops"
 	"citus/core/outbox"
 	"citus/core/parties"
 	"citus/core/platform"
@@ -157,6 +158,10 @@ func main() {
 		_, _ = w.Write([]byte("ok"))
 	})
 	httpSrv.Register(r)
+	opsSvc := ops.NewService(pool, Version, ops.BackupConfig{
+		Dir: os.Getenv("BACKUP_DIR"), DSN: os.Getenv("BACKUP_DATABASE_URL"), PgDump: os.Getenv("PG_DUMP")})
+	httpSrv.UseOps(r, opsSvc)
+	go opsSvc.KeepBackups(context.Background())
 	currency.NewServer(currencySvc, db).Register(r)
 	gl_http.NewServer(glSvc, glStore, db).Register(r)
 	gl_http.NewChartServer(glStore, db).Register(r)

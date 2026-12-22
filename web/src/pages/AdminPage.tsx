@@ -11,9 +11,15 @@ import {
 import type { AdminUser } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import type { Company } from '../lib/types';
+import { useUrlTab } from '../lib/urlTab';
+import Backups from '../components/admin/Backups';
+import ServerStatus from '../components/admin/ServerStatus';
+
+const TABS = ['server', 'backups', 'accounts'] as const;
 
 export default function AdminPage(_props: { userId?: string }) {
   const { t } = useLang();
+  const [tab, setTab] = useUrlTab<(typeof TABS)[number]>(TABS, 'server');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [error, setError] = useState('');
@@ -103,7 +109,22 @@ export default function AdminPage(_props: { userId?: string }) {
 
   return (
     <div className="page">
-<main className="content admin-grid">
+      <main className="content">
+        <section className="card list-card">
+          <div className="list-head">
+            <h2>{t('admin.title')}</h2>
+            <div className="scope-tabs" role="tablist">
+              {TABS.map((k) => (
+                <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'pill active' : 'pill'} onClick={() => setTab(k)}>
+                  {t(`admin.tab.${k}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+        {tab === 'server' && <ServerStatus />}
+        {tab === 'backups' && <Backups />}
+        {tab === 'accounts' && <div className="admin-grid">
         <section className="card">
           <h2>{t('admin.newUser')}</h2>
           <form onSubmit={handleCreateUser}>
@@ -207,6 +228,7 @@ export default function AdminPage(_props: { userId?: string }) {
           {error && <div className="error">{error}</div>}
           {ok && <div className="ok">{ok}</div>}
         </div>
+        </div>}
       </main>
     </div>
   );

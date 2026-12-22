@@ -43,6 +43,8 @@ import type {
   PayStubs,
   PayrollSettings,
   YTDOpening,
+  Backups,
+  ServerStatus,
 } from './types';
 
 const BASE = '/api';
@@ -76,6 +78,16 @@ function friendlyError(body: Partial<ApiError>): string {
       return zh
         ? '已有凭证或已锁定/结账的期间，财年起始日不能再修改'
         : 'The fiscal year start cannot be changed once entries exist or a period is locked or closed';
+    case 'backup.running':
+      return zh ? '已有一个备份正在进行，请稍候' : 'A backup is already running';
+    case 'backup.no_space':
+      return zh ? '磁盘剩余空间不足，无法备份' : 'Not enough free disk space for a backup';
+    case 'backup.not_found':
+      return zh ? '找不到这个备份，可能已被删除' : 'That backup no longer exists';
+    case 'backup.off':
+      return zh ? '这台服务器还没有配置备份' : 'Backups are not set up on this server';
+    case 'backup.failed':
+      return `${zh ? '备份失败' : 'The backup failed'}: ${detail(body)}`;
     case 'auth.required':
       return zh ? '登录已失效，请重新登录' : 'Session expired, please log in again';
     case 'gl.bad_entry_type':
@@ -1063,6 +1075,26 @@ export async function setUserActive(userID: string, active: boolean): Promise<{ 
     body: JSON.stringify({ active }),
   });
 }
+
+/** GET /api/admin/status (sysadmin) — machine, database, attachments. */
+export async function getServerStatus(): Promise<ServerStatus> {
+  return request('/admin/status');
+}
+
+/** GET /api/admin/backups (sysadmin); making and deleting return the new list. */
+export async function listBackups(): Promise<Backups> {
+  return request('/admin/backups');
+}
+
+export async function createBackup(): Promise<Backups> {
+  return request('/admin/backups', { method: 'POST' });
+}
+
+export async function deleteBackup(name: string): Promise<Backups> {
+  return request(`/admin/backups/${name}`, { method: 'DELETE' });
+}
+
+export const backupURL = (name: string) => `${BASE}/admin/backups/${name}`;
 
 /** POST /api/admin/companies (sysadmin) */
 export async function createCompany(body: {

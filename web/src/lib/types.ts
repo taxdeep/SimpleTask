@@ -988,3 +988,35 @@ export interface ROE {
   block_15b: string;
   issues: FilingIssue[];
 }
+
+// ── Server status and backups (system administrators) ───────────────────────
+
+/** In bytes, unless said otherwise. */
+export interface Usage { used: number; total: number }
+
+export interface ServerStatus {
+  version: string;
+  started_at: string;
+  /** A null part could not be read on this system. */
+  host: {
+    name: string; os: string; cores: number; cpu: number | null; load: [string, string, string] | null;
+    memory: Usage | null; swap: Usage | null; disk: Usage | null; uptime: number; app_memory: number;
+  };
+  database: {
+    version: string; size: number; connections: number; max_connections: number; started_at: string;
+    tables: { name: string; size: number }[];
+  };
+  attachments: { files: number; size: number };
+}
+
+export interface Backups {
+  /** False when the server has no backup folder or role configured. */
+  enabled: boolean;
+  running: boolean;
+  keep: number;
+  dir: string;
+  /** Why the latest attempt failed, or ''. */
+  error: string;
+  error_at: string | null;
+  files: { name: string; kind: 'auto' | 'manual'; at: string; size: number }[];
+}
