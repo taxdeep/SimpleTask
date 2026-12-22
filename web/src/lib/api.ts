@@ -38,6 +38,7 @@ import type {
   ROE,
   ROESummary,
   T4Adjustment,
+  T4Comparison,
   T4Print,
   T4Return,
   PayStubs,
@@ -292,6 +293,7 @@ const PAYROLL_ERRORS: Record<string, [string, string]> = {
   't4.no_rates': ['没有该年份的 CRA 扣缴表，无法生成 T4', 'No CRA payroll tables for that year'],
   't4.bad_amount': ['金额最多两位小数', 'Amounts take at most two decimals'],
   't4.duplicate_box': ['同一栏目填了两次', 'A box is listed twice'],
+  't4.version_conflict': ['对数资料已被别人修改，请刷新后再试', 'The figures were changed by someone else; reload and try again'],
   't4.has_errors': ['请先处理 T4 上标红的问题', 'Fix the errors listed on the T4 return first'],
   't4.nothing_to_file': ['没有需要申报的 T4', 'There are no slips to file'],
   't4.already_prepared': ['已有一份准备好的 T4 文件，请先标记已申报或作废', 'A T4 file is already prepared; mark it as filed or discard it first'],
@@ -1670,6 +1672,14 @@ export async function getT4(companyID: string, year: number): Promise<T4Return> 
 
 export async function setT4Adjustments(companyID: string, year: number, employeeID: string, adjustments: T4Adjustment[]): Promise<T4Return> {
   return request(`${pr(companyID)}/t4/${year}/adjustments/${employeeID}`, json('PUT', { adjustments }));
+}
+
+export async function getT4Comparison(companyID: string, year: number): Promise<T4Comparison> {
+  return request(`${pr(companyID)}/t4/${year}/comparison`);
+}
+
+export async function saveT4Comparison(companyID: string, year: number, c: T4Comparison): Promise<T4Comparison> {
+  return request(`${pr(companyID)}/t4/${year}/comparison`, json('PUT', c));
 }
 
 /** Slips with full SINs, for printing (audited); no employees = everyone. */

@@ -50,6 +50,12 @@
 - 文件已用官方 XSD 验证（T4：2027 版，1-27-1；ROE：PayrollExtractXmlV2），**但没有实际上传过 CRA 或 ROE Web**。
 - 下载 XML、打印 T4、下载 ROE 都写入审计日志（含完整 SIN）。
 
+### T4 Summary 与对数（v0.23）
+
+- T4 页 › “T4 Summary / 对数”：按 CRA 行号列出整张 Summary，再逐人逐栏列出 T4，旁边可填另一个系统（默认 PAYEVO）的数字，当场算差异，可打印。
+- 空白 = 没核对，0 = 对方确实是 0。数字存在 `payroll.t4_comparisons`，只用来核对，不影响 Citus 的 T4 和申报文件。
+- **2026 年的 T4 由 PAYEVO 申报**，Citus 的只用于测试对数，不要把 Citus 的 2026 年 XML 上传到 CRA。
+
 ### 要注意
 
 - 申报 2026 年 T4：截止 2027-03-01（2 月 28 日是周日）；CRA 从 2027-01-11 起接受 2027 版文件。

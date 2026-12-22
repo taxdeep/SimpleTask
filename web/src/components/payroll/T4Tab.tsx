@@ -1,5 +1,5 @@
 import { Fragment, FormEvent, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, Plus, Printer, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Plus, Printer, Scale, X } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { discardT4, downloadT4, getT4, markT4Filed, prepareT4, printT4, setT4Adjustments } from '../../lib/api';
 import { todayStr } from '../../lib/fiscalYear';
@@ -8,6 +8,7 @@ import { fmtUnits, toUnits } from '../../lib/money';
 import type { T4Adjustment, T4Filing, T4Print, T4Return, T4Slip } from '../../lib/types';
 import type { Say } from './EmployeesTab';
 import { fmt, IssueList, text, YearNav } from './filing';
+import T4Compare from './T4Compare';
 import T4Slips from './T4Slips';
 
 const BADGE = { new: 'badge-info', filed: 'badge-ok', changed: 'badge-locked', removed: 'badge-bad' };
@@ -20,6 +21,8 @@ export default function T4Tab({ companyID, say, onSettings }: { companyID: strin
   const [y, m] = todayStr().split('-').map(Number);
   const year = Number(params.get('year')) || (m <= 3 ? y - 1 : y);
   const setYear = (n: number) => setParams((p) => { const q = new URLSearchParams(p); q.set('year', String(n)); return q; }, { replace: true });
+  const compare = params.get('view') === 'compare';
+  const setCompare = (on: boolean) => setParams((p) => { const q = new URLSearchParams(p); if (on) q.set('view', 'compare'); else q.delete('view'); return q; });
   const [r, setR] = useState<T4Return | null>(null);
   const [open, setOpen] = useState('');
   const [print, setPrint] = useState<T4Print | null>(null);
@@ -55,12 +58,14 @@ export default function T4Tab({ companyID, say, onSettings }: { companyID: strin
       <h2>{t('t4.title')}</h2>
       <YearNav year={year} set={setYear} />
       <div className="grow" />
+      {r && <button className="ghost act" type="button" onClick={() => { say.ok(''); setCompare(true); }}><Scale size={14} /> {t('t4c.open.button')}</button>}
       {r && r.slips.some((s) => s.status !== 'removed') && (
         <button className="ghost act" type="button" disabled={busy} onClick={() => showPrint([])}><Printer size={14} /> {t('t4.print')}</button>
       )}
     </div>
   );
   if (!r) return <section className="card">{bar}</section>;
+  if (compare) return <T4Compare companyID={companyID} r={r} say={say} onBack={() => { say.ok(''); setCompare(false); }} />;
 
   const count = (s: T4Slip['status']) => r.slips.filter((x) => x.status === s).length;
   const fresh = count('new');

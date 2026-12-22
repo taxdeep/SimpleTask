@@ -35,7 +35,7 @@ export default function PayrollPage() {
 
   const say = { error: (e: unknown) => { setOk(''); setError(errText(e)); }, ok: (m: string) => { setError(''); setOk(m); } };
 
-  const go = (k: Tab) => { setTab(k, { run: '', step: '', year: '', roe: '' }); setError(''); setOk(''); };
+  const go = (k: Tab) => { setTab(k, { run: '', step: '', year: '', roe: '', view: '' }); setError(''); setOk(''); };
   const settings = () => go('settings');
 
   return (

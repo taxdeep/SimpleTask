@@ -112,6 +112,16 @@ func (s *Server) Register(r chi.Router) {
 			}
 			return s.svc.SetT4Adjustments(q.Context(), tx, year(q), chi.URLParam(q, "employeeID"), in.Adjustments)
 		}))
+		r.Get("/t4/{year}/comparison", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.GetT4Comparison(q.Context(), tx, year(q))
+		}))
+		r.Put("/t4/{year}/comparison", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in T4Comparison
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.SaveT4Comparison(q.Context(), tx, year(q), in)
+		}))
 		// POST, not GET, for whatever hands out SINs: each writes an audit record.
 		r.Post("/t4/{year}/print", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
 			var in struct {

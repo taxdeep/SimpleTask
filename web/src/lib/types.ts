@@ -943,6 +943,15 @@ export interface T4Return {
   mandatory: boolean;
 }
 
+/** Another payroll system's figures; a box that was not typed in is absent. */
+export interface T4Comparison {
+  year: number;
+  source: string;
+  summary: Record<string, string>;
+  slips: { employee_id: string; province: string; name: string; boxes: Record<string, string> }[];
+  version: number;
+}
+
 export interface T4Print { year: number; employer: string; slips: T4Slip[] }
 
 export interface ROESummary {

@@ -611,3 +611,60 @@ func TestROE(t *testing.T) {
 		t.Errorf("%d periods for a year of employment", len(z.Periods))
 	}
 }
+
+func TestT4Comparison(t *testing.T) {
+	f := newFixture(t)
+	e := f.employee(onFile(hourly("CP", "20", "0"), "546454281"))
+	get := func(year int) payroll.T4Comparison {
+		t.Helper()
+		return ok[payroll.T4Comparison](f)(call(f, func(ctx context.Context, tx platform.Tx) (payroll.T4Comparison, error) {
+			return f.svc.GetT4Comparison(ctx, tx, year)
+		}))
+	}
+	save := func(x payroll.T4Comparison) (payroll.T4Comparison, error) {
+		return call(f, func(ctx context.Context, tx platform.Tx) (payroll.T4Comparison, error) {
+			return f.svc.SaveT4Comparison(ctx, tx, 2026, x)
+		})
+	}
+	x := get(2026)
+	if x.Version != 0 || x.Source != "PAYEVO" || x.Summary == nil || x.Slips == nil {
+		t.Fatalf("before any: %+v", x)
+	}
+	slip := payroll.T4ComparisonSlip{EmployeeID: e.ID, Province: "BC", Name: " Cee Pee ",
+		Boxes: payroll.T4Boxes{"14": dec("1200.50"), "16A": dec("0"), "40": dec("-5")}}
+	x.Source, x.Summary = "  Other   System ", payroll.T4Boxes{"88": dec("1"), "80": dec("300.10")}
+	x.Slips = []payroll.T4ComparisonSlip{slip, {EmployeeID: e.ID, Province: "AB"}} // nothing typed for Alberta
+	x, err := save(x)
+	f.must(err)
+	if x.Version != 1 || x.Source != "Other System" || len(x.Slips) != 1 || x.Slips[0].Name != "Cee Pee" || len(x.Slips[0].Boxes) != 3 {
+		t.Fatalf("saved: %+v", x)
+	}
+	eqd(t, "14", x.Slips[0].Boxes["14"], "1200.5")
+	eqd(t, "80", x.Summary["80"], "300.1")
+	if _, typed := x.Slips[0].Boxes["16A"]; !typed { // a zero is an answer
+		t.Error("the zero in 16A was lost")
+	}
+	if y := get(2025); y.Version != 0 || len(y.Slips) != 0 {
+		t.Errorf("another year: %+v", y)
+	}
+	stale := x
+	stale.Version = 0
+	_, err = save(stale)
+	f.wantCode(err, "payroll.t4.version_conflict")
+	bad := func(code string, change func(*payroll.T4Comparison)) {
+		t.Helper()
+		y := get(2026)
+		change(&y)
+		_, err := save(y)
+		f.wantCode(err, code)
+	}
+	bad("payroll.t4.bad_box", func(y *payroll.T4Comparison) { y.Summary["99"] = dec("1") })
+	bad("payroll.t4.bad_box", func(y *payroll.T4Comparison) { y.Slips[0].Boxes["88"] = dec("1") })
+	bad("payroll.t4.bad_amount", func(y *payroll.T4Comparison) { y.Summary["14"] = dec("1.005") })
+	bad("payroll.t4.bad_amount", func(y *payroll.T4Comparison) { y.Summary["88"] = dec("1.5") })
+	bad("payroll.t4.duplicate_slip", func(y *payroll.T4Comparison) { y.Slips = append(y.Slips, y.Slips[0]) })
+	bad("payroll.employee.not_found", func(y *payroll.T4Comparison) { y.Slips[0].EmployeeID = "11111111-1111-4111-8111-111111111111" })
+	if y := get(2026); y.Version != 1 {
+		t.Errorf("a refused change was kept: %+v", y)
+	}
+}
