@@ -221,6 +221,8 @@ const dict = {
   // Dashboard greeting
   'dash.greeting': { zh: '你好', en: 'Good' },
   'dash.afternoon': { zh: '，下午好！', en: ' afternoon!' },
+  'dash.morning': { zh: '，早上好！', en: ' morning!' },
+  'dash.evening': { zh: '，晚上好！', en: ' evening!' },
   'dash.actions.title': { zh: '快捷操作', en: 'Create actions' },
   'dash.actions.invoice': { zh: '新建发票', en: 'New invoice' },
   'dash.actions.bill': { zh: '新建账单', en: 'New bill' },
@@ -237,7 +239,7 @@ const dict = {
   'dash.pnl.income': { zh: '收入', en: 'Income' },
   'dash.pnl.expense': { zh: '费用', en: 'Expenses' },
   'dash.exp.title': { zh: '支出', en: 'EXPENSES' },
-  'dash.exp.period': { zh: '近 30 天', en: 'Last 30 days' },
+  'dash.exp.period': { zh: '本财年', en: 'This fiscal year' },
   'dash.exp.spent': { zh: '支出', en: 'Spending' },
   'dash.bank.title': { zh: '银行账户', en: 'BANK ACCOUNTS' },
   'dash.bank.balance': { zh: '余额', en: 'Balance' },

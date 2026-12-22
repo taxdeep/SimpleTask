@@ -4,6 +4,7 @@ import { balanceSheet, incomeStatement, myCompanies, trialBalance } from '../lib
 import { currentFiscalYear, todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
 import type { BalanceRow } from '../lib/types';
+import { useCompanyCurrencies } from '../lib/currencies';
 
 /**
  * The company home page. Mirrors the reference layout:
@@ -81,20 +82,22 @@ export default function DashboardPage() {
     (n < 0 ? '-' : '') +
     Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  const cur = 'CAD';
+  const cur = useCompanyCurrencies(companyID).base;
+  // Greeting by the local time of day.
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? 'dash.morning' : hour < 18 ? 'dash.afternoon' : 'dash.evening';
   const base = `/c/${companyID}`;
 
   return (
     <div className="dash">
       {/* ── Top: greeting + quick actions + at-a-glance ─────────────────── */}
       <section className="dash-top">
-        <h1 className="dash-greeting">{t('dash.greeting')}{t('dash.afternoon')}</h1>
+        <h1 className="dash-greeting">{t('dash.greeting')}{t(greet)}</h1>
 
         <div className="dash-actions">
           <Link to={`${base}/ar`} className="pill">{t('dash.actions.invoice')} +</Link>
           <Link to={`${base}/ap`} className="pill">{t('dash.actions.bill')} +</Link>
           <Link to={`${base}/entries`} className="pill">{t('dash.actions.entry')} +</Link>
-          <span className="pill link">{t('dash.actions.showAll')}</span>
         </div>
 
         <h2 className="dash-section-title">{t('dash.glance.title')}</h2>

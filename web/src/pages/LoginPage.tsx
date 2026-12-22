@@ -3,7 +3,7 @@ import { login } from '../lib/api';
 import { useLang } from '../lib/i18n';
 
 export default function LoginPage({ onLogin }: { onLogin: () => void }) {
-  const [email, setEmail] = useState('lei@example.com');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

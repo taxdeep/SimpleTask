@@ -397,7 +397,7 @@ export default function ApPage(_props: { userId?: string }) {
           </div>
           <table className="report">
             <thead>
-              <tr><th>{t('ap.billNo')}</th><th>{t('party.vendor')}</th><th>{t('ap.billDate')}</th><th>{t('ar.due')}</th><th>{t('doc.status')}</th><th className="num">{t('ap.total')}</th><th className="num">{t('doc.paid')}</th><th className="num">{t('doc.owing')}</th></tr>
+              <tr><th>{t('ap.billNo')}</th><th>{t('party.vendor')}</th><th>{t('ap.billDate')}</th><th>{t('ap.due')}</th><th>{t('doc.status')}</th><th className="num">{t('ap.total')}</th><th className="num">{t('ap.paid')}</th><th className="num">{t('doc.owing')}</th></tr>
             </thead>
             <tbody>
               {shownBills.length === 0 && <tr><td colSpan={8} className="muted">{t(q ? 'search.noMatch' : 'ap.noBills')}</td></tr>}

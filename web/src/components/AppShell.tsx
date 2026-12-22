@@ -196,10 +196,6 @@ export default function AppShell({
                 onClick={() => { setLang('en'); onLanguageChange?.('en'); }}
               >EN</button>
             </div>
-            {company && (
-              <Link to={`/c/${company.ID}/members`} className="toolbar-link">{t('nav.members')}</Link>
-            )}
-            {isSysadmin && <Link to="/admin" className="toolbar-link">{t('nav.admin')}</Link>}
             <button
               className="toolbar-link"
               onClick={async () => { await logout(); window.location.href = '/'; }}
