@@ -71,6 +71,11 @@ func Mount(r chi.Router, eng engineapi.Engine) {
 		r.Get("/balance-sheet", yearReport(eng, glapi.ReportQuery.BalanceSheet))
 		r.Get("/income-statement", yearReport(eng, glapi.ReportQuery.IncomeStatement))
 		r.Get("/accounts/{code}/detail", accountDetailHandler(eng))
+		// v0.17: date-range statements and the account ledger.
+		r.Get("/statements/profit-loss", profitLossHandler(eng))
+		r.Get("/statements/balance-sheet", balanceSheetHandler(eng))
+		r.Get("/statements/trial-balance", trialBalanceHandler(eng))
+		r.Get("/accounts/{code}/ledger", ledgerHandler(eng))
 	})
 }
 

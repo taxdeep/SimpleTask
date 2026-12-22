@@ -46,12 +46,14 @@ func (s *Store) List(ctx context.Context, tx platform.Tx) ([]glapi.ChartAccount,
 		)
 		SELECT a.id::text, a.code, a.name, a.type::text, a.currency,
 		       a.is_postable, a.control_module, a.is_active,
+		       a.report_group, COALESCE(p.code, ''),
 		       COALESCE(t.debit, 0)::text,
 		       COALESCE(t.credit, 0)::text,
 		       COALESCE((SELECT string_agg(r.role, ',' ORDER BY r.role) FROM gl.account_roles r
 		                 WHERE r.company_id = a.company_id AND r.account_id = a.id), '')
 		FROM gl.accounts a
 		LEFT JOIN t ON t.account_id = a.id
+		LEFT JOIN gl.accounts p ON p.id = a.parent_id
 		WHERE a.company_id = $1
 		ORDER BY a.code`, string(tx.CompanyID()))
 	if err != nil {
@@ -61,12 +63,13 @@ func (s *Store) List(ctx context.Context, tx platform.Tx) ([]glapi.ChartAccount,
 	var out []glapi.ChartAccount
 	for rows.Next() {
 		var a glapi.ChartAccount
-		var typ, debit, credit, roles string
+		var typ, group, debit, credit, roles string
 		if err := rows.Scan(&a.ID, &a.Code, &a.Name, &typ, &a.Currency,
-			&a.IsPostable, &a.ControlModule, &a.IsActive, &debit, &credit, &roles); err != nil {
+			&a.IsPostable, &a.ControlModule, &a.IsActive, &group, &a.ParentCode,
+			&debit, &credit, &roles); err != nil {
 			return nil, err
 		}
-		a.Type = glapi.AccountType(typ)
+		a.Type, a.ReportGroup = glapi.AccountType(typ), glapi.ReportGroup(group)
 		a.Debit = mustMoney(debit)
 		a.Credit = mustMoney(credit)
 		a.Balance = a.Debit.Sub(a.Credit)
@@ -102,17 +105,16 @@ func (s *Store) Create(ctx context.Context, tx platform.Tx, in glapi.ChartInput)
 	if exists {
 		return glapi.ChartAccount{}, gl_domain.Refuse("gl.account_exists", "gl: account %s already exists", in.Code)
 	}
-	var a glapi.ChartAccount
-	var typ string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable, created_by)
-		VALUES ($1, $2, $3, $4::gl_account_type, $5, $6, NULLIF($7, '')::uuid)
-		RETURNING id::text, code, name, type::text, currency, is_postable,
-		        control_module, is_active`,
+	parentID, group, err := s.placement(ctx, tx, in, "", false)
+	if err != nil {
+		return glapi.ChartAccount{}, err
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable, created_by,
+		                         report_group, parent_id)
+		VALUES ($1, $2, $3, $4::gl_account_type, $5, $6, NULLIF($7, '')::uuid, $8, NULLIF($9, '')::uuid)`,
 		string(tx.CompanyID()), in.Code, in.Name, string(in.Type),
-		in.Currency, in.IsPostable, string(tx.UserID())).
-		Scan(&a.ID, &a.Code, &a.Name, &typ, &a.Currency,
-			&a.IsPostable, &a.ControlModule, &a.IsActive)
+		in.Currency, in.IsPostable, string(tx.UserID()), string(group), parentID)
 	if isUniqueViolation(err) {
 		// Created concurrently since the check above.
 		return glapi.ChartAccount{}, gl_domain.Refuse("gl.account_exists", "gl: account %s already exists", in.Code)
@@ -120,8 +122,76 @@ func (s *Store) Create(ctx context.Context, tx platform.Tx, in glapi.ChartInput)
 	if err != nil {
 		return glapi.ChartAccount{}, fmt.Errorf("gl: create account: %w", err)
 	}
-	a.Type = glapi.AccountType(typ)
+	return s.chartAccount(ctx, tx, in.Code)
+}
+
+// chartAccount reads one account as Create and Update return it (without
+// balance or roles).
+func (s *Store) chartAccount(ctx context.Context, tx platform.Tx, code string) (glapi.ChartAccount, error) {
+	var a glapi.ChartAccount
+	var typ, group string
+	err := tx.QueryRowContext(ctx, `
+		SELECT a.id::text, a.code, a.name, a.type::text, a.currency, a.is_postable,
+		       a.control_module, a.is_active, a.report_group, COALESCE(p.code, '')
+		FROM gl.accounts a
+		LEFT JOIN gl.accounts p ON p.id = a.parent_id
+		WHERE a.company_id = $1 AND a.code = $2`,
+		string(tx.CompanyID()), code).
+		Scan(&a.ID, &a.Code, &a.Name, &typ, &a.Currency, &a.IsPostable,
+			&a.ControlModule, &a.IsActive, &group, &a.ParentCode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, ErrNotFound
+	}
+	if err != nil {
+		return a, fmt.Errorf("gl: read account: %w", err)
+	}
+	a.Type, a.ReportGroup = glapi.AccountType(typ), glapi.ReportGroup(group)
+	a.Balance, a.Debit, a.Credit = platform.ZeroMoney(), platform.ZeroMoney(), platform.ZeroMoney()
 	return a, nil
+}
+
+// placement checks where an account goes in the reports and returns its
+// parent's id ("" for none) and its report group ("" to infer it). selfID is
+// the account being updated ("" when creating); hasChildren whether it has
+// sub-accounts. Sub-accounts are one level deep: a parent is a top-level
+// account of the same type, an account with sub-accounts cannot become
+// one, and a sub-account takes its parent's group.
+func (s *Store) placement(ctx context.Context, tx platform.Tx, in glapi.ChartInput, selfID string, hasChildren bool) (string, glapi.ReportGroup, error) {
+	group := glapi.ReportGroup(strings.TrimSpace(string(in.ReportGroup)))
+	if group != "" && !glapi.GroupOf(in.Type, group) {
+		return "", "", gl_domain.Refuse("gl.bad_report_group",
+			"gl: %q is not a report group of %s accounts", group, in.Type)
+	}
+	parent := strings.TrimSpace(in.ParentCode)
+	if parent == "" {
+		return "", group, nil
+	}
+	if hasChildren {
+		return "", "", gl_domain.Refuse("gl.parent_has_children",
+			"gl: an account with sub-accounts cannot become a sub-account")
+	}
+	var pid, ptype, pgroup, pparent string
+	err := tx.QueryRowContext(ctx, `
+		SELECT id::text, type::text, report_group, COALESCE(parent_id::text, '')
+		FROM gl.accounts WHERE company_id = $1 AND code = $2`,
+		string(tx.CompanyID()), parent).Scan(&pid, &ptype, &pgroup, &pparent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", gl_domain.Refuse("gl.bad_parent", "gl: parent account %s does not exist", parent)
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("gl: parent account: %w", err)
+	}
+	switch {
+	case pid == selfID:
+		return "", "", gl_domain.Refuse("gl.bad_parent", "gl: an account cannot be its own parent")
+	case pparent != "":
+		return "", "", gl_domain.Refuse("gl.parent_is_sub",
+			"gl: %s is itself a sub-account; sub-accounts are one level deep", parent)
+	case glapi.AccountType(ptype) != in.Type:
+		return "", "", gl_domain.Refuse("gl.parent_type",
+			"gl: parent %s is a %s account; a sub-account has its parent's type", parent, ptype)
+	}
+	return pid, glapi.ReportGroup(pgroup), nil
 }
 
 // isUniqueViolation reports a PostgreSQL unique_violation (23505).
@@ -144,6 +214,9 @@ type accountState struct {
 	IsPostable, IsActive              bool
 	Used                              bool           // has journal lines
 	Net                               platform.Money // all-time debit - credit
+	ReportGroup                       string
+	ParentID                          string
+	ActiveChildren, Children          int
 }
 
 // accountState loads an account and its use, locking the row so a posting
@@ -156,11 +229,17 @@ func (s *Store) accountState(ctx context.Context, tx platform.Tx, code string) (
 		SELECT a.id::text, a.type::text, a.currency, a.control_module, a.is_postable, a.is_active,
 		       EXISTS(SELECT 1 FROM gl.journal_lines l WHERE l.company_id = a.company_id AND l.account_id = a.id),
 		       COALESCE((SELECT SUM(b.debit_total - b.credit_total) FROM gl.balances b
-		                 WHERE b.company_id = a.company_id AND b.account_id = a.id), 0)::text
+		                 WHERE b.company_id = a.company_id AND b.account_id = a.id), 0)::text,
+		       a.report_group, COALESCE(a.parent_id::text, ''),
+		       (SELECT count(*) FILTER (WHERE c.is_active) FROM gl.accounts c
+		        WHERE c.company_id = a.company_id AND c.parent_id = a.id),
+		       (SELECT count(*) FROM gl.accounts c
+		        WHERE c.company_id = a.company_id AND c.parent_id = a.id)
 		FROM gl.accounts a
 		WHERE a.company_id = $1 AND a.code = $2
 		FOR UPDATE OF a`, string(tx.CompanyID()), code).
-		Scan(&st.ID, &st.Type, &st.Currency, &st.ControlModule, &st.IsPostable, &st.IsActive, &st.Used, &net)
+		Scan(&st.ID, &st.Type, &st.Currency, &st.ControlModule, &st.IsPostable, &st.IsActive, &st.Used, &net,
+			&st.ReportGroup, &st.ParentID, &st.ActiveChildren, &st.Children)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, ErrNotFound
 	}
@@ -298,24 +377,39 @@ func (s *Store) Update(ctx context.Context, tx platform.Tx, code string, in glap
 		return glapi.ChartAccount{}, gl_domain.Refuse("gl.account_has_balance",
 			"gl: %s has a balance of %s; it must stay postable", code, cur.Net)
 	}
-	var a glapi.ChartAccount
-	var typ string
-	err = tx.QueryRowContext(ctx, `
+	if typeChanged && cur.Children > 0 {
+		return glapi.ChartAccount{}, gl_domain.Refuse("gl.account_has_children",
+			"gl: %s has sub-accounts; its type cannot change", code)
+	}
+	if in.ReportGroup == "" && !typeChanged {
+		in.ReportGroup = glapi.ReportGroup(cur.ReportGroup)
+	}
+	parentID, group, err := s.placement(ctx, tx, in, cur.ID, cur.Children > 0)
+	if err != nil {
+		return glapi.ChartAccount{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE gl.accounts
 		SET name = $2, type = $3::gl_account_type, currency = $4,
-		    is_postable = $5, version = version + 1
-		WHERE company_id = $1 AND code = $6
-		RETURNING id::text, code, name, type::text, currency, is_postable,
-		        control_module, is_active`,
+		    is_postable = $5, report_group = $7, parent_id = NULLIF($8, '')::uuid,
+		    version = version + 1
+		WHERE company_id = $1 AND code = $6`,
 		string(tx.CompanyID()), in.Name, string(in.Type), in.Currency,
-		in.IsPostable, code).
-		Scan(&a.ID, &a.Code, &a.Name, &typ, &a.Currency,
-			&a.IsPostable, &a.ControlModule, &a.IsActive)
-	if err != nil {
+		in.IsPostable, code, string(group), parentID); err != nil {
 		return glapi.ChartAccount{}, fmt.Errorf("gl: update account: %w", err)
 	}
-	a.Type = glapi.AccountType(typ)
-	return a, nil
+	// Sub-accounts follow their parent's group.
+	if cur.Children > 0 {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE gl.accounts c SET report_group = p.report_group, version = c.version + 1
+			FROM gl.accounts p
+			WHERE c.company_id = $1 AND p.id = $2::uuid AND c.parent_id = p.id
+			  AND c.report_group <> p.report_group`,
+			string(tx.CompanyID()), cur.ID); err != nil {
+			return glapi.ChartAccount{}, fmt.Errorf("gl: sub-account groups: %w", err)
+		}
+	}
+	return s.chartAccount(ctx, tx, code)
 }
 
 // Deactivate soft-deletes an account. It never touches gl.balances or
@@ -336,6 +430,10 @@ func (s *Store) Deactivate(ctx context.Context, tx platform.Tx, code string) err
 	if cur.ControlModule != "" {
 		return gl_domain.Refuse("gl.account_control",
 			"gl: %s is a control account of the %s module and cannot be deactivated", code, cur.ControlModule)
+	}
+	if cur.ActiveChildren > 0 {
+		return gl_domain.Refuse("gl.account_has_children",
+			"gl: %s has active sub-accounts; deactivate or move them first", code)
 	}
 	roles, err := s.systemRoles(ctx, tx, cur.ID, code)
 	if err != nil {

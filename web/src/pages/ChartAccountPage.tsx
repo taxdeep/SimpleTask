@@ -14,12 +14,27 @@ import { useLang, type TKey } from '../lib/i18n';
 import { rank } from '../lib/search';
 import { useCompanyCurrencies } from '../lib/currencies';
 import ListFilter, { useListFilter } from '../components/ListFilter';
-import type { AccountRole, ChartAccount, ChartInput } from '../lib/types';
+import { REPORT_GROUPS, type AccountRole, type ChartAccount, type ChartInput } from '../lib/types';
 import { confirm } from '../ui';
 
 const emptyForm: ChartInput = {
-  code: '', name: '', type: 'asset', currency: 'CAD', is_postable: true,
+  code: '', name: '', type: 'asset', currency: 'CAD', is_postable: true, report_group: '', parent_code: '',
 };
+
+/** Accounts in tree order: each top-level account followed by its sub-accounts. */
+function treeOrder(list: ChartAccount[]): ChartAccount[] {
+  const codes = new Set(list.map((a) => a.code));
+  const kids = new Map<string, ChartAccount[]>();
+  const top: ChartAccount[] = [];
+  for (const a of list) {
+    if (a.parent_code && codes.has(a.parent_code)) {
+      kids.set(a.parent_code, [...(kids.get(a.parent_code) ?? []), a]);
+    } else {
+      top.push(a);
+    }
+  }
+  return top.flatMap((a) => [a, ...(kids.get(a.code) ?? [])]);
+}
 
 /** The label key of a system role; an unknown role shows as itself. */
 const ROLE_KEYS = new Set<string>(['ar_control', 'ap_control', 'current_earnings', 'retained_earnings',
@@ -49,7 +64,10 @@ export default function ChartAccountPage() {
   const [form, setForm] = useState<ChartInput>(emptyForm);
   const [editingCode, setEditingCode] = useState('');
   const [q, setQ, listRef] = useListFilter<HTMLElement>();
-  const shownAccounts = useMemo(() => rank(accounts, q, (a) => [a.code, a.name, a.type, a.currency, a.control_module]), [accounts, q]);
+  const shownAccounts = useMemo(
+    () => (q ? rank(accounts, q, (a) => [a.code, a.name, a.type, a.currency, a.control_module]) : treeOrder(accounts)),
+    [accounts, q],
+  );
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
@@ -102,6 +120,7 @@ export default function ChartAccountPage() {
     setForm({
       code: a.code, name: a.name, type: a.type,
       currency: a.currency, is_postable: a.is_postable,
+      report_group: a.report_group, parent_code: a.parent_code,
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -156,7 +175,11 @@ export default function ChartAccountPage() {
     : [cur.base];
 
   function setType(ty: ChartInput['type']) {
-    setForm((f) => ({ ...f, type: ty, currency: ty === 'asset' || ty === 'liability' ? f.currency : cur.base }));
+    // A new type has its own groups (the server infers one) and parents.
+    setForm((f) => ({
+      ...f, type: ty, currency: ty === 'asset' || ty === 'liability' ? f.currency : cur.base,
+      report_group: '', parent_code: '',
+    }));
   }
 
   const set = (k: keyof ChartInput) =>
@@ -167,6 +190,14 @@ export default function ChartAccountPage() {
   const locked = (a?: ChartAccount) => !!a && (!!a.control_module || (a.roles?.length ?? 0) > 0);
   const editingAccount = editingCode ? accounts.find((a) => a.code === editingCode) : undefined;
   const fieldsLocked = locked(editingAccount);
+
+  // Sub-accounts are one level deep: a parent is an active top-level account
+  // of the same type; an account with sub-accounts cannot have a parent.
+  const hasChildren = !!editingCode && accounts.some((a) => a.parent_code === editingCode);
+  const parentChoices = accounts.filter((a) => a.type === form.type && !a.parent_code
+    && a.code !== editingCode && (a.is_active || a.code === form.parent_code));
+  const parent = form.parent_code ? accounts.find((a) => a.code === form.parent_code) : undefined;
+  const groupShown = parent ? parent.report_group : form.report_group;
 
   // Accounts that may hold a role: active, postable, not a control account,
   // of the role's type and in the base currency (the server's rule).
@@ -246,6 +277,38 @@ export default function ChartAccountPage() {
               <div className="grow" />
             </div>
             <div className="form-row">
+              <label>
+                {t('chart.parent')}
+                <select
+                  value={form.parent_code ?? ''}
+                  onChange={(e) => setForm((f) => ({ ...f, parent_code: e.target.value }))}
+                  disabled={hasChildren}
+                  title={hasChildren ? t('chart.hasChildren') : t('chart.parentHint')}
+                >
+                  <option value="">{t('chart.parentNone')}</option>
+                  {parentChoices.map((a) => (
+                    <option key={a.code} value={a.code}>{a.code} · {a.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                {t('chart.group')}
+                <select
+                  value={groupShown ?? ''}
+                  onChange={(e) => setForm((f) => ({ ...f, report_group: e.target.value as ChartInput['report_group'] }))}
+                  disabled={!!parent}
+                  title={parent ? t('chart.parentHint') : undefined}
+                >
+                  {!groupShown && <option value="">—</option>}
+                  {REPORT_GROUPS[form.type].map((g) => (
+                    <option key={g} value={g}>{t(`group.${g}` as TKey)}</option>
+                  ))}
+                </select>
+              </label>
+              <span className="muted small chart-cur-hint">{hasChildren ? t('chart.hasChildren') : t('chart.parentHint')}</span>
+              <div className="grow" />
+            </div>
+            <div className="form-row">
               <button className="primary" type="submit" disabled={busy}>
                 {editingCode ? t('common.save') : t('chart.add')}
               </button>
@@ -264,6 +327,7 @@ export default function ChartAccountPage() {
                 <th>{t('chart.code')}</th>
                 <th>{t('chart.name')}</th>
                 <th>{t('chart.type')}</th>
+                <th>{t('chart.group')}</th>
                 <th>{t('chart.currency')}</th>
                 <th>{t('chart.postable')}</th>
                 <th>{t('chart.control')}</th>
@@ -273,16 +337,17 @@ export default function ChartAccountPage() {
             </thead>
             <tbody>
               {shownAccounts.length === 0 && (
-                <tr><td colSpan={8} className="muted">{t(q ? 'search.noMatch' : 'chart.empty')}</td></tr>
+                <tr><td colSpan={9} className="muted">{t(q ? 'search.noMatch' : 'chart.empty')}</td></tr>
               )}
               {shownAccounts.map((a) => (
-                <tr key={a.id} className={a.is_active ? '' : 'muted'}>
+                <tr key={a.id} className={`${a.is_active ? '' : 'muted'}${a.parent_code && !q ? ' chart-sub' : ''}`}>
                   <td>{a.code}</td>
                   <td>
                     {a.name}
                     {(a.roles ?? []).map((r) => <span key={r} className="chart-role">{roleLabel(r)}</span>)}
                   </td>
                   <td>{t(`chart.type.${a.type}`)}</td>
+                  <td>{a.report_group ? t(`group.${a.report_group}` as TKey) : '—'}</td>
                   <td>{a.currency}</td>
                   <td>{a.is_postable ? t('common.yes') : t('common.no')}</td>
                   <td>{a.control_module || '—'}</td>

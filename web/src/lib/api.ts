@@ -6,6 +6,8 @@
 import type {
   ApiError,
   AccountDetail,
+  AccountLedger,
+  Statement,
   Allocation,
   BalanceRow,
   BankAccount,
@@ -144,6 +146,18 @@ function friendlyError(body: Partial<ApiError>): string {
       return zh ? '这个系统科目由业务模块固定，不能更换' : 'This system role is fixed by its module and cannot move';
     case 'gl.bad_role_account':
       return (zh ? '所选科目不适合该用途：' : 'That account cannot hold this role: ') + detail(body);
+    case 'gl.bad_report_group':
+      return zh ? '报表分组与科目类型不符' : 'That report group does not belong to the account type';
+    case 'gl.bad_parent':
+      return zh ? '父科目不存在，或不能选自己' : 'The parent account does not exist, or is the account itself';
+    case 'gl.parent_is_sub':
+      return zh ? '所选父科目本身是子科目；子科目只能有一层' : 'That parent is itself a sub-account; sub-accounts are one level deep';
+    case 'gl.parent_type':
+      return zh ? '子科目必须与父科目类型相同' : 'A sub-account must have its parent\'s type';
+    case 'gl.parent_has_children':
+      return zh ? '该科目下有子科目，不能再设为其他科目的子科目' : 'The account has sub-accounts, so it cannot become a sub-account';
+    case 'gl.account_has_children':
+      return zh ? '该科目下有子科目：不能改类型；停用前请先停用或移走子科目' : 'The account has sub-accounts: its type cannot change, and they must be deactivated or moved before it is';
     case 'gl.account_exists':
       return zh ? '科目代码已存在' : 'An account with that code already exists';
     case 'bank.code_block_full':
@@ -482,6 +496,42 @@ export async function balanceSheet(companyID: string, fiscalYear: number): Promi
 /** GET /api/c/{companyID}/reporting/income-statement?fiscal_year=YYYY */
 export async function incomeStatement(companyID: string, fiscalYear: number): Promise<BalanceRow[]> {
   return request(`/c/${companyID}/reporting/income-statement?fiscal_year=${fiscalYear}`);
+}
+
+/** A date range for the statements; from "" means from the first entry. */
+export interface DateRange {
+  from: string;
+  to: string;
+}
+
+/** GET …/reporting/statements/profit-loss — the income statement, one column per range. */
+export async function profitLoss(companyID: string, ranges: DateRange[], zero: boolean): Promise<Statement> {
+  const qs = new URLSearchParams();
+  for (const r of ranges) qs.append('range', `${r.from}..${r.to}`);
+  if (zero) qs.set('zero', '1');
+  return request(`/c/${companyID}/reporting/statements/profit-loss?${qs}`);
+}
+
+/** GET …/reporting/statements/balance-sheet — one column per as-of date. */
+export async function balanceSheetAsOf(companyID: string, dates: string[], zero: boolean): Promise<Statement> {
+  const qs = new URLSearchParams();
+  for (const d of dates) qs.append('as_of', d);
+  if (zero) qs.set('zero', '1');
+  return request(`/c/${companyID}/reporting/statements/balance-sheet?${qs}`);
+}
+
+/** GET …/reporting/statements/trial-balance — as of a date. */
+export async function trialBalanceAsOf(companyID: string, date: string, zero: boolean): Promise<Statement> {
+  const qs = new URLSearchParams({ as_of: date });
+  if (zero) qs.set('zero', '1');
+  return request(`/c/${companyID}/reporting/statements/trial-balance?${qs}`);
+}
+
+/** GET …/reporting/accounts/{code}/ledger — an account's lines in a range. */
+export async function accountLedger(companyID: string, code: string, from: string, to: string): Promise<AccountLedger> {
+  const qs = new URLSearchParams({ to });
+  if (from) qs.set('from', from);
+  return request(`/c/${companyID}/reporting/accounts/${encodeURIComponent(code)}/ledger?${qs}`);
 }
 
 /** GET /api/c/{companyID}/reporting/accounts/{code}/detail */

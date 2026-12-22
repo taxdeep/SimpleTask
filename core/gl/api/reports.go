@@ -91,4 +91,93 @@ type ReportQuery interface {
 	AccountPeriods(ctx context.Context, tx platform.Tx, accountCode string) (AccountDetail, error)
 	// CurrentFiscalYear is the fiscal year of the period containing today.
 	CurrentFiscalYear(ctx context.Context, tx platform.Tx) (int, error)
+
+	// Activity returns every account with its activity in each date range
+	// (one amount per range, closing entries excluded): the income
+	// statement's figures.
+	Activity(ctx context.Context, tx platform.Tx, ranges []DateRange) ([]AccountAmounts, error)
+	// Position returns the books as of each date: the balance sheet's and
+	// the trial balance's figures (see Position).
+	Position(ctx context.Context, tx platform.Tx, asOf []platform.Date) (Position, error)
+	// AccountLedger returns an account's posted lines in a date range with
+	// the balance before it, on the basis the reports use (see
+	// AccountLedger). ErrAccountNotFound if the code does not exist.
+	AccountLedger(ctx context.Context, tx platform.Tx, code string, r DateRange) (AccountLedger, error)
+}
+
+// DateRange is an inclusive range of entry dates. An empty From means from
+// the first entry.
+type DateRange struct {
+	From platform.Date
+	To   platform.Date
+}
+
+// ReportAccount is an account as the statements place it.
+type ReportAccount struct {
+	Code       string
+	Name       string
+	Type       AccountType
+	Group      ReportGroup
+	ParentCode string // "" unless a sub-account
+	IsActive   bool
+}
+
+// AccountAmounts is an account with one base-currency amount (debit -
+// credit) per report column.
+type AccountAmounts struct {
+	ReportAccount
+	Amounts []platform.Money
+}
+
+// Position is the books as of a list of dates (one column per date). For
+// each date, with Y the fiscal year containing it:
+//   - an asset, liability or equity account holds its balance at the date,
+//     without Y's closing entries (they only move Y's profit into equity,
+//     which NetIncome shows);
+//   - an income or expense account holds Y's activity up to the date,
+//     closing entries excluded (the trial balance lists it; the balance
+//     sheet sums it into net income);
+//   - PriorEarnings is the income and expense of fiscal years before Y not
+//     closed into equity.
+//
+// Every column sums to zero.
+type Position struct {
+	Accounts      []AccountAmounts
+	PriorEarnings []platform.Money
+	FiscalYears   []int
+}
+
+// LedgerLine is one posted line of an account.
+type LedgerLine struct {
+	EntryID      string
+	EntryDate    platform.Date
+	FiscalYear   int
+	EntryNo      int
+	EntryType    EntryType
+	Memo         string
+	SourceModule string
+	SourceID     string
+	Currency     string
+	Debit        platform.Money // in the line currency
+	Credit       platform.Money
+	BaseDebit    platform.Money
+	BaseCredit   platform.Money
+	Balance      platform.Money // running, base currency, debit - credit
+}
+
+// AccountLedger is an account's lines in a range on the reports' basis: an
+// income or expense account starts at zero and leaves closing entries out
+// (its total is the income statement's figure); any other account starts
+// at its balance before the range and leaves out the closing entries of
+// the fiscal year containing the range's end (its end balance is the
+// balance sheet's figure).
+type AccountLedger struct {
+	Account  ReportAccount
+	Currency string
+	Range    DateRange
+	Opening  platform.Money
+	Lines    []LedgerLine
+	Closing  platform.Money
+	Debit    platform.Money // base-currency totals of the lines
+	Credit   platform.Money
 }

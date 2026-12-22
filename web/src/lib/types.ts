@@ -449,6 +449,81 @@ export interface ChartAccount {
   credit: string;
   balance: string;
   roles?: string[];
+  /** Where the reports place the account (glapi.ReportGroups). */
+  report_group: ReportGroup;
+  /** The parent's code for a sub-account, "" otherwise. */
+  parent_code: string;
+}
+
+/** Report groups, per account type, in statement order. */
+export const REPORT_GROUPS: Record<ChartAccount['type'], ReportGroup[]> = {
+  asset: ['cash', 'receivable', 'current_asset', 'fixed_asset', 'other_asset'],
+  liability: ['payable', 'credit_card', 'current_liability', 'long_term_liability'],
+  equity: ['equity'],
+  income: ['income', 'other_income'],
+  expense: ['cogs', 'expense', 'other_expense'],
+};
+
+export type ReportGroup =
+  | 'cash' | 'receivable' | 'current_asset' | 'fixed_asset' | 'other_asset'
+  | 'payable' | 'credit_card' | 'current_liability' | 'long_term_liability'
+  | 'equity' | 'income' | 'other_income' | 'cogs' | 'expense' | 'other_expense';
+
+/** A statement line (modules/accounting/reporting/statements.go). */
+export interface StatementNode {
+  kind: 'section' | 'account' | 'computed' | 'summary';
+  key?: string;
+  code?: string;
+  name?: string;
+  inactive?: boolean;
+  /** The line's own amounts, one per column, natural side. */
+  amounts?: string[];
+  /** Section / parent account: the total with its children. */
+  total?: string[];
+  children?: StatementNode[];
+}
+
+export interface StatementColumn {
+  from?: string;
+  to?: string;
+  label?: string;
+}
+
+export interface Statement {
+  kind: 'profit_loss' | 'balance_sheet' | 'trial_balance';
+  columns: StatementColumn[];
+  rows: StatementNode[];
+  /** Per column: what keeps it from balancing ("0" when it ties out). */
+  difference?: string[];
+}
+
+/** One posted line of an account (GET …/reporting/accounts/{code}/ledger). */
+export interface LedgerLine {
+  EntryID: string;
+  EntryDate: string;
+  FiscalYear: number;
+  EntryNo: number;
+  EntryType: string;
+  Memo: string;
+  SourceModule: string;
+  SourceID: string;
+  Currency: string;
+  Debit: string;
+  Credit: string;
+  BaseDebit: string;
+  BaseCredit: string;
+  Balance: string;
+}
+
+export interface AccountLedger {
+  Account: { Code: string; Name: string; Type: ChartAccount['type']; Group: ReportGroup; ParentCode: string; IsActive: boolean };
+  Currency: string;
+  Range: { From: string; To: string };
+  Opening: string;
+  Lines: LedgerLine[];
+  Closing: string;
+  Debit: string;
+  Credit: string;
 }
 
 /** A system account role and the account that holds it. */
@@ -469,6 +544,10 @@ export interface ChartInput {
   type: ChartAccount['type'];
   currency: string;
   is_postable: boolean;
+  /** "" keeps the current group (inferred for a new account). */
+  report_group?: ReportGroup | '';
+  /** "" for a top-level account. */
+  parent_code?: string;
 }
 
 // ── Accounting periods ─────────────────────────────────────────────────────────

@@ -1,348 +1,479 @@
-import { Fragment, useEffect, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
-import { balanceSheet, incomeStatement, trialBalance, accountDetail } from '../lib/api';
-import { useFiscalYear } from '../lib/useFiscalYear';
-import { useUrlTab } from '../lib/urlTab';
-import { useLang } from '../lib/i18n';
-import { fmtUnits, netUnits, sumUnits, toUnits } from '../lib/money';
-import type { AccountDetail, BalanceRow } from '../lib/types';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, Download, Printer, RefreshCw } from 'lucide-react';
+import {
+  accountLedger,
+  balanceSheetAsOf,
+  listChartAccounts,
+  profitLoss,
+  trialBalanceAsOf,
+  type DateRange,
+} from '../lib/api';
+import { useLang, type TKey } from '../lib/i18n';
+import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { todayStr } from '../lib/fiscalYear';
+import { useCompany } from '../lib/useCompany';
+import {
+  PRESETS,
+  addDays,
+  compareRange,
+  fiscalYearStart,
+  presetRange,
+  splitRange,
+  type ColumnsBy,
+  type Compare,
+  type Preset,
+} from '../lib/reportPeriods';
+import StatementTable, {
+  collapsibleIds,
+  downloadText,
+  statementCsv,
+  useNodeLabel,
+  type ColSpec,
+} from '../components/StatementTable';
+import { Checkbox, Combobox, DatePicker, IconButton, Select } from '../ui';
+import type { AccountLedger, ChartAccount, Statement } from '../lib/types';
 
-type Tab = 'trial' | 'balance' | 'income' | 'detail';
-const TABS: readonly Tab[] = ['trial', 'balance', 'income', 'detail'];
-type AccountType = BalanceRow['AccountType'];
+type Tab = 'income' | 'balance' | 'trial' | 'detail';
+const TABS: readonly Tab[] = ['income', 'balance', 'trial', 'detail'];
+const BYS: readonly ColumnsBy[] = ['total', 'month', 'quarter', 'year'];
+const CMPS: readonly Compare[] = ['none', 'prev_period', 'prev_year'];
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** Stable React key: computed rows have no account code. */
-const rowKey = (r: BalanceRow) => r.AccountCode || `computed:${r.Computed ?? r.AccountName}`;
-
-/** Credit-natural types (liability, equity, income) are shown credit-positive. */
-const creditNatural = (t: AccountType) => t === 'liability' || t === 'equity' || t === 'income';
-/** A row's amount on its natural side, in 1/10000 units. */
-const natural = (r: BalanceRow) => (creditNatural(r.AccountType) ? -netUnits(r) : netUnits(r));
+const pick = <T extends string>(v: string | null, allowed: readonly T[], fallback: T): T =>
+  allowed.includes(v as T) ? (v as T) : fallback;
 
 /**
- * Reports page. Tabs:
- *   Trial balance    — income/expense: the year's activity before closing;
- *                      balance-sheet accounts: cumulative balances
- *   Balance sheet    — cumulative to the end of the fiscal year, with income
- *                      not yet closed into equity shown as a computed row
- *   Income statement — the fiscal year's income and expenses, unaffected by
- *                      month-end / year-end closing entries
- *   Account detail   — one account's activity and balance per fiscal period
+ * Reports, after QuickBooks Online's: a report period (presets or any
+ * dates), columns by month / quarter / year, a comparison with the previous
+ * period or year, collapsible sections and sub-accounts, and a drill-down
+ * from any account amount to its transactions. Everything lives in the URL
+ * (?tab, period, from, to, by, cmp, zero, account), so a report can be
+ * bookmarked, refreshed and reached back with the browser's Back.
  *
- * Amounts stay strings (ADR D2); totals are summed exactly (lib/money).
+ *   Profit and Loss — income, cost of sales, gross profit, expenses, other
+ *                     income and expenses, net income, over date ranges
+ *   Balance Sheet   — current / non-current assets and liabilities, equity
+ *                     with this year's net income, as of dates
+ *   Trial Balance   — every account's debit or credit balance as of a date
+ *   Account Ledger  — one account's transactions in the period
  */
 export default function ReportsPage() {
   const { companyID = '' } = useParams();
-  const { t } = useLang();
-  const { year, today } = useFiscalYear(companyID);
-  // The tab lives in the URL (?tab=); ?account=<code> (also from the global
-  // search) is the account shown under Account detail.
-  const [params] = useSearchParams();
-  const wantedAccount = params.get('account') ?? '';
-  const [tab, setTab] = useUrlTab<Tab>(TABS, wantedAccount ? 'detail' : 'trial');
-  const [tb, setTb] = useState<BalanceRow[]>([]);
-  const [sheet, setSheet] = useState<BalanceRow[]>([]);
-  const [income, setIncome] = useState<BalanceRow[]>([]);
-  const [detail, setDetail] = useState<AccountDetail | null>(null);
-  const [detailCode, setDetailCode] = useState('');
+  const { t, lang } = useLang();
+  const navigate = useNavigate();
+  const { company, loaded } = useCompany(companyID);
+  const fyStart = company?.FiscalYearStart;
+  const { label, totalLabel } = useNodeLabel();
+  const [params, setParams] = useSearchParams();
+  const today = todayStr();
+
+  // ── Report settings from the URL ──
+  const account = params.get('account') ?? '';
+  const tab: Tab = pick(params.get('tab'), TABS, account ? 'detail' : 'income');
+  const preset = pick<Preset>(params.get('period'), PRESETS, 'this_year_to_date');
+  const presetR = presetRange(preset, today, fyStart);
+  const from = preset === 'custom' ? params.get('from') || presetR.from : presetR.from;
+  const to = preset === 'custom' ? params.get('to') || presetR.to : presetR.to;
+  const by = tab === 'income' || tab === 'balance' ? pick(params.get('by'), BYS, 'total') : 'total';
+  const cmp = by === 'total' && (tab === 'income' || tab === 'balance') ? pick(params.get('cmp'), CMPS, 'none') : 'none';
+  const zero = params.get('zero') === '1';
+  const cameFromReport = params.get('back') === '1';
+
+  /** Change URL settings; a null or empty value removes the parameter. */
+  function patch(p: Record<string, string | null>, push = false) {
+    const next = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(p)) {
+      if (v === null || v === '') next.delete(k);
+      else next.set(k, v);
+    }
+    setParams(next, { replace: !push });
+  }
+  const setDates = (f: string, tt: string) => patch({ period: 'custom', from: f, to: tt });
+
+  // ── Columns ──
+  const colLabel = (r: DateRange): string => {
+    if (by === 'month') {
+      const [y, m] = r.from.split('-').map(Number);
+      return lang === 'zh' ? `${y}年${m}月` : `${MONTHS_EN[m - 1]} ${y}`;
+    }
+    const ys = fiscalYearStart(r.from, fyStart);
+    if (by === 'quarter') {
+      const months = (Number(r.from.slice(0, 4)) - Number(ys.slice(0, 4))) * 12 + Number(r.from.slice(5, 7)) - Number(ys.slice(5, 7));
+      return `FY${ys.slice(0, 4)} Q${Math.floor(months / 3) + 1}`;
+    }
+    return `FY${ys.slice(0, 4)}`;
+  };
+  const rangeText = (r: DateRange) => t('report.rangeText').replace('{from}', r.from).replace('{to}', r.to);
+
+  /** What to ask the server for, and how to show its columns. */
+  const plan = useMemo(() => {
+    const base = splitRange({ from, to }, by, fyStart);
+    const cols: ColSpec[] = [];
+    if (tab === 'income') {
+      const ranges: DateRange[] = [...base];
+      if (by !== 'total') {
+        base.forEach((r, i) => cols.push({ kind: 'value', index: i, label: colLabel(r), title: rangeText(r) }));
+        if (base.length > 1) {
+          ranges.push({ from, to });
+          cols.push({ kind: 'value', index: base.length, label: t('report.col.total'), title: rangeText({ from, to }) });
+        }
+      } else if (cmp !== 'none') {
+        const prev = compareRange({ from, to }, cmp);
+        ranges.push(prev);
+        cols.push(
+          { kind: 'value', index: 0, label: rangeText({ from, to }) },
+          { kind: 'value', index: 1, label: t(`report.cmp.${cmp}` as TKey), title: rangeText(prev) },
+          { kind: 'change', cur: 0, prev: 1, label: t('report.cmp.change') },
+          { kind: 'pct', cur: 0, prev: 1, label: t('report.cmp.pct') },
+        );
+      } else {
+        cols.push({ kind: 'value', index: 0, label: t('report.col.total') });
+      }
+      return { ranges, dates: [] as string[], cols };
+    }
+    if (tab === 'balance') {
+      let dates = base.map((r) => r.to);
+      if (by !== 'total') {
+        dates.forEach((d, i) => cols.push({ kind: 'value', index: i, label: d }));
+      } else if (cmp !== 'none') {
+        const prev = cmp === 'prev_year' ? compareRange({ from, to }, 'prev_year').to : addDays(from, -1);
+        dates = [to, prev];
+        cols.push(
+          { kind: 'value', index: 0, label: to },
+          { kind: 'value', index: 1, label: `${t(`report.cmp.${cmp}` as TKey)} · ${prev}` },
+          { kind: 'change', cur: 0, prev: 1, label: t('report.cmp.change') },
+          { kind: 'pct', cur: 0, prev: 1, label: t('report.cmp.pct') },
+        );
+      } else {
+        cols.push({ kind: 'value', index: 0, label: t('report.col.total') });
+      }
+      return { ranges: [] as DateRange[], dates, cols };
+    }
+    if (tab === 'trial') {
+      cols.push(
+        { kind: 'value', index: 0, label: t('ledger.debit') },
+        { kind: 'value', index: 1, label: t('ledger.credit') },
+      );
+    }
+    return { ranges: [] as DateRange[], dates: [to], cols };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, from, to, by, cmp, fyStart, lang]);
+
+  // ── Data ──
+  const [statement, setStatement] = useState<Statement | null>(null);
+  const [ledger, setLedger] = useState<AccountLedger | null>(null);
+  const [accounts, setAccounts] = useState<ChartAccount[]>([]);
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const asOf = today;
+  const [loading, setLoading] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
-  async function load() {
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(to) && (!from || (/^\d{4}-\d{2}-\d{2}$/.test(from) && from <= to));
+
+  useEffect(() => {
+    if (!loaded || !valid) return;
+    let alive = true;
+    setError('');
     setLoading(true);
-    setError('');
-    try {
-      const [a, b, c] = await Promise.all([
-        trialBalance(companyID, year),
-        balanceSheet(companyID, year),
-        incomeStatement(companyID, year),
-      ]);
-      setTb(a ?? []);
-      setSheet(b ?? []);
-      setIncome(c ?? []);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('common.loadFailed'));
-    } finally {
-      setLoading(false);
+    const done = () => alive && setLoading(false);
+    const fail = (e: unknown) => alive && setError(e instanceof Error ? e.message : t('common.loadFailed'));
+    if (tab === 'detail') {
+      setStatement(null);
+      if (!account) {
+        setLedger(null);
+        done();
+      } else {
+        accountLedger(companyID, account, from, to)
+          .then((l) => alive && setLedger(l))
+          .catch(fail)
+          .finally(done);
+      }
+    } else {
+      setLedger(null);
+      const req =
+        tab === 'income'
+          ? profitLoss(companyID, plan.ranges, zero)
+          : tab === 'balance'
+            ? balanceSheetAsOf(companyID, plan.dates, zero)
+            : trialBalanceAsOf(companyID, to, zero);
+      req
+        .then((s) => alive && setStatement(s))
+        .catch(fail)
+        .finally(done);
     }
-  }
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyID, loaded, valid, tab, plan, zero, account, tick]);
 
-  /** Open an account's detail: the URL changes and the effect below loads it. */
-  function loadDetail(code: string) {
-    setTab('detail', { account: code });
-  }
+  // The account picker of the ledger.
+  useEffect(() => {
+    if (tab !== 'detail' || accounts.length) return;
+    listChartAccounts(companyID)
+      .then((a) => setAccounts(a ?? []))
+      .catch(() => {});
+  }, [companyID, tab, accounts.length]);
 
-  async function fetchDetail(code: string) {
-    setError('');
-    setDetailCode(code);
-    setDetail(null);
-    try {
-      setDetail(await accountDetail(companyID, code));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('common.loadFailed'));
+  /** Open an account's transactions for a column (browser Back returns). */
+  function drill(code: string, index: number) {
+    let r: DateRange;
+    if (tab === 'income') r = plan.ranges[index];
+    else {
+      const d = plan.dates[Math.min(index, plan.dates.length - 1)];
+      r = { from: fiscalYearStart(d, fyStart), to: d };
     }
+    patch({ tab: 'detail', account: code, period: 'custom', from: r.from, to: r.to, back: '1', by: null, cmp: null }, true);
   }
 
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyID, year]);
+  // ── Header and export ──
+  const titleKey = `report.title.${tab}` as TKey;
+  const periodText =
+    tab === 'trial' || (tab === 'balance' && by === 'total')
+      ? t('report.asOfText').replace('{d}', to)
+      : rangeText({ from, to });
 
-  // Load the account detail when its tab is open (also after a refresh).
-  useEffect(() => {
-    if (tab === 'detail' && wantedAccount && wantedAccount !== detailCode) fetchDetail(wantedAccount);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyID, wantedAccount, tab]);
+  function exportCsv() {
+    const name = (company?.Name ?? 'citus').replace(/[\\/:*?"<>|]/g, '_');
+    if (tab === 'detail' && ledger) {
+      const head = [t('doc.date'), t('report.ledger.entry'), t('report.ledger.type'), t('report.ledger.memo'),
+        t('ledger.debit'), t('ledger.credit'), t('report.ledger.closing')];
+      const rows = [head, ['', '', '', t('report.ledger.opening'), '', '', plainUnits(toUnits(ledger.Opening))]];
+      for (const l of ledger.Lines) {
+        rows.push([l.EntryDate, `${l.FiscalYear}-${l.EntryNo}`, l.EntryType, l.Memo,
+          plainUnits(toUnits(l.BaseDebit)), plainUnits(toUnits(l.BaseCredit)), plainUnits(toUnits(l.Balance))]);
+      }
+      const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+      downloadText(`${name}-${ledger.Account.Code}-${from}-${to}.csv`,
+        '\ufeff' + rows.map((r) => r.map(esc).join(',')).join('\r\n') + '\r\n');
+      return;
+    }
+    if (!statement) return;
+    const header = ['', ...plan.cols.map((c) => c.label)];
+    downloadText(`${name}-${t(titleKey)}-${to}.csv`, statementCsv(header, statement.rows, plan.cols, label, totalLabel));
+  }
 
-  const fmt = (v: string) => fmtUnits(toUnits(v));
-
-  /** Account code cell: a drill-down link, or a dash for a computed row. */
-  const codeCell = (r: BalanceRow) =>
-    r.Computed ? (
-      <span className="muted" title={t('report.computedHint')}>—</span>
-    ) : (
-      <button className="link" onClick={() => loadDetail(r.AccountCode)}>{r.AccountCode}</button>
-    );
-  const nameCell = (r: BalanceRow) =>
-    r.Computed ? (
-      <em title={t('report.computedHint')}>{t(`report.computed.${r.Computed}`)}</em>
-    ) : (
-      r.AccountName
-    );
+  const allIds = useMemo(() => (statement ? collapsibleIds(statement.rows) : []), [statement]);
+  const toggle = (id: string) =>
+    setCollapsed((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
 
   const tabs: { id: Tab; label: string }[] = [
-    { id: 'trial', label: t('ledger.trial') },
-    { id: 'balance', label: t('report.balance') },
-    { id: 'income', label: t('report.income') },
-    { id: 'detail', label: t('report.detail') },
+    { id: 'income', label: t('report.title.income') },
+    { id: 'balance', label: t('report.title.balance') },
+    { id: 'trial', label: t('report.title.trial') },
+    { id: 'detail', label: t('report.title.detail') },
   ];
 
-  // ── Trial balance totals ──
-  const tbDebit = sumUnits(tb.map((r) => toUnits(r.Debit)));
-  const tbCredit = sumUnits(tb.map((r) => toUnits(r.Credit)));
-  const tbDiff = tbDebit - tbCredit;
-
-  // ── Balance sheet sections ──
-  const bsSections: { type: AccountType; rows: BalanceRow[]; total: bigint }[] = (
-    ['asset', 'liability', 'equity'] as AccountType[]
-  ).map((type) => {
-    const rows = sheet.filter((r) => r.AccountType === type);
-    return { type, rows, total: sumUnits(rows.map(natural)) };
-  });
-  const totalAssets = bsSections[0].total;
-  const totalLiabEquity = bsSections[1].total + bsSections[2].total;
-  const bsDiff = totalAssets - totalLiabEquity;
-
-  // ── Income statement sections ──
-  const isSections: { type: AccountType; rows: BalanceRow[]; total: bigint }[] = (
-    ['income', 'expense'] as AccountType[]
-  ).map((type) => {
-    const rows = income.filter((r) => r.AccountType === type);
-    return { type, rows, total: sumUnits(rows.map(natural)) };
-  });
-  const netIncome = isSections[0].total - isSections[1].total;
-
-  const sectionTable = (
-    sections: { type: AccountType; rows: BalanceRow[]; total: bigint }[],
-    totalLabel: (type: AccountType) => string,
-  ) =>
-    sections.map((s) => (
-      <Fragment key={s.type}>
-        <tr className="report-section">
-          <th colSpan={3}>{t(`chart.type.${s.type}`)}</th>
-        </tr>
-        {s.rows.map((r) => (
-          <tr key={rowKey(r)}>
-            <td>{codeCell(r)}</td>
-            <td>{nameCell(r)}</td>
-            <td className="num">{fmtUnits(natural(r))}</td>
-          </tr>
-        ))}
-        <tr className="report-subtotal">
-          <td />
-          <td>{totalLabel(s.type)}</td>
-          <td className="num">{fmtUnits(s.total)}</td>
-        </tr>
-      </Fragment>
-    ));
+  const diff = statement?.difference?.find((d) => toUnits(d) !== 0n);
 
   return (
     <div className="page">
-      <main className="content">
-        <div className="list-head">
-          <h2>{t('nav.reports')}</h2>
-          <span className="muted">{year} · {asOf}</span>
-        </div>
-
-        <div className="report-tabs">
+      <main className="content report-page">
+        <div className="report-tabs no-print">
           {tabs.map((x) => (
             <button
               key={x.id}
               className={`pill ${tab === x.id ? 'active' : ''}`}
-              onClick={() => setTab(x.id)}
+              onClick={() => patch({ tab: x.id, back: null })}
             >
               {x.label}
             </button>
           ))}
         </div>
 
-        {error && <div className="error">{error}</div>}
-        {loading && tab !== 'detail' && <p className="muted">{t('common.loading')}</p>}
+        <section className="card report-filters no-print">
+          {tab === 'detail' && (
+            <label className="report-filter report-filter-account">
+              <span>{t('ledger.account')}</span>
+              <Combobox
+                value={account}
+                onChange={(v) => patch({ account: v })}
+                options={accounts.map((a) => ({ value: a.code, label: `${a.code} ${a.name}`, keywords: a.name }))}
+                placeholder={t('report.ledger.pick')}
+                ariaLabel={t('report.ledger.pick')}
+              />
+            </label>
+          )}
+          <label className="report-filter">
+            <span>{t('report.periodLabel')}</span>
+            <Select
+              value={preset}
+              onChange={(v) => patch(v === 'custom' ? { period: v, from, to } : { period: v, from: null, to: null })}
+              options={PRESETS.map((p) => ({ value: p, label: t(`report.preset.${p}` as TKey) }))}
+              ariaLabel={t('report.periodLabel')}
+            />
+          </label>
+          {tab !== 'trial' && (
+            <label className="report-filter report-filter-date">
+              <span>{t('report.from')}</span>
+              <DatePicker value={from} onChange={(v) => setDates(v, to)} ariaLabel={t('report.from')} />
+            </label>
+          )}
+          <label className="report-filter report-filter-date">
+            <span>{tab === 'trial' ? t('report.asOf') : t('report.to')}</span>
+            <DatePicker value={to} onChange={(v) => setDates(from, v)} ariaLabel={t('report.to')} />
+          </label>
+          {(tab === 'income' || tab === 'balance') && (
+            <>
+              <label className="report-filter">
+                <span>{t('report.columnsBy')}</span>
+                <Select
+                  value={by}
+                  onChange={(v) => patch({ by: v === 'total' ? null : v, cmp: v === 'total' ? params.get('cmp') : null })}
+                  options={BYS.map((b) => ({ value: b, label: t(`report.by.${b}` as TKey) }))}
+                  ariaLabel={t('report.columnsBy')}
+                />
+              </label>
+              <label className="report-filter" title={by !== 'total' ? t('report.cmpOnlyTotal') : undefined}>
+                <span>{t('report.compare')}</span>
+                <Select
+                  value={cmp}
+                  disabled={by !== 'total'}
+                  onChange={(v) => patch({ cmp: v === 'none' ? null : v })}
+                  options={CMPS.map((c) => ({ value: c, label: t(`report.cmp.${c}` as TKey) }))}
+                  ariaLabel={t('report.compare')}
+                />
+              </label>
+            </>
+          )}
+          {tab !== 'detail' && (
+            <div className="report-filter report-filter-check">
+              <Checkbox checked={zero} onChange={(v) => patch({ zero: v ? '1' : null })} label={t('report.showZero')} />
+            </div>
+          )}
+        </section>
 
-        {!loading && tab === 'trial' && (
-          <section className="card list-card">
-            <p className="muted report-hint">{t('report.trialHint')}</p>
-            <table className="report">
-              <thead>
-                <tr>
-                  <th>{t('ledger.account')}</th>
-                  <th>{t('doc.name')}</th>
-                  <th>{t('chart.type')}</th>
-                  <th className="num">{t('ledger.debit')}</th>
-                  <th className="num">{t('ledger.credit')}</th>
-                  <th className="num">{t('chart.net')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tb.map((r) => (
-                  <tr key={rowKey(r)}>
-                    <td>{codeCell(r)}</td>
-                    <td>{nameCell(r)}</td>
-                    <td>{t(`chart.type.${r.AccountType}`)}</td>
-                    <td className="num">{fmt(r.Debit)}</td>
-                    <td className="num">{fmt(r.Credit)}</td>
-                    <td className="num">{fmtUnits(netUnits(r))}</td>
+        {error && <div className="error no-print">{error}</div>}
+
+        <section className="card report-sheet">
+          <div className="stmt-toolbar no-print">
+            {tab === 'detail' && cameFromReport && (
+              <button className="ghost" onClick={() => navigate(-1)}>
+                <ArrowLeft size={14} /> {t('common.back')}
+              </button>
+            )}
+            <div className="grow" />
+            {tab !== 'detail' && allIds.length > 0 && (
+              <>
+                <IconButton icon={ChevronsUpDown} label={t('report.expandAll')} onClick={() => setCollapsed(new Set())} />
+                <IconButton icon={ChevronsDownUp} label={t('report.collapseAll')} onClick={() => setCollapsed(new Set(allIds))} />
+              </>
+            )}
+            <IconButton icon={RefreshCw} label={t('report.refresh')} loading={loading} onClick={() => setTick((n) => n + 1)} />
+            <IconButton icon={Printer} label={t('report.print')} onClick={() => window.print()} />
+            <IconButton icon={Download} label={t('report.export')} onClick={exportCsv}
+              disabled={tab === 'detail' ? !ledger : !statement} />
+          </div>
+
+          <header className="stmt-header">
+            <div className="stmt-company">{company?.Name}</div>
+            <div className="stmt-title">
+              {t(titleKey)}
+              {tab === 'detail' && ledger && ` · ${ledger.Account.Code} ${ledger.Account.Name}`}
+            </div>
+            <div className="stmt-period">{periodText}</div>
+          </header>
+
+          {loading && !statement && !ledger && <p className="muted">{t('common.loading')}</p>}
+
+          {tab !== 'detail' && statement && (
+            <>
+              <table className={`stmt${loading ? ' stale' : ''}`}>
+                <thead>
+                  <tr>
+                    <th />
+                    {plan.cols.map((c, i) => (
+                      <th key={i} className="num" title={'title' in c ? c.title : undefined}>{c.label}</th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="report-total">
-                  <td />
-                  <td>{t('report.total')}</td>
-                  <td />
-                  <td className="num">{fmtUnits(tbDebit)}</td>
-                  <td className="num">{fmtUnits(tbCredit)}</td>
-                  <td className="num">{fmtUnits(tbDiff)}</td>
-                </tr>
-              </tfoot>
-            </table>
-            <BalanceCheck diff={tbDiff} okText={t('report.balanced')} badText={t('report.unbalanced')} />
-          </section>
-        )}
+                </thead>
+                <StatementTable rows={statement.rows} columns={plan.cols} collapsed={collapsed} onToggle={toggle} onDrill={drill} />
+              </table>
+              {tab === 'trial' && (
+                diff === undefined
+                  ? <p className="report-check ok">✓ {t('report.balanced')}</p>
+                  : <p className="report-check bad">⚠ {t('report.unbalanced')} {fmtUnits(toUnits(diff))}</p>
+              )}
+              {tab === 'balance' && diff !== undefined && (
+                <p className="report-check bad">⚠ {t('report.bsUnbalanced')} {fmtUnits(toUnits(diff))}</p>
+              )}
+              <p className="muted small no-print">{t('report.drillHint')}</p>
+            </>
+          )}
 
-        {!loading && tab === 'balance' && (
-          <section className="card list-card">
-            <p className="muted report-hint">{t('report.balanceHint')}</p>
-            <table className="report">
-              <thead>
-                <tr>
-                  <th>{t('ledger.account')}</th>
-                  <th>{t('doc.name')}</th>
-                  <th className="num">{t('report.endBalance')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sectionTable(bsSections, (type) => `${t(`chart.type.${type}`)} · ${t('report.total')}`)}
-              </tbody>
-              <tfoot>
-                <tr className="report-total">
-                  <td />
-                  <td>{t('report.totalAssets')}</td>
-                  <td className="num">{fmtUnits(totalAssets)}</td>
-                </tr>
-                <tr className="report-total">
-                  <td />
-                  <td>{t('report.totalLiabEquity')}</td>
-                  <td className="num">{fmtUnits(totalLiabEquity)}</td>
-                </tr>
-              </tfoot>
-            </table>
-            <BalanceCheck diff={bsDiff} okText={t('report.balanced')} badText={t('report.bsUnbalanced')} />
-          </section>
-        )}
-
-        {!loading && tab === 'income' && (
-          <section className="card list-card">
-            <p className="muted report-hint">{t('report.incomeHint')}</p>
-            <table className="report">
-              <thead>
-                <tr>
-                  <th>{t('ledger.account')}</th>
-                  <th>{t('doc.name')}</th>
-                  <th className="num">{t('report.activity')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sectionTable(isSections, (type) =>
-                  type === 'income' ? t('report.totalIncome') : t('report.totalExpense'),
-                )}
-              </tbody>
-              <tfoot>
-                <tr className="report-total">
-                  <td />
-                  <td>{t('report.netIncome')}</td>
-                  <td className="num">{fmtUnits(netIncome)}</td>
-                </tr>
-              </tfoot>
-            </table>
-          </section>
-        )}
-
-        {tab === 'detail' && (
-          <section className="card list-card">
-            <header className="list-head">
-              <h3>
-                {t('report.detail')}
-                {detailCode && ` · ${detail ? `${detail.AccountCode} ${detail.AccountName}` : detailCode}`}
-              </h3>
-              <button className="ghost" onClick={() => setTab('trial')}>{t('common.back')}</button>
-            </header>
-            <table className="report">
-              <thead>
-                <tr>
-                  <th>{t('report.period')}</th>
-                  <th className="num">{t('report.activity')} · {t('ledger.debit')}</th>
-                  <th className="num">{t('report.activity')} · {t('ledger.credit')}</th>
-                  <th className="num">{t('report.closing')} · {t('ledger.debit')}</th>
-                  <th className="num">{t('report.closing')} · {t('ledger.credit')}</th>
-                  <th className="num">{t('report.endBalance')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {detailCode && !detail && !error && (
-                  <tr><td colSpan={6} className="muted">{t('common.loading')}</td></tr>
-                )}
-                {(!detailCode || (detail && detail.Periods.length === 0)) && (
-                  <tr><td colSpan={6} className="muted">{t('report.noDetail')}</td></tr>
-                )}
-                {detail?.Periods.map((p) => (
-                  <tr key={`${p.FiscalYear}-${p.PeriodNo}`}>
-                    <td title={`${p.StartDate} ~ ${p.EndDate}`}>
-                      {p.FiscalYear}-P{String(p.PeriodNo).padStart(2, '0')}
-                      <span className="muted"> · {p.StartDate} ~ {p.EndDate}</span>
-                    </td>
-                    <td className="num">{fmt(p.Debit)}</td>
-                    <td className="num">{fmt(p.Credit)}</td>
-                    <td className="num">{fmt(p.ClosingDebit)}</td>
-                    <td className="num">{fmt(p.ClosingCredit)}</td>
-                    <td className="num">{fmt(p.Balance)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        )}
+          {tab === 'detail' && !account && <p className="muted">{t('report.ledger.pick')}</p>}
+          {tab === 'detail' && ledger && <LedgerTable ledger={ledger} base={company?.BaseCurrency ?? ''} />}
+        </section>
       </main>
     </div>
   );
 }
 
-/** "Balanced" badge, or the difference when a report does not tie out. */
-function BalanceCheck({ diff, okText, badText }: { diff: bigint; okText: string; badText: string }) {
-  return diff === 0n ? (
-    <p className="report-check ok">✓ {okText}</p>
-  ) : (
-    <p className="report-check bad">⚠ {badText} {fmtUnits(diff < 0n ? -diff : diff)}</p>
+/** An account's transactions with opening, running and ending balances. */
+function LedgerTable({ ledger, base }: { ledger: AccountLedger; base: string }) {
+  const { t } = useLang();
+  const fmt = (v: string) => fmtUnits(toUnits(v));
+  const pl = ledger.Account.Type === 'income' || ledger.Account.Type === 'expense';
+  const foreign = ledger.Lines.some((l) => l.Currency !== base);
+  const cols = foreign ? 8 : 7;
+  return (
+    <>
+      <p className="muted small no-print">{t(pl ? 'report.ledger.plHint' : 'report.ledger.bsHint')}</p>
+      <table className="stmt stmt-ledger">
+        <thead>
+          <tr>
+            <th>{t('doc.date')}</th>
+            <th>{t('report.ledger.entry')}</th>
+            <th>{t('report.ledger.type')}</th>
+            <th>{t('report.ledger.memo')}</th>
+            {foreign && <th className="num">{t('report.ledger.foreign')}</th>}
+            <th className="num">{t('ledger.debit')}</th>
+            <th className="num">{t('ledger.credit')}</th>
+            <th className="num">{t('chart.balance')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {!pl && (
+            <tr className="stmt-computed">
+              <td colSpan={cols - 1}>{t('report.ledger.opening')}</td>
+              <td className="num">{fmt(ledger.Opening)}</td>
+            </tr>
+          )}
+          {ledger.Lines.length === 0 && (
+            <tr><td colSpan={cols} className="muted">{t('report.ledger.empty')}</td></tr>
+          )}
+          {ledger.Lines.map((l, i) => (
+            <tr key={`${l.EntryID}-${i}`}>
+              <td className="nowrap">{l.EntryDate}</td>
+              <td className="nowrap">{l.FiscalYear}-{l.EntryNo}</td>
+              <td>{t(`report.entryType.${l.EntryType}` as TKey)}</td>
+              <td>{l.Memo || (l.SourceModule ? `${l.SourceModule} ${l.SourceID}` : '')}</td>
+              {foreign && (
+                <td className="num nowrap">
+                  {l.Currency !== base ? `${l.Currency} ${fmt(toUnits(l.Debit) > 0n ? l.Debit : `-${l.Credit}`)}` : ''}
+                </td>
+              )}
+              <td className="num">{toUnits(l.BaseDebit) ? fmt(l.BaseDebit) : ''}</td>
+              <td className="num">{toUnits(l.BaseCredit) ? fmt(l.BaseCredit) : ''}</td>
+              <td className="num">{fmt(l.Balance)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="stmt-summary">
+            <td colSpan={foreign ? 5 : 4}>{t('report.ledger.closing')}</td>
+            <td className="num">{fmt(ledger.Debit)}</td>
+            <td className="num">{fmt(ledger.Credit)}</td>
+            <td className="num">{fmt(ledger.Closing)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </>
   );
 }

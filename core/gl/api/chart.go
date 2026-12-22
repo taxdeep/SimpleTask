@@ -19,6 +19,10 @@ type ChartAccount struct {
 	IsPostable    bool        `json:"is_postable"`
 	ControlModule string      `json:"control_module"`
 	IsActive      bool        `json:"is_active"`
+	// ReportGroup places the account in the statements; ParentCode makes it
+	// a sub-account ("" for none).
+	ReportGroup ReportGroup `json:"report_group"`
+	ParentCode  string      `json:"parent_code"`
 	// Totals in base currency on the reports' basis: cumulative for a
 	// balance-sheet account, current fiscal year to date (closing entries
 	// excluded) for an income or expense account. Balance = Debit - Credit.
@@ -46,6 +50,11 @@ type ChartInput struct {
 	Type       AccountType `json:"type"`
 	Currency   string      `json:"currency"`
 	IsPostable bool        `json:"is_postable"`
+	// ReportGroup: "" keeps the current group (inferred for a new account).
+	// A sub-account always takes its parent's group.
+	ReportGroup ReportGroup `json:"report_group"`
+	// ParentCode: "" for a top-level account.
+	ParentCode string `json:"parent_code"`
 }
 
 // Chart is the read/write chart-of-accounts surface. Only the gl store
