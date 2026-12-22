@@ -2,11 +2,13 @@ import { Fragment, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { balanceSheet, incomeStatement, trialBalance, accountDetail } from '../lib/api';
 import { useFiscalYear } from '../lib/useFiscalYear';
+import { useUrlTab } from '../lib/urlTab';
 import { useLang } from '../lib/i18n';
 import { fmtUnits, netUnits, sumUnits, toUnits } from '../lib/money';
 import type { AccountDetail, BalanceRow } from '../lib/types';
 
 type Tab = 'trial' | 'balance' | 'income' | 'detail';
+const TABS: readonly Tab[] = ['trial', 'balance', 'income', 'detail'];
 type AccountType = BalanceRow['AccountType'];
 
 /** Stable React key: computed rows have no account code. */
@@ -33,7 +35,11 @@ export default function ReportsPage() {
   const { companyID = '' } = useParams();
   const { t } = useLang();
   const { year, today } = useFiscalYear(companyID);
-  const [tab, setTab] = useState<Tab>('trial');
+  // The tab lives in the URL (?tab=); ?account=<code> (also from the global
+  // search) is the account shown under Account detail.
+  const [params] = useSearchParams();
+  const wantedAccount = params.get('account') ?? '';
+  const [tab, setTab] = useUrlTab<Tab>(TABS, wantedAccount ? 'detail' : 'trial');
   const [tb, setTb] = useState<BalanceRow[]>([]);
   const [sheet, setSheet] = useState<BalanceRow[]>([]);
   const [income, setIncome] = useState<BalanceRow[]>([]);
@@ -62,11 +68,15 @@ export default function ReportsPage() {
     }
   }
 
-  async function loadDetail(code: string) {
+  /** Open an account's detail: the URL changes and the effect below loads it. */
+  function loadDetail(code: string) {
+    setTab('detail', { account: code });
+  }
+
+  async function fetchDetail(code: string) {
     setError('');
     setDetailCode(code);
     setDetail(null);
-    setTab('detail');
     try {
       setDetail(await accountDetail(companyID, code));
     } catch (e) {
@@ -79,13 +89,11 @@ export default function ReportsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, year]);
 
-  // ?account=<code> (from the global search) opens that account's detail.
-  const [params] = useSearchParams();
-  const wantedAccount = params.get('account') ?? '';
+  // Load the account detail when its tab is open (also after a refresh).
   useEffect(() => {
-    if (wantedAccount) loadDetail(wantedAccount);
+    if (tab === 'detail' && wantedAccount && wantedAccount !== detailCode) fetchDetail(wantedAccount);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyID, wantedAccount]);
+  }, [companyID, wantedAccount, tab]);
 
   const fmt = (v: string) => fmtUnits(toUnits(v));
 

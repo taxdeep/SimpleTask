@@ -23,6 +23,7 @@ import type {
 import { useLang, type TKey } from '../lib/i18n';
 import { matchScore } from '../lib/search';
 import Highlight from './Highlight';
+import { fmtUnits, toUnits } from '../lib/money';
 
 /** A page the search can jump to (the shell's nav items). */
 export interface SearchPage {
@@ -219,7 +220,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
         out.push({
           group: 'invoices', id: i.id,
           title: i.invoice_no,
-          subtitle: [i.contact_name, i.issue_date, `${i.total} ${i.currency}`, i.status].filter(Boolean).join(' · '),
+          subtitle: [i.contact_name, i.issue_date, `${fmtUnits(toUnits(i.total))} ${i.currency}`, i.status].filter(Boolean).join(' · '),
           to: `/c/${cid}/ar?q=${encodeURIComponent(i.invoice_no)}`,
           fields: [i.invoice_no, i.contact_name, i.issue_date, i.total, i.status],
         });
@@ -228,7 +229,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
         out.push({
           group: 'bills', id: b.id,
           title: b.bill_no,
-          subtitle: [b.vendor_name, b.bill_date, `${b.total} ${b.currency}`, b.status].filter(Boolean).join(' · '),
+          subtitle: [b.vendor_name, b.bill_date, `${fmtUnits(toUnits(b.total))} ${b.currency}`, b.status].filter(Boolean).join(' · '),
           to: `/c/${cid}/ap?q=${encodeURIComponent(b.bill_no)}`,
           fields: [b.bill_no, b.vendor_name, b.bill_date, b.total, b.status],
         });
@@ -237,7 +238,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
         out.push({
           group: 'receipts', id: r.id,
           title: r.payment_no,
-          subtitle: [r.contact_name, r.payment_date, `${r.amount} ${r.currency}`].filter(Boolean).join(' · '),
+          subtitle: [r.contact_name, r.payment_date, `${fmtUnits(toUnits(r.amount))} ${r.currency}`].filter(Boolean).join(' · '),
           to: `/c/${cid}/ar?q=${encodeURIComponent(r.payment_no)}`,
           fields: [r.payment_no, r.contact_name, r.payment_date, r.amount],
         });
@@ -246,7 +247,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
         out.push({
           group: 'payments', id: p.id,
           title: p.payment_no,
-          subtitle: [p.vendor_name, p.payment_date, `${p.amount} ${p.currency}`].filter(Boolean).join(' · '),
+          subtitle: [p.vendor_name, p.payment_date, `${fmtUnits(toUnits(p.amount))} ${p.currency}`].filter(Boolean).join(' · '),
           to: `/c/${cid}/ap?q=${encodeURIComponent(p.payment_no)}`,
           fields: [p.payment_no, p.vendor_name, p.payment_date, p.amount],
         });
@@ -255,7 +256,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
         out.push({
           group: 'bank', id: b.id,
           title: b.name,
-          subtitle: [b.account_number, `${b.balance} ${b.currency}`].filter(Boolean).join(' · '),
+          subtitle: [b.account_number, `${b.kind === 'credit_card' ? fmtUnits(-toUnits(b.balance)) : fmtUnits(toUnits(b.balance))} ${b.currency}`].filter(Boolean).join(' · '),
           to: `/c/${cid}/bank?account=${encodeURIComponent(b.id)}`,
           fields: [b.name, b.account_number],
         });

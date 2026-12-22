@@ -15,6 +15,7 @@ import ListFilter, { useListFilter } from '../components/ListFilter';
 import type { Party, PartyInput } from '../lib/types';
 import type { TaxCode } from '../lib/api';
 import { taxOptions } from '../lib/partyLabel';
+import { confirm } from '../ui';
 
 type Kind = 'customer' | 'vendor';
 
@@ -33,11 +34,13 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
   useEffect(() => {
-    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
+    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(loadFailed);
   }, [companyID]);
   const [q, setQ, listRef] = useListFilter<HTMLElement>();
   const shownParties = useMemo(() => rank(parties, q, (p) => [p.name, p.email, p.phone, p.tax_reg_no, p.address, p.notes]), [parties, q]);
   const [error, setError] = useState('');
+  // A failed load shows in the page's error area instead of an empty list (A-22).
+  const loadFailed = (e: unknown) => setError(e instanceof Error ? e.message : t('common.loadFailed'));
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -101,7 +104,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   }
 
   async function handleDelete(p: Party) {
-    if (!window.confirm(`${t('party.delete')}? ${p.name}`)) return;
+    if (!(await confirm({ title: `${t('party.delete')}?`, body: p.name, confirmLabel: t('party.delete'), danger: true }))) return;
     setError('');
     try {
       await deleteParty(companyID, p.id);

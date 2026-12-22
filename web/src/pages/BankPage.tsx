@@ -24,6 +24,7 @@ import { taxOptions } from '../lib/partyLabel';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { TaxCode } from '../lib/api';
+import { confirm } from '../ui';
 
 /** One editable bank transaction line (Excel-style batch entry). */
 interface DraftTx {
@@ -119,6 +120,8 @@ export default function BankPage() {
   const [depRef, setDepRef] = useState('');
 
   const [error, setError] = useState('');
+  // A failed load shows in the page's error area instead of an empty list (A-22).
+  const loadFailed = (e: unknown) => setError(e instanceof Error ? e.message : t('common.loadFailed'));
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -155,7 +158,7 @@ export default function BankPage() {
   }, [companyID]);
 
   useEffect(() => {
-    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
+    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(loadFailed);
   }, [companyID]);
 
   useEffect(() => {
@@ -248,7 +251,7 @@ export default function BankPage() {
   }
 
   async function setActive(a: BankAccount, on: boolean) {
-    if (!on && !window.confirm(t('bank.deactivateConfirm').replace('{name}', a.name))) return;
+    if (!on && !(await confirm({ title: `${t('bank.deactivate')} · ${a.name}`, body: t('bank.deactivateConfirm').replace('{name}', a.name), confirmLabel: t('bank.deactivate'), danger: true }))) return;
     setError(''); setOk('');
     setBusy(true);
     try {
@@ -266,7 +269,7 @@ export default function BankPage() {
 
   async function handleVoid(l: RegisterLine) {
     const label = `${l.date} ${l.memo || ''} ${money(toUnits(l.deposit) > 0n ? l.deposit : l.withdrawal)}`.trim();
-    if (!window.confirm(t('bank.voidConfirm').replace('{tx}', label))) return;
+    if (!(await confirm({ title: t('bank.voidAction'), body: t('bank.voidConfirm').replace('{tx}', label), confirmLabel: t('bank.voidAction'), danger: true }))) return;
     setError(''); setOk('');
     setBusy(true);
     try {

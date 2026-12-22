@@ -15,6 +15,7 @@ import { rank } from '../lib/search';
 import { useCompanyCurrencies } from '../lib/currencies';
 import ListFilter, { useListFilter } from '../components/ListFilter';
 import type { AccountRole, ChartAccount, ChartInput } from '../lib/types';
+import { confirm } from '../ui';
 
 const emptyForm: ChartInput = {
   code: '', name: '', type: 'asset', currency: 'CAD', is_postable: true,
@@ -131,7 +132,7 @@ export default function ChartAccountPage() {
   }
 
   async function handleDeactivate(a: ChartAccount) {
-    if (!window.confirm(`${t('chart.deactivate')}? ${a.code} ${a.name}`)) return;
+    if (!(await confirm({ title: `${t('chart.deactivate')}?`, body: `${a.code} ${a.name}`, confirmLabel: t('chart.deactivate'), danger: true }))) return;
     setError('');
     try {
       await deactivateChartAccount(companyID, a.code);

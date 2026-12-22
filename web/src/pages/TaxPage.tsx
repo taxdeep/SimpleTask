@@ -12,6 +12,8 @@ import { useLang } from '../lib/i18n';
 import { todayStr } from '../lib/fiscalYear';
 import { fmtUnits, toUnits } from '../lib/money';
 import Combobox, { type ComboOption } from '../components/Combobox';
+import { confirm } from '../ui';
+import { useUrlTab } from '../lib/urlTab';
 
 const FORMS = ['GST34', 'QST', 'PST'] as const;
 const PST_PROVINCES = ['BC', 'SK', 'MB'];
@@ -56,11 +58,14 @@ function lastMonth(): [string, string] {
 export default function TaxPage() {
   const { companyID = '' } = useParams();
   const { t } = useLang();
-  const [tab, setTab] = useState<'returns' | 'codes'>('returns');
+  const [tab, setTab] = useUrlTab<'returns' | 'codes'>(['returns', 'codes'], 'returns');
   const [accounts, setAccounts] = useState<ChartAccount[]>([]);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
-    listChartAccounts(companyID).then((x) => setAccounts(x ?? [])).catch(() => {});
+    listChartAccounts(companyID).then((x) => setAccounts(x ?? []))
+      .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : t('common.loadFailed')));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
 
   return (
@@ -70,6 +75,7 @@ export default function TaxPage() {
           <div className="list-head">
             <h2>{t('tax.title')}</h2>
           </div>
+          {loadError && <div className="error">{loadError}</div>}
           <div className="report-tabs">
             {(['returns', 'codes'] as const).map((id) => (
               <button key={id} className={`pill ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>
@@ -156,7 +162,7 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
   });
 
   const doFile = () => run(async () => {
-    if (!window.confirm(t('tax.fileConfirm'))) return;
+    if (!(await confirm({ title: t('tax.file'), body: t('tax.fileConfirm'), confirmLabel: t('tax.file') }))) return;
     const r = await fileTaxReturn(companyID, spec);
     setPreview(r);
     setOk(t('tax.filed'));
@@ -164,7 +170,7 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
   });
 
   const doUnfile = (r: TaxReturn) => run(async () => {
-    if (!window.confirm(t('tax.unfileConfirm'))) return;
+    if (!(await confirm({ title: t('tax.unfile'), body: t('tax.unfileConfirm'), confirmLabel: t('tax.unfile'), danger: true }))) return;
     await unfileTaxReturn(companyID, r.id!);
     setOk(t('tax.unfiled'));
     await reload();

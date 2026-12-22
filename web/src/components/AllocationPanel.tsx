@@ -3,6 +3,7 @@ import { allocate, listAllocations, unallocate, type SettleModule } from '../lib
 import { useLang } from '../lib/i18n';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { Allocation } from '../lib/types';
+import { confirm } from '../ui';
 
 /** An invoice (AR) or bill (AP) that may be settled. */
 export interface OpenDoc {
@@ -137,7 +138,7 @@ export default function AllocationPanel(props: {
   }
 
   async function remove(a: Allocation) {
-    if (!window.confirm(`${t('alloc.removeConfirm')}\n${a.doc_no} · ${fmtUnits(toUnits(a.amount))}`)) return;
+    if (!(await confirm({ title: t('alloc.removeConfirm'), body: `${a.doc_no} · ${fmtUnits(toUnits(a.amount))}`, confirmLabel: t('alloc.remove'), danger: true }))) return;
     setBusy(true); setError(''); setOk('');
     try {
       await unallocate(companyID, mod, a.id);

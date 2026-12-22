@@ -82,7 +82,6 @@ input, select {
   width: 100%;
 }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
-input.w-60 { width: 64px; }
 
 button {
   padding: 5px 12px;
@@ -435,7 +434,14 @@ td.nowrap { white-space: nowrap; }
 .neg { color: var(--danger); }
 
 /* ── Chart of accounts ──────────────────────────────────────────────────── */
-input.w-90 { width: 96px; }
+/* Width utilities (A-08): apply to inputs and selects anywhere, not only
+   inside .entry-head, so PayrollPage / AllocationPanel get them too. */
+input.w-60, select.w-60 { width: 64px; }
+input.w-80, select.w-80 { width: 88px; }
+input.w-90, select.w-90 { width: 96px; }
+input.w-100, select.w-100 { width: 100px; }
+input.w-120, select.w-120 { width: 128px; }
+input.w-220, select.w-220 { width: 240px; }
 .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .chk input { width: auto; }
 

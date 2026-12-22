@@ -60,6 +60,8 @@ export default function LedgerPage(_props: { userId?: string }) {
   const [entryType, setEntryType] = useState<ManualEntryType>('normal');
   const [lines, setLines] = useState<DraftLine[]>(() => [mkLine(), mkLine()]);
   const [error, setError] = useState('');
+  // A failed load shows in the page's error area instead of an empty list (A-22).
+  const loadFailed = (e: unknown) => setError(e instanceof Error ? e.message : t('common.loadFailed'));
   const [okMsg, setOkMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [journalKey, setJournalKey] = useState(0);
@@ -132,7 +134,7 @@ export default function LedgerPage(_props: { userId?: string }) {
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
   useEffect(() => {
-    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
+    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(loadFailed);
   }, [companyID]);
 
   function update(id: number, patch: Partial<DraftLine>) {
@@ -226,7 +228,7 @@ export default function LedgerPage(_props: { userId?: string }) {
       setEntryType('normal');
       setOkMsg(t('ledger.postedNo').replace('{no}', String(res.entry_no)));
       setJournalKey((k) => k + 1);
-      await trialBalance(companyID, year).then(setRows).catch(() => {});
+      await trialBalance(companyID, year).then(setRows).catch(loadFailed);
     } catch (e) {
       setError(e instanceof Error ? e.message : t('common.postFailed'));
     } finally {
@@ -370,7 +372,7 @@ export default function LedgerPage(_props: { userId?: string }) {
             year={year}
             accounts={accounts}
             refreshKey={journalKey}
-            onReversed={() => trialBalance(companyID, year).then(setRows).catch(() => {})}
+            onReversed={() => trialBalance(companyID, year).then(setRows).catch(loadFailed)}
           />
         </section>
       </main>

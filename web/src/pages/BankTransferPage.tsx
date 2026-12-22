@@ -5,6 +5,7 @@ import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
 import type { BankAccount, BankTransaction } from '../lib/types';
+import { confirm } from '../ui';
 
 const money = (s: string | undefined) => fmtUnits(toUnits(s ?? '0'));
 
@@ -88,7 +89,7 @@ export default function BankTransferPage() {
   }
 
   async function voidTransfer(tr: BankTransaction) {
-    if (!window.confirm(t('transfer.voidConfirm'))) return;
+    if (!(await confirm({ title: t('bank.voidAction'), body: t('transfer.voidConfirm'), confirmLabel: t('bank.voidAction'), danger: true }))) return;
     setError(''); setOk('');
     setBusy(true);
     try {

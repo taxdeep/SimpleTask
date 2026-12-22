@@ -21,6 +21,8 @@ import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
 import type { Employee, PayLine, PayRun, PayrollSettings, YTDOpening } from '../lib/types';
+import { confirm } from '../ui';
+import { useUrlTab } from '../lib/urlTab';
 
 const PROVINCES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'SK', 'YT'];
 const FREQUENCIES = [52, 26, 24, 12];
@@ -37,7 +39,7 @@ type Tab = 'runs' | 'employees' | 'settings';
 export default function PayrollPage() {
   const { companyID = '' } = useParams();
   const { t } = useLang();
-  const [tab, setTab] = useState<Tab>('runs');
+  const [tab, setTab] = useUrlTab<Tab>(['runs', 'employees', 'settings'], 'runs');
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
 
@@ -249,7 +251,7 @@ function RunDetail({
   const [addID, setAddID] = useState('');
 
   useEffect(() => {
-    if (draft) listEmployees(companyID).then(setEmployees).catch(() => {});
+    if (draft) listEmployees(companyID).then(setEmployees).catch(say.error);
   }, [companyID, draft, run.id]);
 
   // Employees on this run's frequency who are not in it yet.
@@ -365,7 +367,7 @@ function RunDetail({
           <>
             <button className="ghost danger" type="button" disabled={busy}
               onClick={async () => {
-                if (!window.confirm(t('payroll.deleteConfirm'))) return;
+                if (!(await confirm({ title: t('payroll.deleteConfirm'), confirmLabel: t('payroll.delete'), danger: true }))) return;
                 try {
                   await deletePayRun(companyID, run.id);
                   onDeleted();
@@ -376,7 +378,7 @@ function RunDetail({
             <button className="ghost" type="button" disabled={busy}
               onClick={() => act(() => payRunAction(companyID, run.id, 'calculate'))}>{t('payroll.recalc')}</button>
             <button className="primary" type="button" disabled={busy || lines.length === 0}
-              onClick={() => window.confirm(t('payroll.finalizeConfirm'))
+              onClick={async () => (await confirm({ title: t('payroll.finalize'), body: t('payroll.finalizeConfirm'), confirmLabel: t('payroll.finalize') }))
                 && act(() => payRunAction(companyID, run.id, 'finalize'), t('payroll.status.finalized') + ' ✓')}>
               {t('payroll.finalize')}
             </button>
@@ -384,7 +386,7 @@ function RunDetail({
         )}
         {!draft && (
           <button className="ghost danger" type="button" disabled={busy}
-            onClick={() => window.confirm(t('payroll.reopenConfirm'))
+            onClick={async () => (await confirm({ title: t('payroll.reopen'), body: t('payroll.reopenConfirm'), confirmLabel: t('payroll.reopen'), danger: true }))
               && act(() => payRunAction(companyID, run.id, 'reopen'), t('payroll.reopen') + ' ✓')}>
             {t('payroll.reopen')}
           </button>

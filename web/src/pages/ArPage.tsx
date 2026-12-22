@@ -62,6 +62,8 @@ export default function ArPage(_props: { userId?: string }) {
   // The account the money goes through; '' = the role default.
   const [rcptAccount, setRcptAccount] = useState('');
   const [error, setError] = useState('');
+  // A failed load shows in the page's error area instead of an empty list (A-22).
+  const loadFailed = (e: unknown) => setError(e instanceof Error ? e.message : t('common.loadFailed'));
   const [okMsg, setOkMsg] = useState('');
   const [busy, setBusy] = useState(false);
   // Allocation panel: which receipt, whether to pre-fill a suggestion.
@@ -80,14 +82,14 @@ export default function ArPage(_props: { userId?: string }) {
   /** Reload invoices and receipts (balances change with every allocation). */
   function reloadDocs() {
     return Promise.all([
-      listARInvoices(companyID).then((x) => setInvoices(x ?? [])).catch(() => {}),
-      listARReceipts(companyID).then((x) => setReceipts(x ?? [])).catch(() => {}),
+      listARInvoices(companyID).then((x) => setInvoices(x ?? [])).catch(loadFailed),
+      listARReceipts(companyID).then((x) => setReceipts(x ?? [])).catch(loadFailed),
     ]);
   }
 
   useEffect(() => {
-    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
-    listParties(companyID, 'customer').then((x) => setCustomers(x ?? [])).catch(() => {});
+    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(loadFailed);
+    listParties(companyID, 'customer').then((x) => setCustomers(x ?? [])).catch(loadFailed);
     reloadDocs();
     setAllocFor('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -403,9 +405,9 @@ export default function ArPage(_props: { userId?: string }) {
                   <td>{i.issue_date}</td>
                   <td>{i.due_date || '—'}</td>
                   <td><DocStatusBadge status={i.status} /></td>
-                  <td className="num">{i.total}</td>
-                  <td className="num">{i.amount_paid}</td>
-                  <td className="num">{i.balance}</td>
+                  <td className="num">{fmtUnits(toUnits(i.total))}</td>
+                  <td className="num">{fmtUnits(toUnits(i.amount_paid))}</td>
+                  <td className="num">{fmtUnits(toUnits(i.balance))}</td>
                 </tr>
               ))}
             </tbody>

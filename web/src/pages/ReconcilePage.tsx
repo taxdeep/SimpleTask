@@ -18,6 +18,7 @@ import { useLang } from '../lib/i18n';
 import { todayStr } from '../lib/fiscalYear';
 import type { ComboOption } from '../components/Combobox';
 import type { BankAccount, ChartAccount, RecLine, RecReport, Reconciliation } from '../lib/types';
+import { confirm } from '../ui';
 
 /** Last day of the month before `iso` (a typical statement date). */
 function lastMonthEnd(iso: string): string {
@@ -236,7 +237,7 @@ export default function ReconcilePage() {
   }
 
   async function discard() {
-    if (!report || !window.confirm(t('recon.discardConfirm'))) return;
+    if (!report || !(await confirm({ title: t('recon.discard'), body: t('recon.discardConfirm'), confirmLabel: t('recon.discard'), danger: true }))) return;
     await run(async () => {
       await discardReconciliation(companyID, report.id);
       await reload();
@@ -244,7 +245,7 @@ export default function ReconcilePage() {
   }
 
   async function undoLast() {
-    if (!latestCompleted || !window.confirm(t('recon.reopenConfirm').replace('{date}', latestCompleted.statement_date))) return;
+    if (!latestCompleted || !(await confirm({ title: t('recon.undoLast'), body: t('recon.reopenConfirm').replace('{date}', latestCompleted.statement_date), confirmLabel: t('recon.reopen'), danger: true }))) return;
     await run(async () => {
       await reopenReconciliation(companyID, latestCompleted.id);
       await reload(latestCompleted.id);

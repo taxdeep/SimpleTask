@@ -4,6 +4,7 @@ import { listPeriods, setPeriodStatus, yearEndClose, monthEndClose, openFiscalYe
 import { useFiscalYear } from '../lib/useFiscalYear';
 import { useLang } from '../lib/i18n';
 import type { PeriodInfo } from '../lib/types';
+import { confirm } from '../ui';
 
 const statusLabel: Record<PeriodInfo['status'], string> = {
   open: 'open', locked: 'locked', closed: 'closed',
@@ -55,7 +56,7 @@ export default function PeriodsPage() {
   async function handleAdvance(p: PeriodInfo) {
     const next = p.status === 'open' ? 'locked' as const : 'closed' as const;
     if (p.status === 'closed') return;
-    if (!window.confirm(`${p.fiscal_year}-P${p.period_no}: ${statusLabel[p.status]} → ${statusLabel[next]}?`)) return;
+    if (!(await confirm({ title: `${p.fiscal_year}-P${p.period_no}`, body: `${statusLabel[p.status]} → ${statusLabel[next]}`, confirmLabel: statusLabel[next], danger: next === 'closed' }))) return;
     setError(''); setOk(''); setBusy(true);
     try {
       await setPeriodStatus(companyID, p.id, next);
@@ -70,7 +71,7 @@ export default function PeriodsPage() {
 
   async function handleYearEnd() {
     const year = closeYear ?? currentYear;
-    if (!window.confirm(`${t('period.yearEnd')}? ${year}`)) return;
+    if (!(await confirm({ title: `${t('period.yearEnd')}?`, body: String(year), confirmLabel: t('period.yearEnd') }))) return;
     setError(''); setOk(''); setBusy(true);
     try {
       const res = await yearEndClose(companyID, year);
@@ -84,7 +85,7 @@ export default function PeriodsPage() {
   }
 
   async function handleMonthClose(p: PeriodInfo) {
-    if (!window.confirm(`${t('period.monthClose')}? ${p.fiscal_year}-P${p.period_no}`)) return;
+    if (!(await confirm({ title: `${t('period.monthClose')}?`, body: `${p.fiscal_year}-P${p.period_no}`, confirmLabel: t('period.monthClose') }))) return;
     setError(''); setOk(''); setBusy(true);
     try {
       const res = await monthEndClose(companyID, p.id);

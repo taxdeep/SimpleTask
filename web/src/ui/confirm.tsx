@@ -98,11 +98,6 @@ export function ConfirmHost({ onKeyDown }: ConfirmHostProps) {
     const addedInert = !!root && !root.hasAttribute('inert');
     if (addedInert) root!.setAttribute('inert', '');
 
-    // Item 8/9: danger → focus Cancel; otherwise focus the confirm button.
-    const buttons = boxRef.current?.querySelectorAll<HTMLElement>('.ui-confirm-footer button');
-    const target = req.danger ? buttons?.[0] : buttons?.[buttons.length - 1];
-    target?.focus();
-
     return () => {
       popShortcutScope();
       if (addedInert) root?.removeAttribute('inert');
@@ -111,6 +106,17 @@ export function ConfirmHost({ onKeyDown }: ConfirmHostProps) {
       else document.getElementById('root')?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
     };
   }, [req]);
+
+  // Item 8/9: danger → focus Cancel; otherwise focus the confirm button.
+  // Runs once the request is rendered: on a first open the dialog is not in
+  // the DOM yet when the effect above runs, and focus would stay on the
+  // (inert) page, out of reach of Escape and Tab.
+  useEffect(() => {
+    if (!req || rendered !== req) return;
+    const buttons = boxRef.current?.querySelectorAll<HTMLElement>('.ui-confirm-footer button');
+    const target = req.danger ? buttons?.[0] : buttons?.[buttons.length - 1];
+    target?.focus();
+  }, [req, rendered]);
 
   const handleKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
     if (onKeyDown) onKeyDown(e);
