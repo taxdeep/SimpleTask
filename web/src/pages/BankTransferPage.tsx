@@ -21,9 +21,11 @@ export default function BankTransferPage() {
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [transfers, setTransfers] = useState<BankTransaction[]>([]);
   const [from, setFrom] = useState(params.get('from') ?? '');
-  const [to, setTo] = useState('');
+  // ?to=<card>&amount=<owed> comes from a card's "Make a payment" / a finished
+  // card reconciliation.
+  const [to, setTo] = useState(params.get('to') ?? '');
   const [date, setDate] = useState(() => todayStr());
-  const [amount, setAmount] = useState('');
+  const [amount, setAmount] = useState(params.get('amount') ?? '');
   const [toAmount, setToAmount] = useState('');
   const [desc, setDesc] = useState('');
   const [ref, setRef] = useState('');
@@ -36,6 +38,12 @@ export default function BankTransferPage() {
       const [accs, trs] = await Promise.all([listBankAccounts(companyID, true), listBankTransfers(companyID)]);
       setAccounts(accs);
       setTransfers(trs);
+      // Paying a card: default to the first active bank account in its currency.
+      const card = accs.find((a) => a.id === to);
+      if (card && !from) {
+        const bank = accs.find((a) => a.is_active && a.kind !== 'credit_card' && a.currency === card.currency);
+        if (bank) setFrom(bank.id);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
@@ -94,7 +102,22 @@ export default function BankTransferPage() {
     }
   }
 
-  const label = (a: BankAccount) => `${a.name} · ${a.gl_code} · ${a.currency} (${money(a.balance)})`;
+  // A card shows what it owes (its ledger balance is negative while owed).
+  const label = (a: BankAccount) => a.kind === 'credit_card'
+    ? `${a.name} · ${a.gl_code} · ${a.currency} (${t('card.owed')} ${fmtUnits(-toUnits(a.balance))})`
+    : `${a.name} · ${a.gl_code} · ${a.currency} (${money(a.balance)})`;
+  const options = (list: BankAccount[]) => (
+    <>
+      <optgroup label={t('bank.account')}>
+        {list.filter((a) => a.kind !== 'credit_card').map((a) => <option key={a.id} value={a.id}>{label(a)}</option>)}
+      </optgroup>
+      {list.some((a) => a.kind === 'credit_card') && (
+        <optgroup label={t('card.section')}>
+          {list.filter((a) => a.kind === 'credit_card').map((a) => <option key={a.id} value={a.id}>{label(a)}</option>)}
+        </optgroup>
+      )}
+    </>
+  );
   const name = (id?: string) => (id ? byId.get(id)?.name ?? id : '');
 
   return (
@@ -112,14 +135,14 @@ export default function BankTransferPage() {
                 {t('transfer.from')}
                 <select value={from} onChange={(e) => setFrom(e.target.value)} required>
                   <option value="">{t('bank.select')}</option>
-                  {active.map((a) => <option key={a.id} value={a.id}>{label(a)}</option>)}
+                  {options(active)}
                 </select>
               </label>
               <label className="grow">
                 {t('transfer.to')}
                 <select value={to} onChange={(e) => setTo(e.target.value)} required>
                   <option value="">{t('bank.select')}</option>
-                  {active.filter((a) => a.id !== from).map((a) => <option key={a.id} value={a.id}>{label(a)}</option>)}
+                  {options(active.filter((a) => a.id !== from))}
                 </select>
               </label>
             </div>

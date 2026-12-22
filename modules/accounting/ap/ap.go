@@ -285,7 +285,7 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 		}
 		p.AccountCode = acct
 	}
-	if err := bizdoc.CheckCashAccount(ctx, tx, p.AccountCode, p.Currency); err != nil {
+	if err := bizdoc.CheckPayFromAccount(ctx, tx, p.AccountCode, p.Currency); err != nil {
 		return Payment{}, err
 	}
 	no, err := Numbers.Consume(ctx, tx, "payment", p.PaymentNo)

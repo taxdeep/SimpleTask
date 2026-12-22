@@ -41,10 +41,28 @@ export function nextStatementDate(last: string): string {
   return `${ny}-${String(nm).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-/** The default statement date: the one after the last completed reconciliation, else last month's end. */
-function defaultStatementDate(history: Reconciliation[]): string {
+/** The latest date on or before `iso` falling on day `day` of a month (clamped to the month's end). */
+export function lastStatementDay(iso: string, day: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const daysIn = (yy: number, mm: number) => new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+  let yy = y, mm = m;
+  if (Math.min(day, daysIn(y, m)) > d) { // this month's statement is still to come
+    mm = m === 1 ? 12 : m - 1;
+    yy = m === 1 ? y - 1 : y;
+  }
+  const dd = Math.min(day, daysIn(yy, mm));
+  return `${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+}
+
+/**
+ * The default statement date: the one after the last completed
+ * reconciliation; else a card's latest statement day; else last month's end.
+ */
+function defaultStatementDate(history: Reconciliation[], account?: BankAccount): string {
   const last = history.find((r) => r.status === 'completed');
-  return last ? nextStatementDate(last.statement_date) : lastMonthEnd(todayStr());
+  if (last) return nextStatementDate(last.statement_date);
+  if (account?.kind === 'credit_card' && account.statement_day) return lastStatementDay(todayStr(), account.statement_day);
+  return lastMonthEnd(todayStr());
 }
 
 const money = (s: string) => fmtUnits(toUnits(s));
@@ -89,6 +107,11 @@ export default function ReconcilePage() {
   const [loading, setLoading] = useState(true);
 
   const account = accounts.find((a) => a.id === accountID);
+  // A credit card is reconciled like a bank account; amounts stay
+  // ledger-signed on the wire, and the page shows what is owed (sg flips).
+  const card = account?.kind === 'credit_card';
+  const sg = (u: bigint) => (card ? -u : u);
+  const shown = (s: string) => moneyU(sg(toUnits(s)));
   const editing = report?.status === 'draft';
   const latestCompleted = history.find((r) => r.status === 'completed');
 
@@ -146,7 +169,7 @@ export default function ReconcilePage() {
       const rep = await getReconciliation(companyID, id);
       setReport(rep);
       setStmtDate(rep.statement_date);
-      setStmtBal(plainUnits(toUnits(rep.statement_balance)));
+      setStmtBal(plainUnits(sg(toUnits(rep.statement_balance))));
       setServiceCharge(rep.service_charge && toUnits(rep.service_charge) !== 0n ? plainUnits(toUnits(rep.service_charge)) : '');
       setServiceAccount(rep.service_charge_account ?? '');
       setInterest(rep.interest_earned && toUnits(rep.interest_earned) !== 0n ? plainUnits(toUnits(rep.interest_earned)) : '');
@@ -154,7 +177,7 @@ export default function ReconcilePage() {
     } else {
       setReport(null);
       // A new reconciliation starts where the last one ended.
-      setStmtDate(defaultStatementDate(list));
+      setStmtDate(defaultStatementDate(list, account));
     }
   }
 
@@ -163,14 +186,16 @@ export default function ReconcilePage() {
     setStmtDate(lastMonthEnd(todayStr())); setStmtBal('');
     setServiceCharge(''); setServiceAccount('');
     setInterest(''); setInterestAccount('');
-    if (accountID) run(() => reload());
+    // Wait for the account list: the default statement date depends on the
+    // account (a card's statement day).
+    if (accountID && accounts.length > 0) run(() => reload());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyID, accountID]);
+  }, [companyID, accountID, accounts]);
 
   function input() {
     return {
       statement_date: stmtDate,
-      statement_balance: stmtBal.trim() || '0',
+      statement_balance: plainUnits(sg(toUnits(stmtBal.trim() || '0'))),
       service_charge: serviceCharge.trim() || '0',
       service_charge_account: serviceAccount,
       interest_earned: interest.trim() || '0',
@@ -241,7 +266,7 @@ export default function ReconcilePage() {
   const diff = report ? toUnits(report.difference) : 0n;
   const statementChanged = !!report && editing &&
     (stmtDate !== report.statement_date ||
-      toUnits(stmtBal) !== toUnits(report.statement_balance) ||
+      sg(toUnits(stmtBal)) !== toUnits(report.statement_balance) ||
       toUnits(serviceCharge || '0') !== toUnits(report.service_charge || '0') ||
       toUnits(interest || '0') !== toUnits(report.interest_earned || '0'));
 
@@ -256,7 +281,7 @@ export default function ReconcilePage() {
       <main className="content recon-page">
         <div className="list-head">
           <div>
-            <h1>{report ? `${t('recon.title')} — ${account?.name ?? ''}` : t('recon.begin.title')}</h1>
+            <h1>{report ? `${card ? t('recon.titleCard') : t('recon.title')} — ${account?.name ?? ''}` : t('recon.begin.title')}</h1>
             {report && <p className="muted">{t('recon.forPeriod').replace('{date}', report.statement_date)}</p>}
           </div>
           <Link to={`${base}/bank`} className="ghost">← {t('nav.bank')}</Link>
@@ -270,7 +295,14 @@ export default function ReconcilePage() {
               <label className="grow">
                 {t('recon.selectAccount')}
                 <select value={accountID} onChange={(e) => setAccountID(e.target.value)}>
-                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.account_number ? `${a.account_number} · ${a.name}` : a.name}</option>)}
+                  <optgroup label={t('bank.account')}>
+                    {accounts.filter((a) => a.kind !== 'credit_card').map((a) => <option key={a.id} value={a.id}>{a.account_number ? `${a.account_number} · ${a.name}` : a.name}</option>)}
+                  </optgroup>
+                  {accounts.some((a) => a.kind === 'credit_card') && (
+                    <optgroup label={t('card.section')}>
+                      {accounts.filter((a) => a.kind === 'credit_card').map((a) => <option key={a.id} value={a.id}>{a.account_number ? `${a.account_number} · ${a.name}` : a.name}</option>)}
+                    </optgroup>
+                  )}
                 </select>
               </label>
               {latestCompleted && (
@@ -285,34 +317,36 @@ export default function ReconcilePage() {
                   <input type="date" value={stmtDate} onChange={(e) => setStmtDate(e.target.value)} />
                 </label>
                 <div className="recon-money-row">
-                  <span className="muted">{t('recon.beginning')}</span>
+                  <span className="muted">{card ? t('recon.card.beginningOwed') : t('recon.beginning')}</span>
                   {/* Opening = the last reconciled statement's ending balance (0 for the first). */}
-                  <b>{money(latestCompleted?.statement_balance ?? '0')} {account?.currency ?? ''}</b>
+                  <b>{shown(latestCompleted?.statement_balance ?? '0')} {account?.currency ?? ''}</b>
                 </div>
                 <label>
-                  {t('recon.ending')} ({account?.currency ?? ''})
+                  {card ? t('recon.card.endingOwed') : t('recon.ending')} ({account?.currency ?? ''})
                   <input className="num" value={stmtBal} onChange={(e) => setStmtBal(e.target.value)} placeholder="0.00" inputMode="decimal" />
                 </label>
               </div>
 
               <div className="card recon-adjust">
                 <label>
-                  {t('recon.serviceCharge')} ({account?.currency ?? ''})
+                  {card ? t('recon.card.fees') : t('recon.serviceCharge')} ({account?.currency ?? ''})
                   <input className="num" value={serviceCharge} onChange={(e) => setServiceCharge(e.target.value)} placeholder="0.00" inputMode="decimal" />
                 </label>
-                <select value={serviceAccount} onChange={(e) => setServiceAccount(e.target.value)} title={t('recon.serviceChargeHint')}>
+                <select value={serviceAccount} onChange={(e) => setServiceAccount(e.target.value)} title={card ? t('recon.card.feesHint') : t('recon.serviceChargeHint')}>
                   <option value="">—</option>
                   {expenseAccounts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
                 <label>
-                  {t('recon.interestEarned')} ({account?.currency ?? ''})
+                  {card ? t('recon.card.credits') : t('recon.interestEarned')} ({account?.currency ?? ''})
                   <input className="num" value={interest} onChange={(e) => setInterest(e.target.value)} placeholder="0.00" inputMode="decimal" />
                 </label>
-                <select value={interestAccount} onChange={(e) => setInterestAccount(e.target.value)} title={t('recon.interestHint')}>
+                <select value={interestAccount} onChange={(e) => setInterestAccount(e.target.value)} title={card ? t('recon.card.creditsHint') : t('recon.interestHint')}>
                   <option value="">—</option>
                   {incomeAccounts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
-                <p className="muted small">{t('recon.serviceChargeHint')} · {t('recon.interestHint')}</p>
+                <p className="muted small">{card
+                  ? `${t('recon.card.feesHint')} · ${t('recon.card.creditsHint')}`
+                  : `${t('recon.serviceChargeHint')} · ${t('recon.interestHint')}`}</p>
               </div>
             </div>
 
@@ -344,14 +378,14 @@ export default function ReconcilePage() {
             {editing && (
               <div className="form-row recon-statement-edit">
                 <label>{t('recon.statementDate')}<input type="date" value={stmtDate} onChange={(e) => setStmtDate(e.target.value)} /></label>
-                <label>{t('recon.ending')} ({account?.currency ?? ''})<input className="num" value={stmtBal} onChange={(e) => setStmtBal(e.target.value)} /></label>
+                <label>{card ? t('recon.card.endingOwed') : t('recon.ending')} ({account?.currency ?? ''})<input className="num" value={stmtBal} onChange={(e) => setStmtBal(e.target.value)} /></label>
                 <button className="ghost" disabled={busy || !statementChanged} onClick={saveStatement}>{t('recon.saveStatement')}</button>
               </div>
             )}
 
             <div className="recon-columns">
               <ReconColumn
-                title={t('recon.chequesPayments')}
+                title={card ? t('recon.card.charges') : t('recon.chequesPayments')}
                 lines={withdrawals}
                 editing={!!editing}
                 busy={busy}
@@ -359,7 +393,7 @@ export default function ReconcilePage() {
                 amountOf={(l) => moneyU(toUnits(l.amount) < 0n ? -toUnits(l.amount) : toUnits(l.amount))}
               />
               <ReconColumn
-                title={t('recon.depositsCredits')}
+                title={card ? t('recon.card.payments') : t('recon.depositsCredits')}
                 lines={deposits}
                 editing={!!editing}
                 busy={busy}
@@ -371,14 +405,15 @@ export default function ReconcilePage() {
             {/* ── Summary / proof ───────────────────────────────────── */}
             <div className="recon-bottom">
               <div className="recon-totals">
-                <div><span>{t('recon.beginning')}</span><b>{money(report.opening_balance)}</b></div>
-                <div><span>{t('recon.itemsCleared')}</span><b>{moneyU(toUnits(report.cleared_deposits) - toUnits(report.cleared_withdrawals))}</b></div>
+                <div><span>{card ? t('recon.card.beginningOwed') : t('recon.beginning')}</span><b>{shown(report.opening_balance)}</b></div>
+                <div><span>{t('recon.itemsCleared')}</span><b>{moneyU(sg(toUnits(report.cleared_deposits) - toUnits(report.cleared_withdrawals)))}</b></div>
                 {/* While drafting the adjustments are pending; on completion they are
                     posted and ticked, so they are part of the items cleared. */}
-                {editing && <div><span>{t('recon.serviceCharge')}</span><b>{toUnits(report.service_charge) !== 0n ? '-' : ''}{money(report.service_charge)}</b></div>}
-                {editing && <div><span>{t('recon.interestEarned')}</span><b>{money(report.interest_earned)}</b></div>}
-                <div><span>{t('recon.clearedBalanceShort')}</span><b>{money(report.adjusted_balance)}</b></div>
-                <div className={diff === 0n ? 'ok-cell' : 'bad-cell'}><span>{t('recon.differenceShort')}</span><b>{money(report.difference)}</b></div>
+                {/* A card's fees add to what is owed and its credits reduce it. */}
+                {editing && <div><span>{card ? t('recon.card.fees') : t('recon.serviceCharge')}</span><b>{toUnits(report.service_charge) !== 0n && !card ? '-' : ''}{money(report.service_charge)}</b></div>}
+                {editing && <div><span>{card ? t('recon.card.credits') : t('recon.interestEarned')}</span><b>{toUnits(report.interest_earned) !== 0n && card ? '-' : ''}{money(report.interest_earned)}</b></div>}
+                <div><span>{t('recon.clearedBalanceShort')}</span><b>{shown(report.adjusted_balance)}</b></div>
+                <div className={diff === 0n ? 'ok-cell' : 'bad-cell'}><span>{t('recon.differenceShort')}</span><b>{shown(report.difference)}</b></div>
               </div>
               <div className="recon-actions">
                 {editing && diff === 0n && !statementChanged && <p className="ok small">{t('recon.balanced')}</p>}
@@ -388,7 +423,18 @@ export default function ReconcilePage() {
                     <button className="primary" disabled={busy || diff !== 0n || statementChanged} onClick={complete}>{t('recon.reconcileNow')}</button>
                   </>
                 ) : (
-                  <button className="ghost" onClick={() => run(() => reload())}>{t('recon.leave')}</button>
+                  <>
+                    {/* A finished card statement offers its payment (pre-filled transfer). */}
+                    {card && sg(toUnits(report.statement_balance)) > 0n && (
+                      <p className="small">
+                        {t('recon.card.due').replace('{amt}', `${shown(report.statement_balance)} ${account?.currency ?? ''}`)}{' '}
+                        <Link className="pill" to={`${base}/bank/transfer?to=${encodeURIComponent(accountID)}&amount=${plainUnits(sg(toUnits(report.statement_balance)))}`}>
+                          {t('recon.card.payNow')} »
+                        </Link>
+                      </p>
+                    )}
+                    <button className="ghost" onClick={() => run(() => reload())}>{t('recon.leave')}</button>
+                  </>
                 )}
               </div>
             </div>
@@ -404,7 +450,7 @@ export default function ReconcilePage() {
                 {history.map((r) => (
                   <tr key={r.id}>
                     <td>{r.statement_date}</td>
-                    <td className="num">{money(r.statement_balance)}</td>
+                    <td className="num">{shown(r.statement_balance)}</td>
                     <td>{r.status === 'draft' ? <span className="badge-warn">{t('recon.draft')}</span> : <span className="badge-ok">{t('recon.done')}</span>}</td>
                     <td><button className="link" disabled={busy} onClick={() => run(() => reload(r.id))}>{r.status === 'draft' ? t('recon.continue') : t('recon.view')}</button></td>
                   </tr>

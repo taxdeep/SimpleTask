@@ -8,7 +8,7 @@ import type { TaxCode } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import { partyOptions, taxOptions } from '../lib/partyLabel';
 import { useCompanyCurrencies } from '../lib/currencies';
-import { cashAccounts, postableOptions, roleAccount, useChartAccounts } from '../lib/accounts';
+import { payFromAccounts, postableOptions, roleAccount, useChartAccounts } from '../lib/accounts';
 import { rank } from '../lib/search';
 import Combobox from '../components/Combobox';
 import ListFilter, { useListFilter } from '../components/ListFilter';
@@ -357,7 +357,7 @@ export default function ApPage(_props: { userId?: string }) {
             <label>{t('doc.amount')}<input value={payAmount} onChange={(e) => setPayAmount(e.target.value)} placeholder="0.00" /></label>
             <label>{t('ap.payFrom')}
               <select value={payAccount || roleAccount(chart.accounts, 'default_cash')} onChange={(e) => setPayAccount(e.target.value)}>
-                {cashAccounts(chart.accounts, currency, cur.base).map((a) => (
+                {payFromAccounts(chart.accounts, currency, cur.base).map((a) => (
                   <option key={a.code} value={a.code}>{a.code} · {a.name}{a.currency !== cur.base ? ` (${a.currency})` : ''}</option>
                 ))}
               </select>

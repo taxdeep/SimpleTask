@@ -74,6 +74,17 @@ export function cashAccounts(accounts: ChartAccount[], currency: string, base: s
     || /^10\d\d$/.test(a.code));
 }
 
+/**
+ * Accounts a payment (AP) may be made from: the cash and bank accounts of
+ * cashAccounts, and credit cards (liability accounts of the bank module):
+ * paying a bill by card moves the debt from the vendor to the card.
+ */
+export function payFromAccounts(accounts: ChartAccount[], currency: string, base: string): ChartAccount[] {
+  const cards = postableAccounts(accounts, { types: ['liability'], currency, base })
+    .filter((a) => a.control_module === 'bank');
+  return [...cashAccounts(accounts, currency, base), ...cards];
+}
+
 /** The account playing a system role, by code ('' when none is loaded). */
 export function roleAccount(accounts: ChartAccount[], role: string): string {
   return accounts.find((a) => (a.roles ?? []).includes(role))?.code ?? '';

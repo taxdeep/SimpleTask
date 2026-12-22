@@ -147,7 +147,7 @@ function friendlyError(body: Partial<ApiError>): string {
     case 'gl.account_exists':
       return zh ? '科目代码已存在' : 'An account with that code already exists';
     case 'bank.code_block_full':
-      return zh ? '银行科目代码段 1010–1099 已用完' : 'The bank account code block 1010–1099 is full';
+      return zh ? '科目代码段已用完（银行账户 1010–1099，信用卡 2010–2099）' : 'The code block is full (bank accounts 1010–1099, credit cards 2010–2099)';
     case 'company.currency_in_use':
       return (zh ? '该币种仍在使用，不能移除：' : 'That currency is still in use and cannot be removed: ') + detail(body);
     case 'gl.account_closing_target':
@@ -208,6 +208,10 @@ const BANK_ERRORS: Record<string, [string, string]> = {
   deposit_empty: ['请勾选要存入的收款', 'Choose the receipts to deposit'],
   deposit_item_unavailable: ['部分收款已被存入或作废，请刷新', 'Some receipts were already deposited or voided; reload'],
   deposit_currency: ['收款币种与银行账户币种不同，不能存入', 'A receipt in another currency cannot be deposited to this account'],
+  deposit_to_card: ['收款只能存入银行账户，不能存入信用卡', 'Receipts are deposited to a bank account, not a credit card'],
+  card_fields: ['信用额度和结单日只适用于信用卡', 'A credit limit and statement day apply to credit cards only'],
+  bad_credit_limit: ['信用额度不能为负数', 'The credit limit cannot be negative'],
+  bad_statement_day: ['结单日应为每月 1–31 日', 'The statement day is a day of the month (1–31)'],
   no_undeposited_account: ['科目表中没有"未存入款项"科目', 'The chart has no undeposited funds account'],
   duplicate: ['该交易已登记过（重复提交）', 'This transaction was already recorded'],
   entry_reconciled: ['该分录已在完成的对账中勾对；需先撤销那次对账，才能作废或冲销', 'This entry is reconciled on a completed statement; reopen that reconciliation before voiding or reversing it'],
@@ -1045,7 +1049,12 @@ export async function listBankAccounts(companyID: string, all = false): Promise<
 /** POST /api/c/{companyID}/bank/accounts */
 export async function createBankAccount(
   companyID: string,
-  input: { name: string; account_number: string; currency: string; opening_balance: string; opening_date?: string },
+  input: {
+    name: string; account_number: string; currency: string;
+    /** Ledger-signed: a card owing 500 opens at -500. */
+    opening_balance: string; opening_date?: string;
+    kind?: 'bank' | 'credit_card'; credit_limit?: string; statement_day?: number;
+  },
 ): Promise<BankAccount> {
   return request(`/c/${companyID}/bank/accounts`, {
     method: 'POST',
@@ -1056,7 +1065,8 @@ export async function createBankAccount(
 
 /** PUT …/bank/accounts/{id} — rename / renumber (the GL account is renamed too). */
 export async function updateBankAccount(
-  companyID: string, accountID: string, input: { name: string; account_number: string },
+  companyID: string, accountID: string,
+  input: { name: string; account_number: string; credit_limit?: string; statement_day?: number },
 ): Promise<BankAccount> {
   return request(`/c/${companyID}/bank/accounts/${accountID}`, json('PUT', input));
 }

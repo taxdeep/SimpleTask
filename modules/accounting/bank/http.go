@@ -103,14 +103,22 @@ func (s *Server) updateAccount(w http.ResponseWriter, req *http.Request) {
 	var body struct {
 		Name          string `json:"name"`
 		AccountNumber string `json:"account_number"`
+		CreditLimit   string `json:"credit_limit"`
+		StatementDay  int    `json:"statement_day"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "bad_request", "message": err.Error()})
 		return
 	}
+	limit, ok := money(body.CreditLimit)
+	if !ok {
+		badRequest(w, "credit_limit: not an amount")
+		return
+	}
 	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
 		return s.svc.UpdateAccount(req.Context(), tx, chi.URLParam(req, "accountID"),
-			AccountUpdate{Name: body.Name, AccountNumber: body.AccountNumber})
+			AccountUpdate{Name: body.Name, AccountNumber: body.AccountNumber,
+				CreditLimit: limit, StatementDay: body.StatementDay})
 	})
 }
 
@@ -250,8 +258,11 @@ type accountJSON struct {
 	Name           string `json:"name"`
 	AccountNumber  string `json:"account_number"`
 	Currency       string `json:"currency"`
-	OpeningBalance string `json:"opening_balance"`
-	OpeningDate    string `json:"opening_date"` // optional; defaults to the fiscal year start
+	OpeningBalance string `json:"opening_balance"` // signed: a card owing 500 opens at -500
+	OpeningDate    string `json:"opening_date"`    // optional; defaults to the fiscal year start
+	Kind           string `json:"kind"`            // bank (default) | credit_card
+	CreditLimit    string `json:"credit_limit"`
+	StatementDay   int    `json:"statement_day"`
 }
 
 func (s *Server) listAccounts(w http.ResponseWriter, req *http.Request) {
@@ -281,12 +292,18 @@ func (s *Server) createAccount(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ob, _ := platform.NewMoneyFromString(body.OpeningBalance)
+	limit, ok := money(body.CreditLimit)
+	if !ok {
+		badRequest(w, "credit_limit: not an amount")
+		return
+	}
 	var out Account
 	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var e error
 		out, e = s.svc.CreateAccount(req.Context(), tx, AccountInput{
 			Name: body.Name, AccountNumber: body.AccountNumber,
 			Currency: body.Currency, OpeningBalance: ob, OpeningDate: strings.TrimSpace(body.OpeningDate),
+			Kind: strings.TrimSpace(body.Kind), CreditLimit: limit, StatementDay: body.StatementDay,
 		})
 		return e
 	})

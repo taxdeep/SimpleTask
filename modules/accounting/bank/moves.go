@@ -436,6 +436,9 @@ func (s *Service) Deposit(ctx context.Context, tx platform.Tx, in DepositInput) 
 	if !acc.IsActive {
 		return Transaction{}, refuse("account_inactive", "this bank account is inactive; reactivate it first")
 	}
+	if acc.Kind == KindCreditCard {
+		return Transaction{}, refuse("deposit_to_card", "receipts are deposited to a bank account, not a credit card")
+	}
 	udCode, udID, err := undepositedAccount(ctx, tx)
 	if err != nil {
 		return Transaction{}, err

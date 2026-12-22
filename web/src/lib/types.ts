@@ -288,8 +288,13 @@ export interface BankAccount {
   is_active: boolean;
   opening_balance: string;
   balance: string;
-  /** Code of the bank's own GL account (1010, 1011, …). */
+  /** Code of the bank's own GL account (1010, 1011, … / cards 2010, …). */
   gl_code: string;
+  /** bank, or credit_card (a liability: balance < 0 while money is owed). */
+  kind: 'bank' | 'credit_card';
+  credit_limit: string;
+  /** Day of the month the card statement is cut; 0 = not set. */
+  statement_day: number;
 }
 
 /** A bank reconciliation (银行对账) with its running totals. */

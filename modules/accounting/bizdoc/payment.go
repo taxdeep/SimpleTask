@@ -48,6 +48,29 @@ func CheckCashAccount(ctx context.Context, tx platform.Tx, code, currency string
 	return err
 }
 
+// CheckPayFromAccount validates the account a payment (AP) is made from: a
+// bank or cash account as CheckCashAccount, or a credit card (a liability
+// account the bank module owns): paying a bill by card moves the debt from
+// the vendor to the card. Receipts never go to a card.
+func CheckPayFromAccount(ctx context.Context, tx platform.Tx, code, currency string) error {
+	a, err := glapi.CheckAccount(ctx, tx, code, glapi.Requirement{
+		Types: []glapi.AccountType{glapi.AccountAsset, glapi.AccountLiability}, Control: glapi.OpenControl, Currency: currency})
+	var p *glapi.AccountProblem
+	if errors.As(err, &p) {
+		if p.Reason == "currency" {
+			return &InputError{Code: "bad_account", Msg: p.Msg}
+		}
+		return &InputError{Code: "bad_account", Msg: fmt.Sprintf("account %s is not an active postable bank, cash or credit card account", code)}
+	}
+	if err != nil {
+		return err
+	}
+	if a.Type == glapi.AccountLiability && a.ControlModule != "bank" {
+		return &InputError{Code: "bad_account", Msg: fmt.Sprintf("account %s is a liability but not a credit card", code)}
+	}
+	return nil
+}
+
 // TaxSum accumulates a document's tax by component code.
 type TaxSum struct {
 	order []string

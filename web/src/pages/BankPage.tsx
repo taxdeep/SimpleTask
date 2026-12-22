@@ -22,7 +22,7 @@ import { MODULE_LABEL } from '../components/JournalList';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { taxOptions } from '../lib/partyLabel';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
-import { fmtUnits, toUnits } from '../lib/money';
+import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { TaxCode } from '../lib/api';
 
 /** One editable bank transaction line (Excel-style batch entry). */
@@ -56,6 +56,10 @@ function mkSplit(): SplitDraft {
 
 const money = (s: string) => fmtUnits(toUnits(s));
 
+const isCard = (a?: BankAccount) => a?.kind === 'credit_card';
+/** A balance as the screens show it: a card's is the amount owed (ledger-signed balances are < 0 while owed). */
+const shownBalance = (a: BankAccount, s: string) => fmtUnits(isCard(a) ? -toUnits(s) : toUnits(s));
+
 /**
  * Bank: the account list on the left; on the right the selected account with
  * its register (every ledger line on the account, running balance, cleared
@@ -86,11 +90,16 @@ export default function BankPage() {
   const [accCur, setAccCur] = useState('');
   const [opening, setOpening] = useState('0.00');
   const [openingDate, setOpeningDate] = useState('');
+  const [accKind, setAccKind] = useState<'bank' | 'credit_card'>('bank');
+  const [accLimit, setAccLimit] = useState('');
+  const [accDay, setAccDay] = useState('');
 
   // edit selected account
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState('');
   const [editNo, setEditNo] = useState('');
+  const [editLimit, setEditLimit] = useState('');
+  const [editDay, setEditDay] = useState('');
 
   // new transaction batch grid
   const [txDate] = useState(() => todayStr());
@@ -174,21 +183,32 @@ export default function BankPage() {
   }, [selectedId]);
 
   const selected = accounts.find((a) => a.id === selectedId);
-  const active = accounts.filter((a) => a.is_active);
+  const card = isCard(selected);
+  const activeBanks = accounts.filter((a) => a.is_active && !isCard(a));
+  const activeCards = accounts.filter((a) => a.is_active && isCard(a));
   const inactive = accounts.filter((a) => !a.is_active);
+  // Column labels: a card's debits are payments / credits, its credits charges.
+  const inLabel = card ? t('card.payment') : t('bank.deposit');
+  const outLabel = card ? t('card.charge') : t('bank.withdraw');
 
   async function handleCreateAccount(e: FormEvent) {
     e.preventDefault();
     setError(''); setOk('');
     setBusy(true);
     try {
+      const owed = accKind === 'credit_card';
       const acc = await createBankAccount(companyID, {
-        name: accName, account_number: accNo, currency: accCur || cur.base, opening_balance: opening,
+        name: accName, account_number: accNo, currency: accCur || cur.base,
+        // Ledger-signed: what a card owes is a credit.
+        opening_balance: owed ? (-parseAmount(opening || '0')).toFixed(2) : opening,
         opening_date: openingDate || undefined,
+        kind: accKind,
+        credit_limit: owed ? accLimit || undefined : undefined,
+        statement_day: owed && accDay ? Number(accDay) : undefined,
       });
-      setAccName(''); setAccNo(''); setOpening('0.00'); setOpeningDate('');
+      setAccName(''); setAccNo(''); setOpening('0.00'); setOpeningDate(''); setAccLimit(''); setAccDay('');
       setShowNew(false);
-      setOk(t('bank.addAccount') + ' ✓');
+      setOk((owed ? t('card.addCard') : t('bank.addAccount')) + ' ✓');
       await refresh();
       if (acc.id) setSelectedId(acc.id);
     } catch (err) {
@@ -202,6 +222,8 @@ export default function BankPage() {
     if (!selected) return;
     setEditName(selected.name);
     setEditNo(selected.account_number);
+    setEditLimit(toUnits(selected.credit_limit || '0') !== 0n ? plainUnits(toUnits(selected.credit_limit)) : '');
+    setEditDay(selected.statement_day ? String(selected.statement_day) : '');
     setEditing(true);
   }
 
@@ -211,7 +233,10 @@ export default function BankPage() {
     setError(''); setOk('');
     setBusy(true);
     try {
-      await updateBankAccount(companyID, selected.id, { name: editName, account_number: editNo });
+      await updateBankAccount(companyID, selected.id, {
+        name: editName, account_number: editNo,
+        ...(card ? { credit_limit: editLimit || '0', statement_day: editDay ? Number(editDay) : 0 } : {}),
+      });
       setEditing(false);
       setOk(t('bank.saved'));
       await refresh();
@@ -455,7 +480,7 @@ export default function BankPage() {
         <strong>{a.name}</strong>
         <span className="muted">{[a.gl_code, a.account_number, a.currency].filter(Boolean).join(' · ')}</span>
       </div>
-      <b>{money(a.balance)}</b>
+      <b>{shownBalance(a, a.balance)}</b>
     </button>
   );
 
@@ -475,13 +500,32 @@ export default function BankPage() {
             {showNew && (
               <form onSubmit={handleCreateAccount} className="bank-new">
                 <label>
+                  {t('card.kind')}
+                  <select value={accKind} onChange={(e) => setAccKind(e.target.value as 'bank' | 'credit_card')}>
+                    <option value="bank">{t('card.kindBank')}</option>
+                    <option value="credit_card">{t('card.kindCard')}</option>
+                  </select>
+                </label>
+                <label>
                   {t('bank.name')}
                   <input value={accName} onChange={(e) => setAccName(e.target.value)} required placeholder={t('bank.name')} />
                 </label>
                 <label>
-                  {t('bank.number')}
+                  {accKind === 'credit_card' ? t('card.number') : t('bank.number')}
                   <input value={accNo} onChange={(e) => setAccNo(e.target.value)} />
                 </label>
+                {accKind === 'credit_card' && (
+                  <div className="form-row">
+                    <label className="grow">
+                      {t('card.limit')}
+                      <input className="num" value={accLimit} onChange={(e) => setAccLimit(e.target.value)} placeholder="0.00" inputMode="decimal" />
+                    </label>
+                    <label>
+                      {t('card.statementDay')}
+                      <input className="w-90" type="number" min={1} max={31} value={accDay} onChange={(e) => setAccDay(e.target.value)} />
+                    </label>
+                  </div>
+                )}
                 <div className="form-row">
                   <label>
                     {t('bank.currency')}
@@ -490,7 +534,7 @@ export default function BankPage() {
                     </select>
                   </label>
                   <label className="grow">
-                    {t('bank.opening')}
+                    {accKind === 'credit_card' ? t('card.openingOwed') : t('bank.opening')}
                     <input value={opening} onChange={(e) => setOpening(e.target.value)} />
                   </label>
                 </div>
@@ -499,12 +543,15 @@ export default function BankPage() {
                   <input type="date" value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} />
                   <span className="muted small">{t('bank.openingDateHint')}</span>
                 </label>
-                <button className="primary" type="submit" disabled={busy}>{t('bank.addAccount')}</button>
+                <button className="primary" type="submit" disabled={busy}>{accKind === 'credit_card' ? t('card.addCard') : t('bank.addAccount')}</button>
               </form>
             )}
 
-            {accounts.length === 0 && <p className="muted">{t('bank.empty')}</p>}
-            {active.map(accountRow)}
+            {activeBanks.length === 0 && <p className="muted">{t('bank.empty')}</p>}
+            {activeBanks.map(accountRow)}
+            <h3 className="bank-side-sub">{t('card.section')}</h3>
+            {activeCards.length === 0 && <p className="muted small">{t('card.empty')}</p>}
+            {activeCards.map(accountRow)}
             {inactive.length > 0 && (
               <details className="bank-inactive" open={inactive.some((a) => a.id === selectedId)}>
                 <summary className="muted small">{t('bank.inactiveList').replace('{n}', String(inactive.length))}</summary>
@@ -528,9 +575,21 @@ export default function BankPage() {
                       <input value={editName} onChange={(e) => setEditName(e.target.value)} required autoFocus />
                     </label>
                     <label>
-                      {t('bank.number')}
+                      {card ? t('card.number') : t('bank.number')}
                       <input value={editNo} onChange={(e) => setEditNo(e.target.value)} />
                     </label>
+                    {card && (
+                      <>
+                        <label>
+                          {t('card.limit')}
+                          <input className="num bank-limit" value={editLimit} onChange={(e) => setEditLimit(e.target.value)} placeholder="0.00" inputMode="decimal" />
+                        </label>
+                        <label>
+                          {t('card.statementDay')}
+                          <input className="w-90" type="number" min={1} max={31} value={editDay} onChange={(e) => setEditDay(e.target.value)} />
+                        </label>
+                      </>
+                    )}
                     <button className="primary" type="submit" disabled={busy}>{t('common.save')}</button>
                     <button className="ghost" type="button" onClick={() => setEditing(false)}>{t('common.cancel')}</button>
                   </form>
@@ -541,13 +600,26 @@ export default function BankPage() {
                       {!selected.is_active && <span className="badge-muted">{t('bank.inactive')}</span>}
                     </h2>
                     <span className="muted small">
-                      {[`${t('bank.glAccount')} ${selected.gl_code}`, selected.account_number, selected.currency].filter(Boolean).join(' · ')}
+                      {[
+                        card ? t('card.kindCard') : '',
+                        `${t('bank.glAccount')} ${selected.gl_code}`, selected.account_number, selected.currency,
+                        card && selected.statement_day ? t('card.statementDayShort').replace('{d}', String(selected.statement_day)) : '',
+                      ].filter(Boolean).join(' · ')}
                     </span>
                   </div>
                 )}
                 <div className="bank-balance">
-                  <span className="muted small">{t('bank.balance')}</span>
-                  <b>{money(selected.balance)} {selected.currency}</b>
+                  <span className="muted small">{card ? t('card.owed') : t('bank.balance')}</span>
+                  <b>{shownBalance(selected, selected.balance)} {selected.currency}</b>
+                  {card && toUnits(selected.credit_limit || '0') > 0n && (() => {
+                    const avail = toUnits(selected.credit_limit) + toUnits(selected.balance);
+                    return (
+                      <span className={`small ${avail < 0n ? 'neg' : 'muted'}`}>
+                        {avail < 0n ? t('card.overLimit') : `${t('card.available')} ${fmtUnits(avail)}`}
+                        {' / '}{t('card.limit')} {money(selected.credit_limit)}
+                      </span>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -561,14 +633,14 @@ export default function BankPage() {
                       {t('bank.addTx')}
                     </button>
                   )}
-                  {selected.is_active && (
+                  {selected.is_active && !card && (
                     <button type="button" className={`pill ${tab === 'deposit' ? 'active' : ''}`} onClick={() => setTab('deposit')}>
                       {t('deposit.tab')}
                     </button>
                   )}
                   {selected.is_active && (
-                    <Link to={`/c/${companyID}/bank/transfer?from=${encodeURIComponent(selected.id)}`} className="pill">
-                      {t('nav.transfer')} »
+                    <Link to={`/c/${companyID}/bank/transfer?${card ? 'to' : 'from'}=${encodeURIComponent(selected.id)}`} className="pill">
+                      {card ? t('card.pay') : t('nav.transfer')} »
                     </Link>
                   )}
                   <Link to={`/c/${companyID}/reconcile?account=${encodeURIComponent(selected.id)}`} className="pill">
@@ -592,7 +664,7 @@ export default function BankPage() {
                 {ok && <div className="ok">{ok}</div>}
               </div>
 
-              {tab === 'deposit' && selected.is_active ? (
+              {tab === 'deposit' && selected.is_active && !card ? (
                 <form onSubmit={handleDeposit}>
                   <p className="muted small">{t('deposit.hint')}</p>
                   <div className="bank-register-wrap">
@@ -692,13 +764,13 @@ export default function BankPage() {
                       },
                       { title: t('bank.lineMemo'), className: 'grow', get: (l) => l.memo, set: (l, v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, memo: v } : x))), kind: 'text' },
                       {
-                        title: t('bank.deposit'), className: 'num', width: 120,
+                        title: inLabel, className: 'num', width: 120,
                         get: (l) => (l.dir === 'in' ? l.amount : ''),
                         set: (l, v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, dir: 'in', amount: v } : x))),
                         kind: 'amount', placeholder: '0.00',
                       },
                       {
-                        title: t('bank.withdraw'), className: 'num', width: 120,
+                        title: outLabel, className: 'num', width: 120,
                         get: (l) => (l.dir === 'out' ? l.amount : ''),
                         set: (l, v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, dir: 'out', amount: v } : x))),
                         kind: 'amount', placeholder: '0.00',
@@ -714,9 +786,11 @@ export default function BankPage() {
                   />
                   <div className="entry-actions">
                     <button className="ghost" type="button" onClick={() => setSpLines((ls) => [...ls, mkSplit()])}>+ {t('doc.addLine')}</button>
-                    <span className="muted small">{t('bank.splitHint')}</span>
+                    <span className="muted small">{card ? t('card.splitHint') : t('bank.splitHint')}</span>
                     <div className="totals">
-                      <span className="lbl">{spTotal >= 0 ? t('bank.splitIn') : t('bank.splitOut')}</span>
+                      <span className="lbl">{card
+                        ? (spTotal >= 0 ? t('card.splitCredit') : t('card.splitCharge'))
+                        : (spTotal >= 0 ? t('bank.splitIn') : t('bank.splitOut'))}</span>
                       <b>{Math.abs(spTotal).toFixed(2)} {selected.currency}</b>
                     </div>
                     <button className="primary" type="submit" disabled={busy || spTotal === 0}>
@@ -737,13 +811,13 @@ export default function BankPage() {
                       { title: t('bank.date'), width: 130, get: (l) => l.date, set: (l, v) => updateTx(l.id, { date: v }), kind: 'date' },
                       { title: t('bank.desc'), className: 'grow', get: (l) => l.desc, set: (l, v) => updateTx(l.id, { desc: v }), kind: 'text' },
                       {
-                        title: t('bank.deposit'), className: 'num', width: 120,
+                        title: inLabel, className: 'num', width: 120,
                         get: (l) => (l.dir === 'in' ? l.amount : ''),
                         set: (l, v) => updateTx(l.id, { dir: 'in', amount: v }),
                         kind: 'amount', placeholder: '0.00',
                       },
                       {
-                        title: t('bank.withdraw'), className: 'num', width: 120,
+                        title: outLabel, className: 'num', width: 120,
                         get: (l) => (l.dir === 'out' ? l.amount : ''),
                         set: (l, v) => updateTx(l.id, { dir: 'out', amount: v }),
                         kind: 'amount', placeholder: '0.00',
@@ -768,9 +842,9 @@ export default function BankPage() {
                     <button className="ghost" type="button" onClick={addTx}>+ {t('doc.addLine')}</button>
                     <span className="muted small">{t('common.pasteHint')} · {t('bank.taxHint')}</span>
                     <div className="totals">
-                      <span className="lbl">{t('bank.deposit')}</span>
+                      <span className="lbl">{inLabel}</span>
                       <b>{txLines.filter((l) => l.dir === 'in').reduce((s, l) => s + parseAmount(l.amount), 0).toFixed(2)}</b>
-                      <span className="lbl">{t('bank.withdraw')}</span>
+                      <span className="lbl">{outLabel}</span>
                       <b>{txLines.filter((l) => l.dir === 'out').reduce((s, l) => s + parseAmount(l.amount), 0).toFixed(2)}</b>
                     </div>
                     <button className="primary" type="submit" disabled={busy}>
@@ -792,9 +866,9 @@ export default function BankPage() {
                           <th>{t('journal.source')}</th>
                           <th>{t('bank.party')}</th>
                           <th>{t('bank.desc')}</th>
-                          <th className="num">{t('bank.deposit')}</th>
-                          <th className="num">{t('bank.withdraw')}</th>
-                          <th className="num">{t('bank.balance')}</th>
+                          <th className="num">{inLabel}</th>
+                          <th className="num">{outLabel}</th>
+                          <th className="num">{card ? t('card.owed') : t('bank.balance')}</th>
                           <th title={t('bank.clearedHint')}>{t('bank.cleared')}</th>
                           <th />
                         </tr>
@@ -823,7 +897,7 @@ export default function BankPage() {
                               </td>
                               <td className="num">{dep !== 0n ? fmtUnits(dep) : ''}</td>
                               <td className="num">{wd !== 0n ? fmtUnits(wd) : ''}</td>
-                              <td className="num">{money(l.balance)}</td>
+                              <td className="num">{shownBalance(selected, l.balance)}</td>
                               <td className="cleared-cell" title={l.cleared === 'R' ? t('bank.clearedR') : l.cleared === 'C' ? t('bank.clearedC') : ''}>
                                 {l.cleared}
                               </td>

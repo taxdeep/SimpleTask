@@ -33,6 +33,9 @@ const (
 	// so bank balances never mix with the generic cash account (1000) that AR/AP
 	// receipts and payments post to.
 	BankAccountCodeBase = 1010
+	// CardAccountCodeBase is the first code of a credit card's liability
+	// account (2010–2099; 2100 is the AP control account).
+	CardAccountCodeBase = 2010
 	// DefaultOpeningEquity is the default of the opening-balance-equity role
 	// (glapi.RoleOpeningEquity), credited when a bank account is created with
 	// a non-zero opening balance. Opening balances are kept apart from
@@ -93,12 +96,26 @@ type Service struct {
 // NewService constructs the bank service.
 func NewService(eng engineapi.Engine) *Service { return &Service{eng: eng} }
 
-// Account is one bank account as seen by the UI.
+// Account kinds.
+const (
+	KindBank       = "bank"
+	KindCreditCard = "credit_card"
+)
+
+// Account is one bank account or credit card as seen by the UI. Amounts are
+// signed from the ledger's side (+ debit): a card's Balance is negative while
+// money is owed on it; the screens show it as the amount owed.
 type Account struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	AccountNumber string `json:"account_number"`
-	Currency      string `json:"currency"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Kind is bank or credit_card.
+	Kind string `json:"kind"`
+	// CreditLimit (cards; 0 = not set) and StatementDay (cards; 0 = not set:
+	// the day of the month the statement is cut).
+	CreditLimit   platform.Money `json:"credit_limit"`
+	StatementDay  int            `json:"statement_day"`
+	AccountNumber string         `json:"account_number"`
+	Currency      string         `json:"currency"`
 	// GLEntryID is (despite its name) the id of the backing gl.accounts row.
 	GLEntryID string `json:"gl_entry_id"`
 	// GLCode is that GL account's code (1010, 1011, …).
@@ -111,9 +128,15 @@ type Account struct {
 
 // AccountInput is the wire input for creating a bank account.
 type AccountInput struct {
-	Name           string
-	AccountNumber  string
-	Currency       string
+	Name          string
+	AccountNumber string
+	Currency      string
+	// Kind: bank (default) or credit_card.
+	Kind         string
+	CreditLimit  platform.Money
+	StatementDay int
+	// OpeningBalance is signed from the ledger's side: a card that owes 500
+	// opens at -500.
 	OpeningBalance platform.Money
 	// OpeningDate is the date the opening balance is booked on; defaults to the
 	// first day of the current year.
@@ -175,16 +198,27 @@ func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountI
 	if in.Name == "" {
 		return Account{}, refuse("name_required", "a bank account needs a name")
 	}
-	// A bank account is an asset: it may be kept in the base currency or in a
-	// foreign currency the company has enabled.
-	cur, err := glapi.AccountCurrency(ctx, tx, "asset", in.Currency)
+	if in.Kind == "" {
+		in.Kind = KindBank
+	}
+	if err := checkCardFields(in.Kind, in.CreditLimit, in.StatementDay); err != nil {
+		return Account{}, err
+	}
+	// A bank account is an asset, a credit card a liability; either may be
+	// kept in the base currency or in a foreign currency the company has
+	// enabled.
+	glType := "asset"
+	if in.Kind == KindCreditCard {
+		glType = "liability"
+	}
+	cur, err := glapi.AccountCurrency(ctx, tx, glType, in.Currency)
 	if err != nil {
 		return Account{}, err
 	}
 	in.Currency = cur
 
-	// Pick the next free code in the bank block (1010, 1011, …).
-	code, err := s.nextBankAccountCode(ctx, tx)
+	// Pick the next free code in the kind's block (1010, 1011, … / 2010, …).
+	code, err := s.nextBankAccountCode(ctx, tx, in.Kind)
 	if err != nil {
 		return Account{}, err
 	}
@@ -193,36 +227,35 @@ func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountI
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO gl.accounts (company_id, code, name, type, currency,
 			is_postable, control_module)
-		VALUES ($1, $2, $3, 'asset', $4, TRUE, 'bank')
+		VALUES ($1, $2, $3, $4, $5, TRUE, 'bank')
 		RETURNING id::text`,
-		string(tx.CompanyID()), code, in.Name, in.Currency).Scan(&glID); err != nil {
+		string(tx.CompanyID()), code, in.Name, glType, in.Currency).Scan(&glID); err != nil {
 		return Account{}, fmt.Errorf("bank: create gl account: %w", err)
 	}
 
-	var acc Account
-	var opening string
-	err = tx.QueryRowContext(ctx, `
+	var id string
+	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO bank.accounts (company_id, name, account_number, currency,
-			gl_account_id, opening_balance, created_by)
-		VALUES ($1, $2, $3, $4, $5::uuid, $6, NULLIF($7,'')::uuid)
-		RETURNING id::text, name, account_number, currency, is_active,
-		        opening_balance::text`,
+			gl_account_id, opening_balance, created_by, kind, credit_limit, statement_day)
+		VALUES ($1, $2, $3, $4, $5::uuid, $6, NULLIF($7,'')::uuid, $8, $9, NULLIF($10, 0))
+		RETURNING id::text`,
 		string(tx.CompanyID()), in.Name, in.AccountNumber, in.Currency, glID,
-		in.OpeningBalance.String(), string(tx.UserID())).
-		Scan(&acc.ID, &acc.Name, &acc.AccountNumber, &acc.Currency, &acc.IsActive,
-			&opening)
-	if err != nil {
+		in.OpeningBalance.String(), string(tx.UserID()), in.Kind, in.CreditLimit.String(),
+		in.StatementDay).Scan(&id); err != nil {
+		if isUniqueViolation(err) {
+			return Account{}, refuse("account_exists", "a bank account named %s already exists", in.Name)
+		}
 		return Account{}, fmt.Errorf("bank: insert account: %w", err)
 	}
-	ob, _ := platform.NewMoneyFromString(opening)
-	acc.OpeningBalance = ob
-	acc.GLEntryID = glID
+	ob := in.OpeningBalance
 
 	// Post the opening balance so the bank figure always equals the ledger
-	// (debit cash / credit opening-balance equity). This is the standard
+	// (debit cash / credit opening-balance equity; the other way round for a
+	// negative one: an overdraft, or what a card owes). This is the standard
 	// treatment: the user can later reclassify the equity side with a journal
 	// entry if the opening position belongs to another account.
 	if !ob.IsZero() {
+		debit := ob.Cmp(platform.ZeroMoney()) > 0
 		code, cur, e := s.cashAccountCode(ctx, tx, glID)
 		if e != nil {
 			return Account{}, fmt.Errorf("bank: resolve cash account: %w", e)
@@ -243,26 +276,51 @@ func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountI
 			return Account{}, e
 		}
 		if _, perr := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
-			IdempotencyKey: "bank:opening:" + acc.ID,
-			Source:         glapi.SourceRef{Module: "bank", ID: acc.ID},
+			IdempotencyKey: "bank:opening:" + id,
+			Source:         glapi.SourceRef{Module: "bank", ID: id},
 			EntryDate:      platform.Date(openDate),
 			EntryType:      glapi.EntryOpening,
 			Memo:           "Bank opening balance " + in.Name,
 			Lines: balanced([]glapi.Line{
-				fxLine(code, ob, rate, true, cur, ""),
-				fxLine(equity, ob, rate, false, cur, ""),
+				fxLine(equity, absMoney(ob), rate, !debit, cur, ""),
+				fxLine(code, absMoney(ob), rate, debit, cur, ""),
 			}),
 		}); perr != nil {
 			return Account{}, fmt.Errorf("bank: post opening balance: %w", perr)
 		}
 	}
-	return acc, nil
+	return s.AccountByID(ctx, tx, id)
 }
 
-// nextBankAccountCode returns the next unused bank account code, starting at
-// 1010 and counting up. The 1000–1099 block is reserved for cash and bank
-// accounts, so these codes never collide with the AR/AP control accounts.
-func (s *Service) nextBankAccountCode(ctx context.Context, tx platform.Tx) (string, error) {
+// checkCardFields validates the kind and the card-only fields.
+func checkCardFields(kind string, limit platform.Money, statementDay int) error {
+	switch kind {
+	case KindBank:
+		if !limit.IsZero() || statementDay != 0 {
+			return refuse("card_fields", "a credit limit and statement day apply to credit cards only")
+		}
+	case KindCreditCard:
+		if limit.Cmp(platform.ZeroMoney()) < 0 {
+			return refuse("bad_credit_limit", "the credit limit cannot be negative")
+		}
+		if statementDay < 0 || statementDay > 31 {
+			return refuse("bad_statement_day", "the statement day is a day of the month (1–31)")
+		}
+	default:
+		return refuse("bad_kind", "unknown account kind %q", kind)
+	}
+	return nil
+}
+
+// nextBankAccountCode returns the next unused code of a kind's block: bank
+// accounts take 1010–1099 (reserved for cash and bank), credit cards
+// 2010–2099, so neither collides with the AR/AP control accounts.
+func (s *Service) nextBankAccountCode(ctx context.Context, tx platform.Tx, kind string) (string, error) {
+	first, label := BankAccountCodeBase, "bank account"
+	if kind == KindCreditCard {
+		first, label = CardAccountCodeBase, "credit card"
+	}
+	last := first/100*100 + 99
 	var n int
 	// Serialise allocations per company: two bank accounts created at once
 	// would otherwise both take the same free code and collide.
@@ -274,16 +332,16 @@ func (s *Service) nextBankAccountCode(ctx context.Context, tx platform.Tx) (stri
 	// (1050 undeposited funds, a cash account) is skipped, not taken as the
 	// high-water mark.
 	if err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(MIN(c), 1100)
-		FROM generate_series($2::int, 1099) AS c
+		SELECT COALESCE(MIN(c), $3::int + 1)
+		FROM generate_series($2::int, $3::int) AS c
 		WHERE NOT EXISTS (SELECT 1 FROM gl.accounts
 		                  WHERE company_id = $1 AND code = c::text)`,
-		string(tx.CompanyID()), BankAccountCodeBase).Scan(&n); err != nil {
+		string(tx.CompanyID()), first, last).Scan(&n); err != nil {
 		return "", fmt.Errorf("bank: next account code: %w", err)
 	}
-	if n > 1099 {
+	if n > last {
 		return "", gl_domain.Refuse("bank.code_block_full",
-			"bank: the bank account codes 1010–1099 are all used; deactivate unused bank accounts' codes first")
+			"bank: the %s codes %d–%d are all used; renumber or remove unused accounts in that range first", label, first, last)
 	}
 	return strconv.Itoa(n), nil
 }

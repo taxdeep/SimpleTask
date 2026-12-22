@@ -71,16 +71,19 @@ const accountSelect = `
 		           WHERE l.company_id = a.company_id
 		             AND l.account_id = a.gl_account_id
 		             AND e.status = 'posted'
-		       ), 0)::text
+		       ), 0)::text,
+		       a.kind, a.credit_limit::text, COALESCE(a.statement_day, 0)
 		FROM bank.accounts a`
 
 func scanAccount(row interface{ Scan(...any) error }) (Account, error) {
 	var a Account
-	var opening, balance string
+	var opening, balance, limit string
 	if err := row.Scan(&a.ID, &a.Name, &a.AccountNumber, &a.Currency,
-		&a.IsActive, &opening, &a.GLEntryID, &a.GLCode, &balance); err != nil {
+		&a.IsActive, &opening, &a.GLEntryID, &a.GLCode, &balance,
+		&a.Kind, &limit, &a.StatementDay); err != nil {
 		return Account{}, err
 	}
+	a.CreditLimit, _ = platform.NewMoneyFromString(limit)
 	a.OpeningBalance, _ = platform.NewMoneyFromString(opening)
 	a.Balance, _ = platform.NewMoneyFromString(balance)
 	return a, nil
@@ -98,11 +101,14 @@ func (s *Service) AccountByID(ctx context.Context, tx platform.Tx, id string) (A
 	return a, err
 }
 
-// AccountUpdate is what may change on a bank account: its name and number.
-// Its currency and GL account follow the ledger and do not change here.
+// AccountUpdate is what may change on a bank account: its name and number,
+// and a card's credit limit and statement day. Its kind, currency and GL
+// account follow the ledger and do not change here.
 type AccountUpdate struct {
 	Name          string
 	AccountNumber string
+	CreditLimit   platform.Money
+	StatementDay  int
 }
 
 // UpdateAccount renames a bank account (its GL account takes the same name)
@@ -116,9 +122,18 @@ func (s *Service) UpdateAccount(ctx context.Context, tx platform.Tx, id string, 
 	if err != nil {
 		return Account{}, err
 	}
+	cur, err := s.AccountByID(ctx, tx, id)
+	if err != nil {
+		return Account{}, err
+	}
+	if err := checkCardFields(cur.Kind, in.CreditLimit, in.StatementDay); err != nil {
+		return Account{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE bank.accounts SET name = $2, account_number = $3, version = version + 1
-		WHERE id = $1::uuid`, id, in.Name, strings.TrimSpace(in.AccountNumber)); err != nil {
+		UPDATE bank.accounts SET name = $2, account_number = $3, credit_limit = $4,
+		       statement_day = NULLIF($5, 0), version = version + 1
+		WHERE id = $1::uuid`, id, in.Name, strings.TrimSpace(in.AccountNumber),
+		in.CreditLimit.String(), in.StatementDay); err != nil {
 		if isUniqueViolation(err) {
 			return Account{}, refuse("account_exists", "a bank account named %s already exists", in.Name)
 		}

@@ -387,6 +387,9 @@ td.nowrap { white-space: nowrap; }
 .bank-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
 .bank-side .card { margin: 0; }
 .bank-side .list-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+/* Credit cards are listed under their own heading below the bank accounts. */
+.bank-side-sub { margin: 16px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted, #6b7280); text-transform: none; }
+.bank-edit .bank-limit { width: 120px; }
 .bank-new { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .bank-new label { display: flex; flex-direction: column; gap: 4px; }
 .bank-row.inactive { opacity: .6; }
