@@ -23,7 +23,8 @@ var _ tenancy.Store = (*Store)(nil)
 // uses it so the new profile columns are selected consistently; scanCompany
 // below must stay in the same order.
 const companyCols = `id::text, name, base_currency, locale, language, require_approval,
-	                    to_char(fiscal_year_start, 'YYYY-MM-DD'), address, tax_id, allowed_currencies`
+	                    to_char(fiscal_year_start, 'YYYY-MM-DD'), address, tax_id, allowed_currencies,
+	                    COALESCE(to_char(incorporation_date, 'YYYY-MM-DD'), '')`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -36,7 +37,7 @@ func scanCompany(s scanner, c *tenancy.Company, role *string) error {
 	var allowed string
 	dest := []any{
 		&c.ID, &c.Name, &c.BaseCurrency, &c.Locale, &c.Language, &c.RequireApproval,
-		&c.FiscalYearStart, &c.Address, &c.TaxID, &allowed,
+		&c.FiscalYearStart, &c.Address, &c.TaxID, &allowed, &c.IncorporationDate,
 	}
 	if role != nil {
 		dest = append(dest, role)
@@ -67,7 +68,8 @@ func joinCurrencies(codes []string) string { return strings.Join(codes, ",") }
 func (s *Store) CompaniesForUser(ctx context.Context, tx platform.Tx, userID platform.UserID) ([]tenancy.Company, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT c.id::text, c.name, c.base_currency, c.locale, c.language, c.require_approval,
-		       to_char(c.fiscal_year_start, 'YYYY-MM-DD'), c.address, c.tax_id, c.allowed_currencies, cm.role
+		       to_char(c.fiscal_year_start, 'YYYY-MM-DD'), c.address, c.tax_id, c.allowed_currencies,
+		       COALESCE(to_char(c.incorporation_date, 'YYYY-MM-DD'), ''), cm.role
 		FROM tenancy.companies c
 		JOIN tenancy.company_members cm ON cm.company_id = c.id
 		WHERE cm.user_id = $1 AND c.status = 'active'
@@ -342,11 +344,12 @@ func (s *Store) UpdateProfile(ctx context.Context, tx platform.Tx, companyID pla
 	err := scanCompany(tx.QueryRowContext(ctx, `
 		UPDATE tenancy.companies
 		SET name = $2, address = $3, tax_id = $4, base_currency = $5,
-		    fiscal_year_start = $6::date, allowed_currencies = $7
+		    fiscal_year_start = $6::date, allowed_currencies = $7,
+		    incorporation_date = NULLIF($8, '')::date
 		WHERE id = $1
 		RETURNING `+companyCols,
 		string(companyID), in.Name, in.Address, in.TaxID, in.BaseCurrency,
-		in.FiscalYearStart, joinCurrencies(in.AllowedCurrencies)), &out, nil)
+		in.FiscalYearStart, joinCurrencies(in.AllowedCurrencies), in.IncorporationDate), &out, nil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return tenancy.Company{}, tenancy.ErrCompanyNotFound
 	}

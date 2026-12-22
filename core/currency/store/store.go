@@ -55,6 +55,29 @@ func (s *Store) RecordRate(ctx context.Context, tx platform.Tx, r currencyapi.Ra
 	return err
 }
 
+// RecordFetchedRate implements currency.Store. The day's current rate is its
+// latest row, the one LookupLatestRate would serve.
+func (s *Store) RecordFetchedRate(ctx context.Context, tx platform.Tx, r currencyapi.Rate) (bool, error) {
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO currency.rates
+		  (company_id, foreign_cur, base_cur, rate_type, effective_date, rate, source, recorded_by)
+		SELECT $1::uuid, $2, $3, $4::currency_rate_type, $5::date, $6::numeric(20,10), $7, $8::uuid
+		WHERE NOT EXISTS (
+		  SELECT 1 FROM (
+		    SELECT rate, source FROM currency.rates
+		    WHERE company_id = $1::uuid AND foreign_cur = $2 AND base_cur = $3
+		      AND rate_type = $4::currency_rate_type AND effective_date = $5::date
+		    ORDER BY recorded_at DESC LIMIT 1) cur
+		  WHERE cur.source = 'manual' OR (cur.source = $7 AND cur.rate = $6::numeric(20,10)))`,
+		string(tx.CompanyID()), r.Foreign, r.Base, string(r.Type), string(r.EffectiveDate),
+		r.Rate.String(), r.Source, nullableUID(tx.UserID()))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // KnownCurrencies returns the codes in currency.currencies.
 func (s *Store) KnownCurrencies(ctx context.Context, tx platform.Tx) (map[string]bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM currency.currencies`)

@@ -110,6 +110,8 @@ func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
 		BaseCurrency      string   `json:"base_currency"`
 		FiscalYearStart   string   `json:"fiscal_year_start"`
 		AllowedCurrencies []string `json:"allowed_currencies"`
+		// Omitted keeps the date, "" clears it.
+		IncorporationDate *string `json:"incorporation_date"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -129,13 +131,14 @@ func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
 			return err
 		}
 		// Lock the company row and read what the books already depend on.
-		var curBase, curStart, curAllowed string
+		var curBase, curStart, curAllowed, curIncorporated string
 		var booksStarted bool
 		if err := tx.QueryRowContext(req.Context(), `
 			SELECT c.base_currency, to_char(c.fiscal_year_start, 'YYYY-MM-DD'), c.allowed_currencies,
+			       COALESCE(to_char(c.incorporation_date, 'YYYY-MM-DD'), ''),
 			       EXISTS (SELECT 1 FROM gl.journal_entries e WHERE e.company_id = c.id)
 			FROM tenancy.companies c WHERE c.id = $1
-			FOR UPDATE OF c`, string(companyID)).Scan(&curBase, &curStart, &curAllowed, &booksStarted); err != nil {
+			FOR UPDATE OF c`, string(companyID)).Scan(&curBase, &curStart, &curAllowed, &curIncorporated, &booksStarted); err != nil {
 			return err
 		}
 		// An omitted field keeps its value (the service would otherwise
@@ -145,6 +148,10 @@ func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
 		}
 		if strings.TrimSpace(in.FiscalYearStart) == "" {
 			in.FiscalYearStart = curStart
+		}
+		in.IncorporationDate = curIncorporated
+		if body.IncorporationDate != nil {
+			in.IncorporationDate = *body.IncorporationDate
 		}
 		// Every posted amount's base_debit/base_credit is in the base
 		// currency: once anything is posted, changing it would silently
@@ -188,6 +195,9 @@ func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
 		return
 	case err == tenancy.ErrInvalidCurrency:
 		writeErr(w, http.StatusBadRequest, "company.invalid_currency", "currency codes must be three letters")
+		return
+	case err == tenancy.ErrInvalidIncorporationDate:
+		writeErr(w, http.StatusBadRequest, "company.invalid_incorporation_date", "the incorporation date must be YYYY-MM-DD")
 		return
 	case err == tenancy.ErrInvalidFiscalYearStart:
 		writeErr(w, http.StatusBadRequest, "company.invalid_fiscal_year_start", "fiscal year start must be YYYY-MM-DD")

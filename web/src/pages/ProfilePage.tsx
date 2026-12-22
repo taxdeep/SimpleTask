@@ -3,7 +3,9 @@ import { useParams } from 'react-router-dom';
 import { myCompanies, updateCompanyProfile, type CompanyProfileInput } from '../lib/api';
 import { currencyOptions, normCurrency } from '../lib/currencies';
 import { useLang } from '../lib/i18n';
+import { todayStr } from '../lib/fiscalYear';
 import type { Company } from '../lib/types';
+import { DatePicker } from '../ui';
 
 /** Currencies offered in the base-currency select. Free-text is still possible
  *  through the backend, but the curated list covers the common cases. */
@@ -46,6 +48,7 @@ export default function ProfilePage() {
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [taxID, setTaxID] = useState('');
+  const [incorporated, setIncorporated] = useState('');
   const [fiscalMonth, setFiscalMonth] = useState('1');
   const [fiscalDay, setFiscalDay] = useState('1');
   const [baseCurrency, setBaseCurrency] = useState('CAD');
@@ -72,6 +75,7 @@ export default function ProfilePage() {
         setName(c.Name ?? '');
         setAddress(c.Address ?? '');
         setTaxID(c.TaxID ?? '');
+        setIncorporated(c.IncorporationDate ?? '');
         const [fm, fd] = splitFiscalStart(c.FiscalYearStart);
         setFiscalMonth(fm);
         setFiscalDay(fd);
@@ -122,6 +126,7 @@ export default function ProfilePage() {
       base_currency: baseCurrency,
       fiscal_year_start: fiscalStartValue(fiscalMonth, fiscalDay),
       allowed_currencies: allowed,
+      incorporation_date: incorporated,
     };
     try {
       const updated = await updateCompanyProfile(companyID, input);
@@ -129,6 +134,7 @@ export default function ProfilePage() {
       setName(updated.Name);
       setAddress(updated.Address ?? '');
       setTaxID(updated.TaxID ?? '');
+      setIncorporated(updated.IncorporationDate ?? '');
       const [fm, fd] = splitFiscalStart(updated.FiscalYearStart);
       setFiscalMonth(fm);
       setFiscalDay(fd);
@@ -177,6 +183,10 @@ export default function ProfilePage() {
             <label className="grow">
               {t('profile.taxId')}
               <input value={taxID} onChange={(e) => setTaxID(e.target.value)} placeholder={t('profile.taxIdPh')} disabled={!canEdit} />
+            </label>
+            <label style={{ width: 170 }}>
+              {t('profile.incorporated')}
+              <DatePicker value={incorporated} onChange={setIncorporated} max={todayStr()} disabled={!canEdit} ariaLabel={t('profile.incorporated')} />
             </label>
           </div>
           <div className="form-row">

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, Download, Printer, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, RefreshCw } from 'lucide-react';
 import {
   accountLedger,
   balanceSheetAsOf,
@@ -10,7 +10,9 @@ import {
   type DateRange,
 } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
-import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import type { SheetRow } from '../lib/exportSheet';
+import { usePageTitle } from '../lib/pageTitle';
+import { fmtUnits, toUnits } from '../lib/money';
 import { todayStr } from '../lib/fiscalYear';
 import { useCompany } from '../lib/useCompany';
 import {
@@ -23,15 +25,18 @@ import {
   type ColumnsBy,
   type Compare,
   type Preset,
+  type Share,
 } from '../lib/reportPeriods';
 import StatementTable, {
   collapsibleIds,
-  downloadText,
-  statementCsv,
+  statementRows,
+  withShares,
   useNodeLabel,
   type ColSpec,
 } from '../components/StatementTable';
+import CompareMenu from '../components/CompareMenu';
 import AgingReport from '../components/AgingReport';
+import ReportActions, { type ReportFile } from '../components/ReportActions';
 import ReportsHome from './ReportsHome';
 import { Checkbox, Combobox, DatePicker, IconButton, Select } from '../ui';
 import type { AccountLedger, ChartAccount, Company, Statement } from '../lib/types';
@@ -41,7 +46,11 @@ const TABS: readonly Tab[] = ['income', 'balance', 'trial', 'detail'];
 type AgingTab = 'ar_aging' | 'ap_aging';
 const isAging = (v: string | null): v is AgingTab => v === 'ar_aging' || v === 'ap_aging';
 const BYS: readonly ColumnsBy[] = ['total', 'month', 'quarter', 'year'];
-const CMPS: readonly Compare[] = ['none', 'prev_period', 'prev_year'];
+const CMPS: readonly Compare[] = ['prev_year', 'prev_period', 'ytd', 'prev_ytd', 'custom'];
+const SHARES: readonly Share[] = ['pct_row', 'pct_col', 'pct_expense', 'pct_income'];
+// A balance sheet is as of a day: no year-to-date, no income or expenses.
+const BS_CMPS: readonly Compare[] = ['prev_year', 'prev_period', 'custom'];
+const BS_SHARES: readonly Share[] = ['pct_col'];
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const pick = <T extends string>(v: string | null, allowed: readonly T[], fallback: T): T =>
@@ -104,8 +113,8 @@ function ReportTabs({ companyID, active }: { companyID: string; active: Tab | Ag
 
 /**
  * One report, after QuickBooks Online's: a report period (presets or any
- * dates), columns by month / quarter / year, a comparison with the previous
- * period or year, collapsible sections and sub-accounts, and a drill-down
+ * dates), columns by month / quarter / year, comparisons with other periods and
+ * percentage columns, collapsible sections and sub-accounts, and a drill-down
  * from any account amount to its transactions. Everything lives in the URL
  * (?tab, period, from, to, by, cmp, zero, account), so a report can be
  * bookmarked, refreshed and reached back with the browser's Back.
@@ -133,7 +142,24 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
   const from = preset === 'custom' ? params.get('from') || presetR.from : presetR.from;
   const to = preset === 'custom' ? params.get('to') || presetR.to : presetR.to;
   const by = tab === 'income' || tab === 'balance' ? pick(params.get('by'), BYS, 'total') : 'total';
-  const cmp = by === 'total' && (tab === 'income' || tab === 'balance') ? pick(params.get('cmp'), CMPS, 'none') : 'none';
+  // ?cmp is a list of periods, the changes to show against each (<period>.amt,
+  // <period>.pct) and percentages. Which of them apply depends on
+  // the report and its columns; the others are kept for when they do.
+  const cmp = params.get('cmp') ?? '';
+  const chosen = cmp.split(',');
+  const cmpFor = tab === 'income' ? CMPS : tab === 'balance' ? BS_CMPS : [];
+  const shareFor = tab === 'income' ? SHARES : tab === 'balance' ? BS_SHARES : [];
+  const periods = by === 'total' ? cmpFor.filter((c) => chosen.includes(c)) : [];
+  const shares = shareFor.filter((s) => chosen.includes(s) && (s !== 'pct_row' || by !== 'total'));
+  const lastYear = compareRange({ from, to }, 'prev_year');
+  const custom: DateRange = { from: params.get('cfrom') || lastYear.from, to: params.get('cto') || lastYear.to };
+  /** The dates a compared period covers. */
+  const cmpRange = (c: Compare): DateRange => {
+    if (c === 'custom') return custom;
+    // A balance sheet's previous period ends the day before this one starts.
+    if (c === 'prev_period' && tab === 'balance') return { from: '', to: addDays(from, -1) };
+    return compareRange({ from, to }, c, fyStart, preset);
+  };
   const zero = params.get('zero') === '1';
   const cameFromReport = params.get('back') === '1';
 
@@ -167,43 +193,48 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
   const plan = useMemo(() => {
     const base = splitRange({ from, to }, by, fyStart);
     const cols: ColSpec[] = [];
+    /** An amount column, followed by the chosen percentages of it. */
+    const value = (index: number, label: string, title?: string, rowTotal?: number) => {
+      cols.push({ kind: 'value', index, label, title });
+      for (const of of shares) {
+        const col = { index, label: t(`report.cmp.${of}` as TKey), title: tab === 'balance' ? t('report.cmp.pct_colAssets') : t(`report.cmp.${of}Hint` as TKey) };
+        if (of !== 'pct_row') cols.push({ kind: 'share', of, ...col });
+        else if (rowTotal !== undefined && rowTotal !== index) cols.push({ kind: 'share', of, rowTotal, ...col });
+      }
+    };
+    /** The compared periods' columns, and the chosen changes against each. */
+    const compared = (first: number, name: (c: Compare, r: DateRange) => string) => periods.forEach((c, i) => {
+      const r = cmpRange(c);
+      value(first + i, name(c, r), rangeText(r));
+      if (c === 'ytd') return; // not another period to measure a change from
+      const of = periods.length > 1 ? ` · ${t(`report.cmp.of.${c}` as TKey)}` : '';
+      if (chosen.includes(`${c}.amt`)) cols.push({ kind: 'change', cur: 0, prev: first + i, label: t('report.cmp.change') + of });
+      if (chosen.includes(`${c}.pct`)) cols.push({ kind: 'pct', cur: 0, prev: first + i, label: t('report.cmp.pct') + of });
+    });
     if (tab === 'income') {
       const ranges: DateRange[] = [...base];
       if (by !== 'total') {
-        base.forEach((r, i) => cols.push({ kind: 'value', index: i, label: colLabel(r), title: rangeText(r) }));
-        if (base.length > 1) {
+        const total = base.length > 1 ? base.length : undefined;
+        base.forEach((r, i) => value(i, colLabel(r), rangeText(r), total));
+        if (total !== undefined) {
           ranges.push({ from, to });
-          cols.push({ kind: 'value', index: base.length, label: t('report.col.total'), title: rangeText({ from, to }) });
+          value(total, t('report.col.total'), rangeText({ from, to }));
         }
-      } else if (cmp !== 'none') {
-        const prev = compareRange({ from, to }, cmp);
-        ranges.push(prev);
-        cols.push(
-          { kind: 'value', index: 0, label: rangeText({ from, to }) },
-          { kind: 'value', index: 1, label: t(`report.cmp.${cmp}` as TKey), title: rangeText(prev) },
-          { kind: 'change', cur: 0, prev: 1, label: t('report.cmp.change') },
-          { kind: 'pct', cur: 0, prev: 1, label: t('report.cmp.pct') },
-        );
       } else {
-        cols.push({ kind: 'value', index: 0, label: t('report.col.total') });
+        value(0, periods.length ? rangeText({ from, to }) : t('report.col.total'));
+        ranges.push(...periods.map(cmpRange));
+        compared(1, (c, r) => (c === 'custom' ? rangeText(r) : t(`report.cmp.${c}` as TKey)));
       }
       return { ranges, dates: [] as string[], cols };
     }
     if (tab === 'balance') {
       let dates = base.map((r) => r.to);
       if (by !== 'total') {
-        dates.forEach((d, i) => cols.push({ kind: 'value', index: i, label: d }));
-      } else if (cmp !== 'none') {
-        const prev = cmp === 'prev_year' ? compareRange({ from, to }, 'prev_year').to : addDays(from, -1);
-        dates = [to, prev];
-        cols.push(
-          { kind: 'value', index: 0, label: to },
-          { kind: 'value', index: 1, label: `${t(`report.cmp.${cmp}` as TKey)} · ${prev}` },
-          { kind: 'change', cur: 0, prev: 1, label: t('report.cmp.change') },
-          { kind: 'pct', cur: 0, prev: 1, label: t('report.cmp.pct') },
-        );
+        dates.forEach((d, i) => value(i, d));
       } else {
-        cols.push({ kind: 'value', index: 0, label: t('report.col.total') });
+        dates = [to, ...periods.map((c) => cmpRange(c).to)];
+        value(0, periods.length ? to : t('report.col.total'));
+        compared(1, (c, r) => (c === 'custom' ? r.to : `${t(`report.cmp.${c}` as TKey)} · ${r.to}`));
       }
       return { ranges: [] as DateRange[], dates, cols };
     }
@@ -215,7 +246,7 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
     }
     return { ranges: [] as DateRange[], dates: [to], cols };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, from, to, by, cmp, fyStart, lang]);
+  }, [tab, preset, from, to, by, cmp, custom.from, custom.to, fyStart, lang]);
 
   // ── Data ──
   const [statement, setStatement] = useState<Statement | null>(null);
@@ -226,7 +257,9 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
   const [tick, setTick] = useState(0);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
-  const valid = /^\d{4}-\d{2}-\d{2}$/.test(to) && (!from || (/^\d{4}-\d{2}-\d{2}$/.test(from) && from <= to));
+  const columns = useMemo(() => (statement ? withShares(plan.cols, statement.rows) : plan.cols), [plan, statement]);
+
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(to) && (!periods.includes('custom') || tab === 'balance' || custom.from <= custom.to) && (!from || (/^\d{4}-\d{2}-\d{2}$/.test(from) && from <= to));
 
   useEffect(() => {
     if (!loaded || !valid) return;
@@ -291,24 +324,35 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
       ? t('report.asOfText').replace('{d}', to)
       : rangeText({ from, to });
 
-  function exportCsv() {
-    const name = (company?.Name ?? 'citus').replace(/[\\/:*?"<>|]/g, '_');
+  usePageTitle(tab === 'detail' && ledger ? `${t(titleKey)} ${ledger.Account.Code}` : t(titleKey), company?.Name);
+
+  /** The report for printing and export; all: also what is collapsed on screen. */
+  function build(all: boolean): ReportFile | null {
+    const name = company?.Name ?? 'Citus';
     if (tab === 'detail' && ledger) {
-      const head = [t('doc.date'), t('report.ledger.entry'), t('report.ledger.type'), t('report.ledger.memo'),
-        t('ledger.debit'), t('ledger.credit'), t('report.ledger.closing')];
-      const rows = [head, ['', '', '', t('report.ledger.opening'), '', '', plainUnits(toUnits(ledger.Opening))]];
-      for (const l of ledger.Lines) {
-        rows.push([l.EntryDate, `${l.FiscalYear}-${l.EntryNo}`, l.EntryType, l.Memo,
-          plainUnits(toUnits(l.BaseDebit)), plainUnits(toUnits(l.BaseCredit)), plainUnits(toUnits(l.Balance))]);
-      }
-      const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-      downloadText(`${name}-${ledger.Account.Code}-${from}-${to}.csv`,
-        '\ufeff' + rows.map((r) => r.map(esc).join(',')).join('\r\n') + '\r\n');
-      return;
+      const { pl, foreign } = ledgerShape(ledger, company?.BaseCurrency ?? '');
+      const money = (v: string) => ({ money: toUnits(v) });
+      const some = (v: string) => (toUnits(v) ? money(v) : '');
+      const gap = foreign ? [''] : [];
+      const rows: SheetRow[] = ledger.Lines.map((l) => ({
+        cells: [{ date: l.EntryDate }, `${l.FiscalYear}-${l.EntryNo}`, t(`report.entryType.${l.EntryType}` as TKey), lineMemo(l),
+          ...(foreign ? [foreignText(l, company?.BaseCurrency ?? '')] : []), some(l.BaseDebit), some(l.BaseCredit), money(l.Balance)],
+      }));
+      if (!pl) rows.unshift({ bold: true, cells: [t('report.ledger.opening'), '', '', '', ...gap, '', '', money(ledger.Opening)] });
+      rows.push({ bold: true, total: true, cells: [t('report.ledger.closing'), '', '', '', ...gap, money(ledger.Debit), money(ledger.Credit), money(ledger.Closing)] });
+      return { name: `${name}-${ledger.Account.Code}-${from}-${to}`, sheet: {
+        heading: [name, `${t(titleKey)} · ${ledger.Account.Code} ${ledger.Account.Name}`, periodText],
+        columns: [t('doc.date'), t('report.ledger.entry'), t('report.ledger.type'), t('report.ledger.memo'),
+          ...(foreign ? [t('report.ledger.foreign')] : []), t('ledger.debit'), t('ledger.credit'), t('chart.balance')],
+        rows,
+      } };
     }
-    if (!statement) return;
-    const header = ['', ...plan.cols.map((c) => c.label)];
-    downloadText(`${name}-${t(titleKey)}-${to}.csv`, statementCsv(header, statement.rows, plan.cols, label, totalLabel));
+    if (!statement) return null;
+    return { name: `${name}-${t(titleKey)}-${to}`, sheet: {
+      heading: [name, t(titleKey), periodText],
+      columns: ['', ...columns.map((c) => c.label)],
+      rows: statementRows(statement.rows, columns, label, totalLabel, all ? undefined : collapsed),
+    } };
   }
 
   const allIds = useMemo(() => (statement ? collapsibleIds(statement.rows) : []), [statement]);
@@ -365,21 +409,47 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
                 <span>{t('report.columnsBy')}</span>
                 <Select
                   value={by}
-                  onChange={(v) => patch({ by: v === 'total' ? null : v, cmp: v === 'total' ? params.get('cmp') : null })}
+                  onChange={(v) => patch({ by: v === 'total' ? null : v })}
                   options={BYS.map((b) => ({ value: b, label: t(`report.by.${b}` as TKey) }))}
                   ariaLabel={t('report.columnsBy')}
                 />
               </label>
-              <label className="report-filter" title={by !== 'total' ? t('report.cmpOnlyTotal') : undefined}>
+              <div className="report-filter">
                 <span>{t('report.compare')}</span>
-                <Select
-                  value={cmp}
-                  disabled={by !== 'total'}
-                  onChange={(v) => patch({ cmp: v === 'none' ? null : v })}
-                  options={CMPS.map((c) => ({ value: c, label: t(`report.cmp.${c}` as TKey) }))}
-                  ariaLabel={t('report.compare')}
+                <CompareMenu
+                  value={chosen}
+                  onChange={(v) => patch({ cmp: v.join(',') })}
+                  groups={[
+                    { title: t('report.cmp.periods'), options: cmpFor.map((c) => ({
+                      id: c, label: t(`report.cmp.${c}` as TKey), disabled: by !== 'total',
+                      hint: by !== 'total' ? t('report.cmpOnlyTotal') : tab === 'balance' ? cmpRange(c).to : rangeText(cmpRange(c)),
+                      // Year-to-date isn't another period to measure a change from.
+                      extras: c === 'ytd' ? undefined : [
+                        { id: `${c}.amt`, label: t('report.cmp.change') },
+                        { id: `${c}.pct`, label: t('report.cmp.pct') },
+                      ],
+                    })) },
+                    { title: t('report.cmp.shares'), options: shareFor.map((s) => ({
+                      id: s, label: t(`report.cmp.${s}` as TKey), disabled: s === 'pct_row' && by === 'total',
+                      hint: tab === 'balance' ? t('report.cmp.pct_colAssets') : t(`report.cmp.${s}Hint` as TKey),
+                    })) },
+                  ]}
                 />
-              </label>
+              </div>
+              {periods.includes('custom') && (
+                <>
+                  {tab === 'income' && (
+                    <label className="report-filter report-filter-date">
+                      <span>{t('report.cmp.from')}</span>
+                      <DatePicker value={custom.from} onChange={(v) => patch({ cfrom: v })} ariaLabel={t('report.cmp.from')} />
+                    </label>
+                  )}
+                  <label className="report-filter report-filter-date">
+                    <span>{t('report.cmp.to')}</span>
+                    <DatePicker value={custom.to} onChange={(v) => patch({ cto: v })} ariaLabel={t('report.cmp.to')} />
+                  </label>
+                </>
+              )}
             </>
           )}
           {tab !== 'detail' && (
@@ -406,9 +476,7 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
               </>
             )}
             <IconButton icon={RefreshCw} label={t('report.refresh')} loading={loading} onClick={() => setTick((n) => n + 1)} />
-            <IconButton icon={Printer} label={t('report.print')} onClick={() => window.print()} />
-            <IconButton icon={Download} label={t('report.export')} onClick={exportCsv}
-              disabled={tab === 'detail' ? !ledger : !statement} />
+            <ReportActions disabled={tab === 'detail' ? !ledger : !statement} build={build} />
           </div>
 
           <header className="stmt-header">
@@ -424,17 +492,19 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
 
           {tab !== 'detail' && statement && (
             <>
-              <table className={`stmt${loading ? ' stale' : ''}`}>
+              <div className="stmt-scroll">
+              <table className={`stmt stmt-figures${loading ? ' stale' : ''}`}>
                 <thead>
                   <tr>
                     <th />
-                    {plan.cols.map((c, i) => (
+                    {columns.map((c, i) => (
                       <th key={i} className="num" title={'title' in c ? c.title : undefined}>{c.label}</th>
                     ))}
                   </tr>
                 </thead>
-                <StatementTable rows={statement.rows} columns={plan.cols} collapsed={collapsed} onToggle={toggle} onDrill={drill} />
+                <StatementTable rows={statement.rows} columns={columns} collapsed={collapsed} onToggle={toggle} onDrill={drill} />
               </table>
+              </div>
               {tab === 'trial' && (
                 diff === undefined
                   ? <p className="report-check ok">✓ {t('report.balanced')}</p>
@@ -455,12 +525,22 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
   );
 }
 
+type LedgerLine = AccountLedger['Lines'][number];
+
+/** Whether a ledger is of an income or expense account, and has foreign lines. */
+const ledgerShape = (ledger: AccountLedger, base: string) => ({
+  pl: ledger.Account.Type === 'income' || ledger.Account.Type === 'expense',
+  foreign: ledger.Lines.some((l) => l.Currency !== base),
+});
+const lineMemo = (l: LedgerLine) => l.Memo || (l.SourceModule ? `${l.SourceModule} ${l.SourceID}` : '');
+const foreignText = (l: LedgerLine, base: string) =>
+  l.Currency !== base ? `${l.Currency} ${fmtUnits(toUnits(toUnits(l.Debit) > 0n ? l.Debit : `-${l.Credit}`))}` : '';
+
 /** An account's transactions with opening, running and ending balances. */
 function LedgerTable({ companyID, ledger, base }: { companyID: string; ledger: AccountLedger; base: string }) {
   const { t } = useLang();
   const fmt = (v: string) => fmtUnits(toUnits(v));
-  const pl = ledger.Account.Type === 'income' || ledger.Account.Type === 'expense';
-  const foreign = ledger.Lines.some((l) => l.Currency !== base);
+  const { pl, foreign } = ledgerShape(ledger, base);
   const cols = foreign ? 8 : 7;
   return (
     <>
@@ -493,11 +573,9 @@ function LedgerTable({ companyID, ledger, base }: { companyID: string; ledger: A
               <td className="nowrap">{l.EntryDate}</td>
               <td className="nowrap"><Link to={`/c/${companyID}/entries/${l.EntryID}`}>{l.FiscalYear}-{l.EntryNo}</Link></td>
               <td>{t(`report.entryType.${l.EntryType}` as TKey)}</td>
-              <td>{l.Memo || (l.SourceModule ? `${l.SourceModule} ${l.SourceID}` : '')}</td>
+              <td>{lineMemo(l)}</td>
               {foreign && (
-                <td className="num nowrap">
-                  {l.Currency !== base ? `${l.Currency} ${fmt(toUnits(l.Debit) > 0n ? l.Debit : `-${l.Credit}`)}` : ''}
-                </td>
+                <td className="num nowrap">{foreignText(l, base)}</td>
               )}
               <td className="num">{toUnits(l.BaseDebit) ? fmt(l.BaseDebit) : ''}</td>
               <td className="num">{toUnits(l.BaseCredit) ? fmt(l.BaseCredit) : ''}</td>

@@ -60,6 +60,16 @@ func TestNormaliseProfile(t *testing.T) {
 		}
 	})
 
+	t.Run("incorporation date: a real day or blank", func(t *testing.T) {
+		got, err := normaliseProfile(UpdateProfileInput{Name: "Acme", IncorporationDate: " 2019-02-28 "})
+		if err != nil || got.IncorporationDate != "2019-02-28" {
+			t.Errorf("got %q, %v", got.IncorporationDate, err)
+		}
+		if _, err := normaliseProfile(UpdateProfileInput{Name: "Acme", IncorporationDate: "2019-02-29"}); !errors.Is(err, ErrInvalidIncorporationDate) {
+			t.Errorf("err = %v, want ErrInvalidIncorporationDate", err)
+		}
+	})
+
 	t.Run("default base currency when blank", func(t *testing.T) {
 		got, err := normaliseProfile(UpdateProfileInput{Name: "Acme"})
 		if err != nil {

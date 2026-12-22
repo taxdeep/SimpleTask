@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { fmtUnits, toUnits } from '../lib/money';
+import type { Cell, SheetRow } from '../lib/exportSheet';
 import { useLang, type TKey } from '../lib/i18n';
 import type { StatementNode } from '../lib/types';
 
@@ -10,6 +11,9 @@ import type { StatementNode } from '../lib/types';
  */
 export type ColSpec =
   | { kind: 'value'; index: number; label: string; title?: string; drill?: boolean }
+  /** An amount as a percentage: of the same line in another column, or of a line's amount in its own column (denom, filled in by withShares). */
+  | { kind: 'share'; index: number; of: 'pct_col' | 'pct_expense' | 'pct_income'; denom?: bigint; label: string; title?: string }
+  | { kind: 'share'; index: number; of: 'pct_row'; rowTotal: number; label: string; title?: string }
   | { kind: 'change'; cur: number; prev: number; label: string }
   | { kind: 'pct'; cur: number; prev: number; label: string };
 
@@ -28,11 +32,18 @@ export function collapsibleIds(rows: StatementNode[], parent = ''): string[] {
   return out;
 }
 
-function cell(values: string[] | undefined, c: ColSpec): { units?: bigint; text: string } {
+function cell(values: string[] | undefined, c: ColSpec): { units?: bigint; pct?: number; text: string } {
   if (!values) return { text: '' };
   if (c.kind === 'value') {
     const u = toUnits(values[c.index]);
     return { units: u, text: fmtUnits(u) };
+  }
+  if (c.kind === 'share') {
+    const base = c.of === 'pct_row' ? toUnits(values[c.rowTotal]) : c.denom ?? 0n;
+    if (base === 0n) return { text: '' };
+    // Of the base's size: a net loss does not turn every sign around.
+    const pct = (Number(toUnits(values[c.index])) / Math.abs(Number(base))) * 100;
+    return { pct, text: `${pct.toFixed(1)}%` };
   }
   const cur = toUnits(values[c.cur]);
   const prev = toUnits(values[c.prev]);
@@ -40,7 +51,24 @@ function cell(values: string[] | undefined, c: ColSpec): { units?: bigint; text:
   if (c.kind === 'change') return { units: change, text: fmtUnits(change) };
   if (prev === 0n) return { text: '' };
   const pct = (Number(change) / Math.abs(Number(prev))) * 100;
-  return { text: `${pct.toFixed(1)}%` };
+  return { pct, text: `${pct.toFixed(1)}%` };
+}
+
+/**
+ * Fill in what the percentage columns are of: total income, total expenses, or
+ * the statement's own total (net income; total assets on a balance sheet).
+ */
+export function withShares(columns: ColSpec[], rows: StatementNode[]): ColSpec[] {
+  const amounts = (key: string) => {
+    const n = rows.find((r) => r.key === key);
+    return n?.kind === 'section' ? n.total : n?.amounts;
+  };
+  const base = {
+    pct_income: amounts('income'),
+    pct_expense: amounts('expense'),
+    pct_col: amounts('assets') ?? amounts('net_income'),
+  };
+  return columns.map((c) => (c.kind === 'share' && c.of !== 'pct_row' ? { ...c, denom: toUnits(base[c.of]?.[c.index]) } : c));
 }
 
 /** The label of a statement line. */
@@ -170,52 +198,39 @@ export default function StatementTable({ rows, columns, collapsed, onToggle, onD
   return <tbody>{render(rows, 0, '')}</tbody>;
 }
 
-/**
- * The statement as CSV lines (every line expanded), for Excel: a UTF-8 BOM,
- * names indented with spaces, plain amounts.
- */
-export function statementCsv(
-  header: string[],
+/** The statement as export rows. A collapsed node is one line with its total. */
+export function statementRows(
   rows: StatementNode[],
   columns: ColSpec[],
   label: (n: StatementNode) => string,
   totalLabel: (n: StatementNode) => string,
-): string {
-  const out: string[][] = [header];
-  const plain = (values: string[] | undefined, c: ColSpec) => {
+  collapsed: Set<string> = new Set(),
+): SheetRow[] {
+  const out: SheetRow[] = [];
+  const amount = (values: string[] | undefined, c: ColSpec): Cell => {
     const v = cell(values, c);
-    return v.units !== undefined ? plainUnits(v.units) : v.text;
+    return v.units !== undefined ? { money: v.units } : v.pct !== undefined ? { pct: v.pct } : '';
   };
-  const line = (name: string, depth: number, values?: string[]) =>
-    out.push([`${'  '.repeat(depth)}${name}`, ...columns.map((c) => (values ? plain(values, c) : ''))]);
-  const walk = (nodes: StatementNode[], depth: number) => {
+  const line = (name: string, indent: number, values?: string[], look: Partial<SheetRow> = {}) =>
+    out.push({ cells: [name, ...columns.map((c) => amount(values, c))], indent, ...look });
+  const walk = (nodes: StatementNode[], depth: number, parent: string) => {
     for (const n of nodes) {
-      if (n.kind === 'section') {
-        line(label(n), depth);
-        walk(n.children ?? [], depth + 1);
-        line(totalLabel(n), depth, n.total);
+      const id = nodeId(parent, n);
+      if (n.children?.length && collapsed.has(id)) {
+        line(label(n), depth, n.total, n.kind === 'section' ? { bold: true, shade: true } : {});
+      } else if (n.kind === 'section') {
+        line(label(n), depth, undefined, { bold: true, shade: true });
+        walk(n.children ?? [], depth + 1, id);
+        line(totalLabel(n), depth, n.total, { bold: true, total: true });
       } else if (n.kind === 'account' && n.children?.length) {
         line(label(n), depth, n.amounts);
-        walk(n.children, depth + 1);
-        line(totalLabel(n), depth, n.total);
+        walk(n.children, depth + 1, id);
+        line(totalLabel(n), depth, n.total, { total: true });
       } else {
-        line(label(n), depth, n.amounts);
+        line(label(n), depth, n.amounts, n.kind === 'account' ? {} : { bold: true, total: true, shade: n.kind === 'computed' });
       }
     }
   };
-  walk(rows, 0);
-  const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-  return '\ufeff' + out.map((r) => r.map(esc).join(',')).join('\r\n') + '\r\n';
-}
-
-/** Download text as a file. */
-export function downloadText(filename: string, text: string, type = 'text/csv;charset=utf-8') {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  walk(rows, 0, '');
+  return out;
 }

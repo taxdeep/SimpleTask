@@ -102,8 +102,8 @@ func main() {
 	auditSvc := audit.NewService(platStore)
 	identitySvc := identity.NewService(identity_store.New(), 7*24*3600)
 	tenancySvc := tenancy.NewService(tenancy_store.New())
-	// The fx module is the engine's RateSource: it backfills missing exchange
-	// rates from the ECB on demand. It is injected into BOTH the currency
+	// The fx module is the engine's RateSource: it fetches missing exchange
+	// rates (Bank of Canada, ECB) on demand. It is injected into BOTH the currency
 	// service (so ConvertToBase can fetch on a miss) and the engine (so
 	// Engine.RateSource() resolves for any other consumer).
 	fxSvc := fx.NewService()
@@ -163,6 +163,7 @@ func main() {
 	httpSrv.UseOps(r, opsSvc)
 	go opsSvc.KeepBackups(context.Background())
 	currency.NewServer(currencySvc, db).Register(r)
+	fx.NewServer(db).Register(r)
 	gl_http.NewServer(glSvc, glStore, db).Register(r)
 	gl_http.NewChartServer(glStore, db).Register(r)
 	gl_http.NewPeriodServer(glStore, glSvc, glSvc, db).Register(r)

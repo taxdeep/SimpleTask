@@ -11,9 +11,9 @@ import (
 
 // fakeStore is an in-memory currency.Store for unit tests.
 type fakeStore struct {
-	base    string
-	places  int32
-	rates   map[string]currencyapi.Rate // key foreign|type|date
+	base   string
+	places int32
+	rates  map[string]currencyapi.Rate // key foreign|type|date
 }
 
 func (f *fakeStore) LookupLatestRate(_ context.Context, _ platform.Tx, foreign, base string, typ currencyapi.RateType, on platform.Date) (currencyapi.Rate, error) {
@@ -37,6 +37,13 @@ func (f *fakeStore) RecordRate(_ context.Context, _ platform.Tx, r currencyapi.R
 	}
 	f.rates[r.Foreign+"|"+string(r.Type)+"|"+string(r.EffectiveDate)] = r
 	return nil
+}
+
+func (f *fakeStore) RecordFetchedRate(ctx context.Context, tx platform.Tx, r currencyapi.Rate) (bool, error) {
+	if old, ok := f.rates[r.Foreign+"|"+string(r.Type)+"|"+string(r.EffectiveDate)]; ok && (old.Source == "manual" || old.Rate.Equal(r.Rate)) {
+		return false, nil
+	}
+	return true, f.RecordRate(ctx, tx, r)
 }
 
 func (f *fakeStore) MinorPlaces(_ context.Context, _ platform.Tx, code string) (int32, error) {
@@ -135,8 +142,8 @@ type stubSource struct {
 	fetch func(base string, on platform.Date) ([]currencyapi.Rate, error)
 }
 
-func (s *stubSource) Fetch(_ context.Context, base string, on platform.Date) ([]currencyapi.Rate, error) {
-	return s.fetch(base, on)
+func (s *stubSource) Fetch(_ context.Context, base string, _ []string, _, to platform.Date) ([]currencyapi.Rate, error) {
+	return s.fetch(base, to)
 }
 
 // TestConvertToBase_StaleRate (D12): a rate more than DefaultMaxRateAge days
@@ -173,5 +180,47 @@ func TestConvertToBase_StaleRate(t *testing.T) {
 	svc = NewService(&fakeStore{base: "CAD", places: 2, rates: old}, WithMaxRateAge(0))
 	if _, _, err := svc.ConvertToBase(context.Background(), nil, "USD", amt, "2026-03-01"); err != nil {
 		t.Fatalf("no limit: %v", err)
+	}
+}
+
+// TestLookupOrFetch_NewerRate: a stored rate is not used blindly while a newer
+// one may have been published; a weekend does not trigger a fetch, and a
+// failing source falls back to the stored rate.
+func TestLookupOrFetch_NewerRate(t *testing.T) {
+	m := func(s string) platform.Money { v, _ := platform.NewMoneyFromString(s); return v }
+	stored := func() *fakeStore { // Friday 2026-01-09
+		return &fakeStore{base: "CAD", places: 2, rates: map[string]currencyapi.Rate{
+			"USD|closing|2026-01-09": {Foreign: "USD", Base: "CAD", Type: currencyapi.RateClosing, EffectiveDate: "2026-01-09", Rate: m("1.30"), Source: "boc"},
+		}}
+	}
+	calls := 0
+	var out []currencyapi.Rate
+	var fail error
+	src := &stubSource{fetch: func(string, platform.Date) ([]currencyapi.Rate, error) { calls++; return out, fail }}
+	lookup := func(on platform.Date) string {
+		t.Helper()
+		r, err := NewService(stored(), WithRateSource(src)).LookupOrFetch(context.Background(), nil, "USD", currencyapi.RateClosing, on)
+		if err != nil {
+			t.Fatalf("%s: %v", on, err)
+		}
+		return r.Rate.String()
+	}
+	if got := lookup("2026-01-09") + lookup("2026-01-11"); got != "1.31.3" || calls != 0 {
+		t.Fatalf("same day and Sunday: %s after %d fetches", got, calls)
+	}
+	out = []currencyapi.Rate{{Foreign: "USD", Base: "CAD", Type: currencyapi.RateClosing, EffectiveDate: "2026-01-12", Rate: m("1.40"), Source: "boc"}}
+	if got := lookup("2026-01-13"); got != "1.4" || calls != 1 {
+		t.Fatalf("Tuesday: %s after %d fetches", got, calls)
+	}
+	out = nil // a holiday: nothing newer
+	if got := lookup("2026-01-12"); got != "1.3" {
+		t.Fatalf("holiday: %s", got)
+	}
+	fail = errors.New("down")
+	if got := lookup("2026-01-13"); got != "1.3" {
+		t.Fatalf("source down: %s", got)
+	}
+	if _, err := NewService(stored(), WithRateSource(src)).LookupOrFetch(context.Background(), nil, "USD", currencyapi.RateClosing, "2026-02-13"); !errors.Is(err, fail) {
+		t.Fatalf("source down and stale rate: %v", err)
 	}
 }

@@ -42,6 +42,8 @@ import type {
   T4Print,
   T4Return,
   PayStubs,
+  RatesStatus,
+  DayRate,
   PayrollSettings,
   YTDOpening,
   Backups,
@@ -71,6 +73,8 @@ function friendlyError(body: Partial<ApiError>): string {
     }
     case 'company.forbidden':
       return zh ? '你不是该账套的成员' : 'You are not a member of this company';
+    case 'company.invalid_incorporation_date':
+      return zh ? '成立日期无效' : 'The incorporation date is not valid';
     case 'company.base_currency_locked':
       return zh
         ? '已有记账凭证，本位币不能再修改'
@@ -1183,6 +1187,8 @@ export interface CompanyProfileInput {
   base_currency: string;
   fiscal_year_start: string;
   allowed_currencies: string[];
+  /** YYYY-MM-DD, or '' for none. */
+  incorporation_date: string;
 }
 
 /** PATCH /api/c/{companyID}/profile — update the whole company profile at once. */
@@ -1626,6 +1632,16 @@ export async function payRunAction(
  *  per 1 foreign unit: the previous day's close, fetched if missing). */
 export async function currencyRate(companyID: string, currency: string, date: string): Promise<{ currency: string; base: string; date: string; rate: string }> {
   return request(`/c/${companyID}/currency/rate?currency=${encodeURIComponent(currency)}&date=${encodeURIComponent(date)}`);
+}
+
+/** The newest stored rate of each enabled currency. */
+export async function ratesStatus(companyID: string): Promise<RatesStatus> {
+  return request(`/c/${companyID}/fx/status`);
+}
+
+export async function listRates(companyID: string, currency: string, from: string, to: string): Promise<DayRate[]> {
+  const q = new URLSearchParams({ currency, from, to });
+  return (await request<{ rates: DayRate[] }>(`/c/${companyID}/fx/rates?${q}`)).rates;
 }
 
 // Filing with the CRA and Service Canada.

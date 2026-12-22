@@ -95,5 +95,8 @@ type TaxCalculator interface {
 // RateSource is implemented by the fx module and used by the currency engine
 // to fetch daily rates from an external source (ADR D15).
 type RateSource interface {
-	Fetch(ctx context.Context, base string, on platform.Date) ([]currencyapi.Rate, error)
+	// Fetch returns every rate published for the foreign currencies on the
+	// days from..to (inclusive). Days without a publication (weekends,
+	// holidays) and currencies the source does not quote are simply absent.
+	Fetch(ctx context.Context, base string, foreign []string, from, to platform.Date) ([]currencyapi.Rate, error)
 }

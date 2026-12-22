@@ -15,7 +15,7 @@ import { IconButton } from './IconButton';
 import { useLang } from '../lib/i18n';
 import { popShortcutScope, pushShortcutScope } from './shortcuts';
 
-export type DialogSize = 'sm' | 'md' | 'lg';
+export type DialogSize = 'sm' | 'md' | 'lg' | 'xl';
 
 export interface DialogPrimary {
   label: string;
@@ -31,6 +31,8 @@ export interface DialogProps {
   onClose: () => void;
   primary: DialogPrimary;
   cancelLabel?: string;
+  /** A second action, between Cancel and the primary button. */
+  secondary?: { label: string; onClick: () => void };
   dangerLeft?: { label: string; onClick: () => void };
   busy?: boolean;
   error?: string;
@@ -68,6 +70,7 @@ export function Dialog({
   onClose,
   primary,
   cancelLabel,
+  secondary,
   dangerLeft,
   busy = false,
   error,
@@ -218,6 +221,11 @@ export function Dialog({
             <Button variant="secondary" disabled={busy} onClick={onClose}>
               {cancelLabel ?? t('common.cancel')}
             </Button>
+            {secondary && (
+              <Button variant="secondary" disabled={busy} onClick={secondary.onClick}>
+                {secondary.label}
+              </Button>
+            )}
             <Button
               variant={primary.variant ?? 'primary'}
               loading={busy || primary.loading}

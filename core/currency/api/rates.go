@@ -39,9 +39,10 @@ type Rates interface {
 	// must refuse to post on ErrRateMissing — never default to 1 (ADR 2.10).
 	Lookup(ctx context.Context, tx platform.Tx, foreign string, typ RateType, on platform.Date) (Rate, error)
 
-	// LookupOrFetch behaves like Lookup but, when no local rate exists and an
-	// external rate source is wired, fetches from that source, records the
-	// returned rates, and looks up again. This is the single "use a rate,
+	// LookupOrFetch behaves like Lookup but, when an external rate source is
+	// wired and may have a newer rate than the stored one (none stored, or a
+	// working day in between), fetches from that source, records the returned
+	// rates, and looks up again. This is the single "use a rate,
 	// fetch it if missing" entry point a posting path should call (ADR D15).
 	LookupOrFetch(ctx context.Context, tx platform.Tx, foreign string, typ RateType, on platform.Date) (Rate, error)
 

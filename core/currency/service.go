@@ -62,6 +62,10 @@ type Store interface {
 	LookupLatestRate(ctx context.Context, tx platform.Tx, foreign, base string, typ currencyapi.RateType, on platform.Date) (currencyapi.Rate, error)
 	// RecordRate inserts a new rate row.
 	RecordRate(ctx context.Context, tx platform.Tx, r currencyapi.Rate) error
+	// RecordFetchedRate inserts a rate from an external source, unless the
+	// day's current rate is the same one or was entered by hand. It reports
+	// whether a row was added.
+	RecordFetchedRate(ctx context.Context, tx platform.Tx, r currencyapi.Rate) (bool, error)
 	// MinorPlaces returns the number of decimal places for a currency.
 	MinorPlaces(ctx context.Context, tx platform.Tx, code string) (int32, error)
 	// BaseCurrency returns the company's base currency.
@@ -85,51 +89,94 @@ func (s *Service) Record(ctx context.Context, tx platform.Tx, r currencyapi.Rate
 	return s.store.RecordRate(ctx, tx, r)
 }
 
+// fetchWindow is how many days before the requested day a fetch asks for: long
+// enough to reach the last publication over any run of holidays.
+const fetchWindow = 10
+
 // LookupOrFetch returns the most recent rate for (foreign, typ) on or before
-// on. If no local rate exists and a rate source is wired, it fetches from the
-// source for the company's base currency on the same date, records every
-// returned rate, then looks up again. It is the single "use a rate, fetch it
-// if missing" entry point a posting path should call (ADR D15).
+// on. It asks the rate source first when a newer rate may have been published
+// than the one stored: when there is none, or when a working day lies between
+// the stored rate and on. Everything the source returns for the currency is
+// recorded. It is the single "use a rate, fetch it if missing" entry point a
+// posting path should call (ADR D15).
 //
-// A fetch that returns no data for the date leaves the original
-// platform.ErrRateMissing intact, so callers still refuse to post rather than
-// default to 1.
-//
-// A rate more than maxAge days older than on counts as missing: the source is
-// asked for a fresh one, and without one the lookup fails (D12).
+// When the source has nothing newer (a holiday) or cannot be reached, the
+// stored rate is used as long as it is at most maxAge days old (D12). Without
+// such a rate the lookup fails, so callers refuse to post rather than default
+// to 1.
 func (s *Service) LookupOrFetch(ctx context.Context, tx platform.Tx, foreign string, typ currencyapi.RateType, on platform.Date) (currencyapi.Rate, error) {
 	r, err := s.fresh(on)(s.Lookup(ctx, tx, foreign, typ, on))
-	if err == nil {
-		return r, nil
-	}
-	if !errors.Is(err, platform.ErrRateMissing) || s.rateSource == nil {
+	if err != nil && !errors.Is(err, platform.ErrRateMissing) {
 		return currencyapi.Rate{}, err
+	}
+	if s.rateSource == nil || (err == nil && !workdayAfter(r.EffectiveDate, on)) {
+		return r, err
 	}
 	base, berr := s.store.BaseCurrency(ctx, tx)
 	if berr != nil {
 		return currencyapi.Rate{}, berr
 	}
-	rates, ferr := s.rateSource.Fetch(ctx, base, on)
+	from, ok := addDays(on, -fetchWindow)
+	if !ok {
+		return currencyapi.Rate{}, fmt.Errorf("currency: invalid date %q", on)
+	}
+	rates, ferr := s.rateSource.Fetch(ctx, base, []string{foreign}, from, on)
 	if ferr != nil {
-		// A fetch failure must not mask the original "missing" signal: the
-		// caller still has no rate. Report the fetch error so it is visible.
+		if err == nil {
+			return r, nil // the stored rate is recent enough to use
+		}
+		// Without a rate the reason matters: report the fetch error.
 		return currencyapi.Rate{}, ferr
 	}
-	// A source may quote currencies the list does not hold; those cannot be
-	// recorded (currency.rates references the list) and are skipped.
-	known, err := s.store.KnownCurrencies(ctx, tx)
-	if err != nil {
+	if _, err := s.RecordFetched(ctx, tx, rates); err != nil {
 		return currencyapi.Rate{}, err
 	}
-	for _, rr := range rates {
-		if !known[rr.Foreign] || !known[rr.Base] {
+	return s.fresh(on)(s.Lookup(ctx, tx, foreign, typ, on))
+}
+
+// RecordFetched stores rates that came from an external source and returns how
+// many were new. A rate already stored is not repeated, and a day with a rate
+// entered by hand keeps it. A source may quote currencies the list does not
+// hold; those cannot be recorded (currency.rates references the list) and are
+// skipped.
+func (s *Service) RecordFetched(ctx context.Context, tx platform.Tx, rates []currencyapi.Rate) (int, error) {
+	if len(rates) == 0 {
+		return 0, nil
+	}
+	known, err := s.store.KnownCurrencies(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range rates {
+		if !known[r.Foreign] || !known[r.Base] {
 			continue
 		}
-		if err := s.store.RecordRate(ctx, tx, rr); err != nil {
-			return currencyapi.Rate{}, err
+		added, err := s.store.RecordFetchedRate(ctx, tx, r)
+		if err != nil {
+			return n, err
+		}
+		if added {
+			n++
 		}
 	}
-	return s.fresh(on)(s.Lookup(ctx, tx, foreign, typ, on))
+	return n, nil
+}
+
+// workdayAfter reports whether a Monday-to-Friday day lies after eff, up to
+// and including on: a day on which a newer rate may have been published.
+func workdayAfter(eff, on platform.Date) bool {
+	d, e1 := time.Parse("2006-01-02", string(eff))
+	end, e2 := time.Parse("2006-01-02", string(on))
+	if e1 != nil || e2 != nil {
+		return false
+	}
+	for d = d.AddDate(0, 0, 1); !d.After(end); d = d.AddDate(0, 0, 1) {
+		if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday {
+			return true
+		}
+	}
+	return false
 }
 
 // fresh refuses a rate older than maxAge days before on.
@@ -178,12 +225,15 @@ func (s *Service) ConvertToBase(ctx context.Context, tx platform.Tx, foreign str
 }
 
 // previousDay returns the calendar day before d.
-func previousDay(d platform.Date) (platform.Date, bool) {
+func previousDay(d platform.Date) (platform.Date, bool) { return addDays(d, -1) }
+
+// addDays returns d moved by n calendar days, or ok=false if d is malformed.
+func addDays(d platform.Date, n int) (platform.Date, bool) {
 	t, err := time.Parse("2006-01-02", string(d))
 	if err != nil {
 		return "", false
 	}
-	return platform.Date(t.AddDate(0, 0, -1).Format("2006-01-02")), true
+	return platform.Date(t.AddDate(0, 0, n).Format("2006-01-02")), true
 }
 
 var _ currencyapi.Rates = (*Service)(nil)

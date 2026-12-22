@@ -28,7 +28,10 @@ export const PRESETS: Preset[] = [
 ];
 
 export type ColumnsBy = 'total' | 'month' | 'quarter' | 'year';
-export type Compare = 'none' | 'prev_period' | 'prev_year';
+/** The periods a report can be compared with. */
+export type Compare = 'prev_year' | 'prev_period' | 'ytd' | 'prev_ytd' | 'custom';
+/** Percentage columns: of the row's, or of the column's, total. */
+export type Share = 'pct_row' | 'pct_col' | 'pct_expense' | 'pct_income';
 
 export interface Range {
   from: string;
@@ -158,13 +161,27 @@ export function splitRange(r: Range, by: ColumnsBy, fyStart?: string, max = 60):
   return out;
 }
 
-/** The range a comparison column covers. */
-export function compareRange(r: Range, cmp: Compare): Range {
+/** The length, in months, of the period a "to date" preset is part of. */
+const TO_DATE: Partial<Record<Preset, number>> = {
+  this_month_to_date: 1, this_quarter_to_date: 3, this_year_to_date: 12, last_year_to_date: 12,
+};
+
+/** r, n months earlier; a month's last day stays a month's last day. */
+function shiftBack(r: Range, n: number): Range {
+  const to = shiftMonths(r.to, -n);
+  return { from: r.from ? shiftMonths(r.from, -n) : '', to: isMonthEnd(r.to) ? endOfMonth(to) : to };
+}
+
+/** The range a comparison column covers; a custom one is the user's own dates. */
+export function compareRange(r: Range, cmp: Exclude<Compare, 'custom'>, fyStart?: string, preset?: Preset): Range {
+  if (cmp === 'ytd') return { from: fiscalYearStart(r.to, fyStart), to: r.to };
+  if (cmp === 'prev_ytd') return compareRange(compareRange(r, 'ytd', fyStart), 'prev_year');
   if (cmp === 'prev_year') {
-    const to = isMonthEnd(r.to) ? endOfMonth(shiftMonths(r.to, -12)) : shiftMonths(r.to, -12);
-    return { from: r.from ? shiftMonths(r.from, -12) : '', to };
+    return shiftBack(r, 12);
   }
-  // Previous period: the same number of whole months, or of days.
+  // Previous period. Of a period "to date": the period before, up to the same day.
+  if (preset && TO_DATE[preset]) return shiftBack(r, TO_DATE[preset]!);
+  // Else the same number of whole months, or of days, just before.
   const months = wholeMonths(r);
   if (months > 0) {
     const from = shiftMonths(r.from, -months);

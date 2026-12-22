@@ -86,6 +86,8 @@ type Company struct {
 	// Role is the acting user's role in THIS company. The same user may hold a
 	// different role in each company (owner in one, viewer in another).
 	Role string
+	// IncorporationDate is "YYYY-MM-DD", or blank when not recorded.
+	IncorporationDate string
 }
 
 // CreateCompanyInput describes a new company.
@@ -110,6 +112,8 @@ type UpdateProfileInput struct {
 	BaseCurrency      string
 	FiscalYearStart   string
 	AllowedCurrencies []string
+	// IncorporationDate is "YYYY-MM-DD", or blank when not recorded.
+	IncorporationDate string
 }
 
 // ErrInvalidProfile / ErrInvalidCurrency are returned when profile input fails
@@ -118,6 +122,8 @@ type UpdateProfileInput struct {
 var (
 	ErrInvalidProfile  = errors.New("tenancy: invalid company profile")
 	ErrInvalidCurrency = errors.New("tenancy: invalid currency code")
+	// ErrInvalidIncorporationDate: not a calendar date.
+	ErrInvalidIncorporationDate = errors.New("tenancy: invalid incorporation date")
 )
 
 // IsValidCurrencyCode reports whether code looks like an ISO 4217 alpha code:
@@ -138,12 +144,11 @@ func IsValidCurrencyCode(code string) bool {
 
 // Member is a company member and their role within it.
 type Member struct {
-	UserID   string
-	Email    string
-	Role     string
-	Active   bool
+	UserID string
+	Email  string
+	Role   string
+	Active bool
 }
-
 
 // Store is the persistence boundary for tenancy.
 type Store interface {
@@ -363,6 +368,13 @@ func normaliseProfile(in UpdateProfileInput) (UpdateProfileInput, error) {
 	if in.FiscalYearStart != "" {
 		if _, err := time.Parse("2006-01-02", in.FiscalYearStart); err != nil {
 			return UpdateProfileInput{}, ErrInvalidFiscalYearStart
+		}
+	}
+
+	in.IncorporationDate = strings.TrimSpace(in.IncorporationDate)
+	if in.IncorporationDate != "" {
+		if _, err := time.Parse("2006-01-02", in.IncorporationDate); err != nil {
+			return UpdateProfileInput{}, ErrInvalidIncorporationDate
 		}
 	}
 

@@ -22,6 +22,8 @@ export interface Company {
   FiscalYearStart?: string;
   /** Company legal mailing address. */
   Address?: string;
+  /** YYYY-MM-DD, or '' when not recorded. */
+  IncorporationDate?: string;
   /** Tax registration number (e.g. Business Number). */
   TaxID?: string;
   /** Additional currencies allowed besides BaseCurrency. */
@@ -1029,3 +1031,11 @@ export interface Backups {
   error_at: string | null;
   files: { name: string; kind: 'auto' | 'manual'; at: string; size: number }[];
 }
+
+/** The newest rate of an enabled currency; empty strings when there is none. */
+export interface CurrencyRateStatus { currency: string; rate: string; date: string; source: string; previous: string }
+
+/** GET /fx/status. */
+export interface RatesStatus { base: string; source: string; currencies: CurrencyRateStatus[] }
+
+export interface DayRate { date: string; rate: string; source: string; recorded_at: string }

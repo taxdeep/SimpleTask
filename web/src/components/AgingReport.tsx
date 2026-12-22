@@ -1,11 +1,13 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, Printer, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, RefreshCw } from 'lucide-react';
 import { BUCKETS, aging, openDocs, type AgingGroup, type OpenDoc } from '../lib/aging';
 import { useLang, type TKey } from '../lib/i18n';
-import { fmtUnits, plainUnits } from '../lib/money';
+import type { SheetRow } from '../lib/exportSheet';
+import { usePageTitle } from '../lib/pageTitle';
+import { fmtUnits } from '../lib/money';
 import { todayStr } from '../lib/fiscalYear';
-import { downloadText } from './StatementTable';
+import ReportActions, { type ReportFile } from './ReportActions';
 import { IconButton } from '../ui';
 import type { Company } from '../lib/types';
 
@@ -57,21 +59,28 @@ export default function AgingReport({ companyID, company, kind }: { companyID: s
     });
   }
 
-  function exportCsv() {
-    const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-    const head = [t('aging.currency'), partyLabel, t('aging.doc'), t('aging.due'), ...cols.map((b) => t(`aging.${b}` as TKey)), t('aging.total')];
-    const rows: string[][] = [head];
+  usePageTitle(title, company?.Name);
+
+  /** The report for printing and export; all: also the documents not shown on screen. */
+  function build(all: boolean): ReportFile {
+    const rows: SheetRow[] = [];
+    const money = (u: bigint) => ({ money: u });
     for (const g of groups) {
       for (const r of g.rows) {
-        rows.push([g.currency, r.party, '', '', ...cols.map((b) => plainUnits(r.buckets[b])), plainUnits(r.total)]);
+        rows.push({ bold: all || open.has(rowId(g.currency, r.id)), cells: [r.party, '', '', g.currency, ...cols.map((b) => money(r.buckets[b])), money(r.total)] });
+        if (!all && !open.has(rowId(g.currency, r.id))) continue;
         for (const d of r.docs) {
-          rows.push([g.currency, r.party, d.no, d.due, ...cols.map((b) => (b === d.bucket ? plainUnits(d.units) : '')), plainUnits(d.units)]);
+          rows.push({ indent: 1, cells: [r.party, d.no, d.due ? { date: d.due } : '', g.currency, ...cols.map((b) => (b === d.bucket ? money(d.units) : '')), money(d.units)] });
         }
       }
-      rows.push([g.currency, t('aging.total'), '', '', ...cols.map((b) => plainUnits(g.totals[b])), plainUnits(g.total)]);
+      rows.push({ bold: true, total: true, shade: true, cells: [t('aging.total'), '', '', g.currency, ...cols.map((b) => money(g.totals[b])), money(g.total)] });
     }
-    const name = (company?.Name ?? 'citus').replace(/[\\/:*?"<>|]/g, '_');
-    downloadText(`${name}-${title}-${today}.csv`, '\ufeff' + rows.map((r) => r.map(esc).join(',')).join('\r\n') + '\r\n');
+    const name = company?.Name ?? 'Citus';
+    return { name: `${name}-${title}-${today}`, sheet: {
+      heading: [name, title, t('report.asOfText').replace('{d}', today)],
+      columns: [partyLabel, t('aging.doc'), t('aging.due'), t('aging.currency'), ...cols.map((b) => t(`aging.${b}` as TKey)), t('aging.total')],
+      rows,
+    } };
   }
 
   const amt = (u: bigint) => (u === 0n ? '' : fmtUnits(u));
@@ -90,8 +99,7 @@ export default function AgingReport({ companyID, company, kind }: { companyID: s
             </>
           )}
           <IconButton icon={RefreshCw} label={t('report.refresh')} loading={loading} onClick={() => setTick((n) => n + 1)} />
-          <IconButton icon={Printer} label={t('report.print')} onClick={() => window.print()} />
-          <IconButton icon={Download} label={t('report.export')} onClick={exportCsv} disabled={!groups.length} />
+          <ReportActions disabled={!groups.length} build={build} />
         </div>
 
         <header className="stmt-header">
