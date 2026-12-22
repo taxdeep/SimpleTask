@@ -75,6 +75,110 @@ func (s *Server) Register(r chi.Router) {
 			return s.svc.SetYTDOpening(q.Context(), tx, chi.URLParam(q, "id"), in)
 		}))
 
+		r.Get("/filing", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.GetFilingDetails(q.Context(), tx)
+		}))
+		r.Put("/filing", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in FilingDetails
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.SaveFilingDetails(q.Context(), tx, in)
+		}))
+
+		r.Get("/remittances/{year}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.ListRemittances(q.Context(), tx, year(q))
+		}))
+		r.Post("/remittances", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in Remittance
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.AddRemittance(q.Context(), tx, in)
+		}))
+		r.Delete("/remittances/{id}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.DeleteRemittance(q.Context(), tx, chi.URLParam(q, "id"))
+		}))
+
+		r.Get("/t4/{year}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.GetT4(q.Context(), tx, year(q))
+		}))
+		r.Put("/t4/{year}/adjustments/{employeeID}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in struct {
+				Adjustments []T4Adjustment `json:"adjustments"`
+			}
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.SetT4Adjustments(q.Context(), tx, year(q), chi.URLParam(q, "employeeID"), in.Adjustments)
+		}))
+		// POST, not GET, for whatever hands out SINs: each writes an audit record.
+		r.Post("/t4/{year}/print", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in struct {
+				Employees []string `json:"employees"`
+			}
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.PrintT4(q.Context(), tx, year(q), in.Employees)
+		}))
+		r.Post("/t4/{year}/filings", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in struct {
+				Kind string `json:"kind"`
+				Note string `json:"note"`
+			}
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.PrepareT4(q.Context(), tx, year(q), in.Kind, in.Note)
+		}))
+		r.Put("/t4-filings/{id}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in struct {
+				FiledOn      string `json:"filed_on"`
+				Confirmation string `json:"confirmation"`
+			}
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.MarkT4Filed(q.Context(), tx, chi.URLParam(q, "id"), in.FiledOn, in.Confirmation)
+		}))
+		r.Delete("/t4-filings/{id}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.DiscardT4(q.Context(), tx, chi.URLParam(q, "id"))
+		}))
+		r.Post("/t4-filings/{id}/xml", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.T4XML(q.Context(), tx, chi.URLParam(q, "id"))
+		}))
+
+		r.Get("/roes", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.ListROEs(q.Context(), tx)
+		}))
+		r.Post("/roes", s.handle(http.StatusCreated, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in ROEInput
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.CreateROE(q.Context(), tx, in)
+		}))
+		r.Get("/roes/{id}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.GetROE(q.Context(), tx, chi.URLParam(q, "id"))
+		}))
+		r.Put("/roes/{id}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in ROE
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.UpdateROE(q.Context(), tx, chi.URLParam(q, "id"), in)
+		}))
+		r.Delete("/roes/{id}", s.handle(http.StatusNoContent, func(q *http.Request, tx platform.Tx) (any, error) {
+			return nil, s.svc.DeleteROE(q.Context(), tx, chi.URLParam(q, "id"))
+		}))
+		r.Post("/roes/{id}/amend", s.handle(http.StatusCreated, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.AmendROE(q.Context(), tx, chi.URLParam(q, "id"))
+		}))
+		r.Post("/roes/{id}/file", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.ROEFile(q.Context(), tx, chi.URLParam(q, "id"))
+		}))
+
 		r.Get("/runs", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
 			return s.svc.ListRuns(q.Context(), tx)
 		}))
@@ -204,8 +308,21 @@ func (s *Server) handle(okStatus int, fn func(q *http.Request, tx platform.Tx) (
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if f, ok := out.(Download); ok {
+			w.Header().Set("Content-Type", f.Type)
+			w.Header().Set("Content-Disposition", `attachment; filename="`+f.Name+`"`)
+			w.WriteHeader(okStatus)
+			_, _ = w.Write(f.Body)
+			return
+		}
 		writeJSON(w, okStatus, out)
 	}
+}
+
+// year reads the {year} of the path; a bad one is 0, which no call accepts.
+func year(q *http.Request) int {
+	y, _ := strconv.Atoi(chi.URLParam(q, "year"))
+	return y
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

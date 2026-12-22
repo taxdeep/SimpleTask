@@ -905,3 +905,84 @@ tr.grid-row:hover .je-row-actions, tr.grid-row:focus-within .je-row-actions { op
 .stub-cols { display: grid; grid-template-columns: 3fr 2fr; gap: 24px; margin: 14px 0; align-items: start; }
 .stub-sum { font-size: 13px; }
 @media print { .pay-stub { border: 0; box-shadow: none; max-width: none; padding: 0; break-after: page; } .pay-stub:last-child { break-after: auto; } }
+
+/* ── Payroll filings (v0.21): remittances, T4, ROE ─────────────────────── */
+.badge-bad { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; color: #b42318; background: #fee4e2; }
+button.badge-bad, button.badge-locked { border: 0; cursor: pointer; font-size: 12px; padding: 1px 8px; border-radius: 10px; line-height: inherit; }
+.nowrap { white-space: nowrap; }
+.pr-bar label.check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; white-space: nowrap; }
+.pr-bar label.check input { width: auto; }
+.pr-year { display: inline-flex; align-items: center; gap: 2px; }
+.pr-year button { padding: 4px; line-height: 0; }
+.pr-sub td { background: #f8fafc; }
+.pr-sub .form-row { margin: 4px 0; }
+.pr-cards.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) { .pr-cards.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pr-issues { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.pr-issues li { display: flex; gap: 6px; align-items: flex-start; }
+.pr-issues svg { flex: none; margin-top: 2px; }
+.pr-issues .error { color: #b42318; background: none; border: 0; padding: 0; margin: 0; }
+.pr-issues .warning { color: #9a6700; }
+.pr-file { border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; padding: 12px 16px; margin: 4px 0 14px; }
+.pr-file p { margin: 0 0 8px; }
+.pr-file ol { margin: 0 0 8px; padding-left: 20px; }
+.pr-file li { padding: 4px 0; }
+.pr-file .act { display: inline-flex; align-items: center; gap: 4px; }
+.pr-file .form-row { margin: 0; }
+.pr-adjust > div { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.pr-adjust select { width: 280px; }
+.pr-adjust .w-150, input.w-150 { width: 150px; }
+input.w-180, select.w-180 { width: 190px; }
+.pr-adjust .act { display: inline-flex; align-items: center; gap: 4px; }
+.roe-periods { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 4px 24px; margin-bottom: 10px; }
+.roe-periods > div { display: flex; align-items: center; gap: 6px; }
+.roe-periods span { flex: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.roe-periods input { width: 100px; padding: 4px 6px; }
+.roe-periods input.hours { width: 64px; }
+.roe-periods .unknown span { color: var(--muted); }
+.roe-two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 10px; }
+.roe-two .pr-adjust > div { flex-wrap: wrap; }
+@media (max-width: 1100px) { .roe-two { grid-template-columns: 1fr; } }
+.roe-actions { display: flex; gap: 16px; align-items: center; }
+
+/* The CRA's T4 (26) slip, two to a letter sheet. */
+.t4-sheet { width: 7.6in; margin: 0 auto 20px; padding: 0.2in; background: #fff; box-shadow: 0 1px 6px rgba(15, 23, 42, 0.18); color: #000; font: 7px/1.15 Arial, Helvetica, sans-serif; }
+.t4-sheet hr { border: 0; border-top: 1px dashed #000; margin: 0.1in 0; }
+.t4-slip { position: relative; display: grid; grid-template-columns: 3fr 0.9fr 3.4fr; gap: 0 0.08in; padding-left: 0.2in; }
+.t4-side { position: absolute; left: 0; top: 50%; transform: translate(-50%, -50%) rotate(-90deg); margin-left: 0.07in; white-space: nowrap; font-size: 9px; }
+.t4-left { display: flex; flex-direction: column; gap: 0.07in; }
+.t4-name { border: 1px solid #000; padding: 3px 5px; min-height: 0.75in; }
+.t4-name.tall { min-height: 1.35in; flex: 1; }
+.t4-name p { margin: 6px 0 0; font-size: 11px; line-height: 1.35; white-space: pre-line; }
+.t4-row { display: flex; gap: 0.1in; align-items: flex-end; }
+.t4-row > .t4-box { flex: 1; }
+.t4-box > span, .t4-exempt > span { display: block; text-align: center; min-height: 8px; }
+.t4-box > div { display: flex; border: 1px solid #000; height: 0.23in; }
+.t4-box i, .t4-other i, .t4-exempt i { font-style: normal; font-size: 9px; min-width: 0.24in; border-right: 1px solid #000; display: flex; align-items: center; justify-content: center; }
+.t4-box i:empty { display: none; }
+.t4-box b { flex: 1; font-size: 11px; font-variant-numeric: tabular-nums; display: flex; align-items: center; justify-content: flex-end; padding: 0 5px; white-space: nowrap; }
+.t4-mid .t4-box b, .t4-row .t4-box b { justify-content: center; }
+.t4-exempt > div { display: flex; align-items: flex-end; gap: 3px; }
+.t4-exempt i { border: 1px solid #000; height: 0.23in; }
+.t4-exempt label { display: block; text-align: center; font-size: 7px; color: #000; margin: 0; }
+.t4-exempt label b { display: flex; align-items: center; justify-content: center; width: 0.25in; height: 0.23in; border: 1px solid #000; font-size: 11px; margin: 0 auto; }
+.t4-mid { display: flex; flex-direction: column; gap: 0.08in; }
+.t4-agency { display: flex; gap: 4px; align-items: center; font-size: 7px; white-space: nowrap; }
+.t4-flag { width: 0.3in; flex: none; fill: #d52b1e; }
+.t4-right { display: grid; grid-template-columns: 1fr 1fr; gap: 0.05in 0.08in; align-content: start; }
+.t4-title { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: flex-end; border-bottom: 1px solid #000; padding-bottom: 3px; }
+.t4-title b { font-size: 15px; }
+.t4-title strong { font-size: 10px; }
+.t4-other { grid-column: 1 / -1; margin-top: 0.08in; border: 1px solid #000; padding: 5px; display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 4px 10px; align-items: center; }
+.t4-other > span { grid-row: span 2; font-size: 8px; }
+.t4-other > div { display: flex; border: 1px solid #000; height: 0.21in; }
+.t4-other b { flex: 1; font-size: 11px; display: flex; align-items: center; justify-content: flex-end; padding: 0 5px; }
+.t4-foot { grid-column: 1 / -1; display: flex; justify-content: space-between; padding-top: 3px; }
+.t4-notes { margin: 0.08in 0 0 0.2in; }
+@media print {
+  html, body, #root, .app-shell, .shell-main, .shell-content { background: #fff !important; }
+  .t4-sheet { box-shadow: none; margin: 0 auto; padding: 0; width: 7.4in; break-after: page; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .t4-sheet:last-child { break-after: auto; }
+  .roe { border: 0; box-shadow: none; padding: 0; }
+  .roe input, .roe select { border: 0; padding: 0; background: none; color: #000; appearance: none; opacity: 1; }
+}

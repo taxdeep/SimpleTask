@@ -342,25 +342,42 @@ func (s *Service) RevealSIN(ctx context.Context, tx platform.Tx, id string) (str
 	if _, err := s.GetEmployee(ctx, tx, id); err != nil {
 		return "", err
 	}
+	sin, err := s.sin(ctx, tx, id)
+	if err != nil {
+		return "", err
+	}
+	if sin == "" {
+		return "", fail("employee.no_sin", "no SIN on file")
+	}
+	return sin, s.audit.Record(ctx, tx, audit.Entry{Action: "payroll.sin.reveal", Entity: "payroll.employees", EntityID: id})
+}
+
+// sin decrypts an employee's SIN, "" if there is none. Callers that hand it
+// out record that in the audit log.
+func (s *Service) sin(ctx context.Context, tx platform.Tx, id string) (string, error) {
 	var sealed []byte
 	if err := tx.QueryRowContext(ctx, `SELECT sin_enc FROM payroll.employees
 		WHERE company_id = $1 AND id = $2`, string(tx.CompanyID()), id).Scan(&sealed); err != nil {
 		return "", fmt.Errorf("payroll: read sin: %w", err)
 	}
+	return s.openSIN(sealed, sinContext(tx, id))
+}
+
+func (s *Service) openSIN(sealed []byte, context string) (string, error) {
 	if len(sealed) == 0 {
-		return "", fail("employee.no_sin", "no SIN on file")
+		return "", nil
 	}
 	if s.cipher == nil {
 		return "", fail("employee.sin_unavailable", "the server has no encryption key, so the SIN cannot be read")
 	}
-	sin, err := s.cipher.Open(sealed, sinContext(tx, id))
+	sin, err := s.cipher.Open(sealed, context)
 	if errors.Is(err, fieldcrypt.ErrWrongKey) {
 		return "", fail("employee.sin_wrong_key", "the SIN was saved with a different encryption key")
 	}
 	if err != nil {
 		return "", fmt.Errorf("payroll: decrypt sin: %w", err)
 	}
-	return sin, s.audit.Record(ctx, tx, audit.Entry{Action: "payroll.sin.reveal", Entity: "payroll.employees", EntityID: id})
+	return sin, nil
 }
 
 // CreateEmployee adds an employee.

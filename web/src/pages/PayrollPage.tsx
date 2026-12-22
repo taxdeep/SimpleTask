@@ -1,6 +1,10 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import EmployeesTab, { type Say } from '../components/payroll/EmployeesTab';
+import FilingDetails from '../components/payroll/FilingDetails';
+import RemittancesTab from '../components/payroll/RemittancesTab';
+import ROETab from '../components/payroll/ROETab';
+import T4Tab from '../components/payroll/T4Tab';
 import RunWizard, { type Step } from '../components/payroll/RunWizard';
 import { createPayRun, getPayrollSettings, listPayRuns, updatePayrollSettings } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
@@ -13,21 +17,26 @@ import { useUrlTab } from '../lib/urlTab';
 const fmt = (s: string | undefined) => fmtUnits(toUnits(s));
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-type Tab = 'runs' | 'employees' | 'settings';
+const TABS = ['runs', 'employees', 'remit', 't4', 'roe', 'settings'] as const;
+type Tab = (typeof TABS)[number];
 
 /**
  * Payroll: pay runs (enter → review → pay → finalize, which posts to the GL),
- * employees, and the GL account mapping. Admin-only on the server. An open
+ * employees, CRA remittances, T4s, records of employment, and settings.
+ * Admin-only on the server. An open
  * run is in the URL: ?run=<id>&step=<step>.
  */
 export default function PayrollPage() {
   const { companyID = '' } = useParams();
   const { t } = useLang();
-  const [tab, setTab] = useUrlTab<Tab>(['runs', 'employees', 'settings'], 'runs');
+  const [tab, setTab] = useUrlTab<Tab>(TABS, 'runs');
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
 
   const say = { error: (e: unknown) => { setOk(''); setError(errText(e)); }, ok: (m: string) => { setError(''); setOk(m); } };
+
+  const go = (k: Tab) => { setTab(k, { run: '', step: '', year: '', roe: '' }); setError(''); setOk(''); };
+  const settings = () => go('settings');
 
   return (
     <div className="page">
@@ -36,14 +45,14 @@ export default function PayrollPage() {
           <div className="list-head">
             <h2>{t('nav.payroll')}</h2>
             <div className="scope-tabs" role="tablist">
-              {(['runs', 'employees', 'settings'] as Tab[]).map((k) => (
+              {TABS.map((k) => (
                 <button
                   key={k}
                   type="button"
                   role="tab"
                   aria-selected={tab === k}
                   className={tab === k ? 'pill active' : 'pill'}
-                  onClick={() => { setTab(k, { run: '', step: '' }); setError(''); setOk(''); }}
+                  onClick={() => go(k)}
                 >
                   {t(`payroll.tab.${k}` as TKey)}
                 </button>
@@ -59,7 +68,10 @@ export default function PayrollPage() {
 
         {tab === 'runs' && <RunsTab companyID={companyID} say={say} />}
         {tab === 'employees' && <EmployeesTab companyID={companyID} say={say} />}
-        {tab === 'settings' && <SettingsTab companyID={companyID} say={say} />}
+        {tab === 'remit' && <RemittancesTab companyID={companyID} say={say} onSettings={settings} />}
+        {tab === 't4' && <T4Tab companyID={companyID} say={say} onSettings={settings} />}
+        {tab === 'roe' && <ROETab companyID={companyID} say={say} />}
+        {tab === 'settings' && <><FilingDetails companyID={companyID} say={say} /><SettingsTab companyID={companyID} say={say} /></>}
       </main>
     </div>
   );
@@ -257,7 +269,7 @@ function SettingsTab({ companyID, say }: { companyID: string; say: Say }) {
 
   return (
     <section className="card">
-      <h2>{t('payroll.tab.settings')}</h2>
+      <h2>{t('payroll.acctTitle')}</h2>
       <p className="muted small">{t('payroll.settingsHint')}</p>
       <form onSubmit={save}>
         <div className="form-row">

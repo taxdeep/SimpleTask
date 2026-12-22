@@ -820,3 +820,171 @@ export interface PayStubs {
   run: PayRun;
   stubs: PayStub[];
 }
+
+// ── Payroll filings (CRA and Service Canada) ────────────────────────────────
+
+/** Something wrong with, or worth checking on, a filing; worded from its code. */
+export interface FilingIssue { level: 'error' | 'warning'; code: string; detail?: string }
+
+export interface FilingDetails {
+  legal_name: string;
+  payroll_account: string;
+  remitter_type: 'quarterly' | 'regular' | 'threshold1' | 'threshold2';
+  address_line: string;
+  city: string;
+  region: string;
+  postal_code: string;
+  contact_first: string;
+  contact_last: string;
+  contact_phone: string;
+  contact_ext: string;
+  contact_email: string;
+  rpp_number: string;
+  version: number;
+}
+
+export interface Remittance { id: string; period_end: string; paid_on: string; amount: string; reference: string }
+
+export interface RemittancePeriod {
+  start: string;
+  end: string;
+  due: string;
+  gross: string;
+  employees: number;
+  cpp: string;
+  ei: string;
+  tax: string;
+  total: string;
+  paid: string;
+  payments: Remittance[];
+}
+
+export interface Remittances {
+  year: number;
+  remitter_type: FilingDetails['remitter_type'];
+  periods: RemittancePeriod[];
+  account: string;
+  balance: string;
+}
+
+export interface T4Adjustment { box: string; amount: string }
+
+export interface T4Slip {
+  employee_id: string;
+  employee_no: string;
+  first_name: string;
+  last_name: string;
+  address_line: string;
+  city: string;
+  region: string;
+  postal_code: string;
+  sin_last3: string;
+  sin?: string;
+  province: string;
+  cpp_exempt: boolean;
+  ei_exempt: boolean;
+  dental_code: number;
+  income: string;
+  cpp: string;
+  cpp2: string;
+  ei: string;
+  rpp: string;
+  tax: string;
+  insurable: string;
+  pensionable: string;
+  union_dues: string;
+  donations: string;
+  rpp_number: string;
+  pension_adj: string;
+  other: { code: string; amount: string }[];
+  status: 'new' | 'filed' | 'changed' | 'removed';
+  issues: FilingIssue[];
+  adjustments: T4Adjustment[] | null;
+}
+
+export interface T4Totals {
+  slips: number;
+  income: string;
+  cpp: string;
+  cpp2: string;
+  ei: string;
+  rpp: string;
+  tax: string;
+  pension_adj: string;
+  employer_cpp: string;
+  employer_cpp2: string;
+  employer_ei: string;
+  total: string;
+  remitted: string;
+}
+
+export interface T4Filing {
+  id: string;
+  kind: 'original' | 'amended';
+  status: 'prepared' | 'filed';
+  note: string;
+  filed_on: string;
+  confirmation: string;
+  created_at: string;
+  totals: T4Totals;
+  cancelled: number;
+}
+
+export interface T4Return {
+  year: number;
+  due: string;
+  slips: T4Slip[];
+  totals: T4Totals;
+  issues: FilingIssue[] | null;
+  filings: T4Filing[];
+  boxes: string[];
+  no_slip: string[];
+  employer: string;
+  mandatory: boolean;
+}
+
+export interface T4Print { year: number; employer: string; slips: T4Slip[] }
+
+export interface ROESummary {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  status: 'draft' | 'issued';
+  serial_no: string;
+  last_day: string;
+  reason: string;
+  due: string;
+}
+
+export interface ROEPeriod { end: string; amount: string; hours: string; known: boolean }
+export interface ROEAmount { code: string; start: string; end: string; amount: string }
+
+export interface ROE {
+  id: string;
+  employee_id: string;
+  employee_no: string;
+  employee_name: string;
+  status: 'draft' | 'issued';
+  serial_no: string;
+  version: number;
+  amends: string;
+  period_type: string;
+  first_day: string;
+  last_day: string;
+  period_end: string;
+  occupation: string;
+  recall: 'Y' | 'N' | 'U';
+  recall_date: string;
+  periods: ROEPeriod[];
+  reason: string;
+  vacation_code: string;
+  vacation_amount: string;
+  vacation_start: string;
+  vacation_end: string;
+  holidays: ROEAmount[];
+  other: ROEAmount[];
+  comments: string;
+  total_hours: number;
+  block_15b: string;
+  issues: FilingIssue[];
+}

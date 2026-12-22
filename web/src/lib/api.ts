@@ -31,7 +31,15 @@ import type {
   Earning,
   Employee,
   PaymentMethod,
+  FilingDetails,
   PayRun,
+  Remittance,
+  Remittances,
+  ROE,
+  ROESummary,
+  T4Adjustment,
+  T4Print,
+  T4Return,
   PayStubs,
   PayrollSettings,
   YTDOpening,
@@ -259,6 +267,34 @@ const RECON_ERRORS: Record<string, [string, string]> = {
 };
 
 const PAYROLL_ERRORS: Record<string, [string, string]> = {
+  'filing.bad_account': ['CRA 工资账号格式应为 123456789 RP 0001', 'The payroll account number looks like 123456789 RP 0001'],
+  'filing.bad_region': ['省份请填两位代码，如 BC', 'Use a two-letter province code, such as BC'],
+  'filing.bad_postal_code': ['邮编格式应为 V6B 1A1', 'The postal code looks like V6B 1A1'],
+  'filing.bad_phone': ['联系电话需要十位数字', 'The contact phone number needs ten digits'],
+  'filing.bad_ext': ['分机号最多五位数字', 'The extension is at most five digits'],
+  'filing.bad_email': ['联系邮箱格式不正确', 'Invalid contact email address'],
+  'filing.bad_rpp_number': ['退休金计划登记号为七位数字', 'A pension plan registration number has seven digits'],
+  'filing.version_conflict': ['申报资料已被他人修改，请刷新后重试', 'The filing details were changed by someone else; reload'],
+  'filing.bad_year': ['年份无效', 'Invalid year'],
+  'remittance.bad_amount': ['汇款金额需大于 0，最多两位小数', 'The amount must be positive with at most two decimals'],
+  't4.no_rates': ['没有该年份的 CRA 扣缴表，无法生成 T4', 'No CRA payroll tables for that year'],
+  't4.bad_amount': ['金额最多两位小数', 'Amounts take at most two decimals'],
+  't4.duplicate_box': ['同一栏目填了两次', 'A box is listed twice'],
+  't4.has_errors': ['请先处理 T4 上标红的问题', 'Fix the errors listed on the T4 return first'],
+  't4.nothing_to_file': ['没有需要申报的 T4', 'There are no slips to file'],
+  't4.already_prepared': ['已有一份准备好的 T4 文件，请先标记已申报或作废', 'A T4 file is already prepared; mark it as filed or discard it first'],
+  't4.note_required': ['请写明更正原因', 'Say why the return is amended'],
+  't4.bad_note': ['说明只能用英文或法文字母', 'The note takes only letters of the Latin alphabet'],
+  't4.not_latest': ['该年度之后还有更新的 T4 文件，不能改动这一份', 'A later T4 file of that year was prepared after this one'],
+  'roe.last_day_required': ['请填写最后受雇日', 'Enter the last day the employee was paid for'],
+  'roe.bad_last_day': ['最后受雇日早于入职日期', 'The last day is before the hire date'],
+  'roe.bad_period_end': ['最后工资期的结束日不能早于最后受雇日', 'The final pay period ends before the last day paid'],
+  'roe.bad_serial': ['ROE 编号为一个字母加八位数字', 'An ROE serial number is a letter and eight digits'],
+  'roe.bad_amount': ['金额需为非负数，最多两位小数', 'Amounts must be non-negative with at most two decimals'],
+  'roe.bad_hours': ['每个工资期的工时应在 0 到 1000 之间', 'The hours of a pay period must be between 0 and 1000'],
+  'roe.too_many_periods': ['该工资期类型容纳不了这么多期，请重新新建 ROE', 'Too many pay periods for that type; create the record again'],
+  'roe.has_errors': ['请先处理 ROE 上标红的问题', 'Fix the errors listed on the record first'],
+  'roe.version_conflict': ['该 ROE 已被他人修改，请刷新后重试', 'The record was changed by someone else; reload'],
   'employee.quebec_unsupported': ['暂不支持魁北克省工资（QPP、QPIP、魁省所得税）', 'Quebec payroll is not supported'],
   'employee.duplicate_number': ['员工编号已存在', 'Employee number already used'],
   'employee.version_conflict': ['员工资料已被他人修改，请刷新后重试', 'The employee was changed by someone else; reload'],
@@ -1556,4 +1592,100 @@ export async function payRunAction(
  *  per 1 foreign unit: the previous day's close, fetched if missing). */
 export async function currencyRate(companyID: string, currency: string, date: string): Promise<{ currency: string; base: string; date: string; rate: string }> {
   return request(`/c/${companyID}/currency/rate?currency=${encodeURIComponent(currency)}&date=${encodeURIComponent(date)}`);
+}
+
+// Filing with the CRA and Service Canada.
+
+/** Fetches a file and hands it to the browser to save, under the name the server gives it. */
+async function saveFile(path: string): Promise<void> {
+  const res = await fetch(BASE + path, { method: 'POST', credentials: 'same-origin' });
+  if (!res.ok) {
+    let body: Partial<ApiError> = {};
+    try { body = await res.json(); } catch { /* non-JSON error */ }
+    throw new Error(friendlyError(body) || body.message || String(res.status));
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'download';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export async function getFilingDetails(companyID: string): Promise<FilingDetails> {
+  return request(`${pr(companyID)}/filing`);
+}
+
+export async function saveFilingDetails(companyID: string, d: FilingDetails): Promise<FilingDetails> {
+  return request(`${pr(companyID)}/filing`, json('PUT', d));
+}
+
+export async function getRemittances(companyID: string, year: number): Promise<Remittances> {
+  return request(`${pr(companyID)}/remittances/${year}`);
+}
+
+export async function addRemittance(companyID: string, r: Omit<Remittance, 'id'>): Promise<Remittances> {
+  return request(`${pr(companyID)}/remittances`, json('POST', r));
+}
+
+export async function deleteRemittance(companyID: string, id: string): Promise<Remittances> {
+  return request(`${pr(companyID)}/remittances/${id}`, { method: 'DELETE' });
+}
+
+export async function getT4(companyID: string, year: number): Promise<T4Return> {
+  return request(`${pr(companyID)}/t4/${year}`);
+}
+
+export async function setT4Adjustments(companyID: string, year: number, employeeID: string, adjustments: T4Adjustment[]): Promise<T4Return> {
+  return request(`${pr(companyID)}/t4/${year}/adjustments/${employeeID}`, json('PUT', { adjustments }));
+}
+
+/** Slips with full SINs, for printing (audited); no employees = everyone. */
+export async function printT4(companyID: string, year: number, employees: string[]): Promise<T4Print> {
+  return request(`${pr(companyID)}/t4/${year}/print`, json('POST', { employees }));
+}
+
+export async function prepareT4(companyID: string, year: number, kind: 'original' | 'amended', note: string): Promise<T4Return> {
+  return request(`${pr(companyID)}/t4/${year}/filings`, json('POST', { kind, note }));
+}
+
+/** An empty day takes the filing back. */
+export async function markT4Filed(companyID: string, id: string, filed_on: string, confirmation: string): Promise<T4Return> {
+  return request(`${pr(companyID)}/t4-filings/${id}`, json('PUT', { filed_on, confirmation }));
+}
+
+export async function discardT4(companyID: string, id: string): Promise<T4Return> {
+  return request(`${pr(companyID)}/t4-filings/${id}`, { method: 'DELETE' });
+}
+
+export async function downloadT4(companyID: string, id: string): Promise<void> {
+  return saveFile(`${pr(companyID)}/t4-filings/${id}/xml`);
+}
+
+export async function listROEs(companyID: string): Promise<ROESummary[]> {
+  return request(`${pr(companyID)}/roes`);
+}
+
+export async function createROE(companyID: string, x: { employee_id: string; last_day: string; period_end: string; period_type: string }): Promise<ROE> {
+  return request(`${pr(companyID)}/roes`, json('POST', x));
+}
+
+export async function getROE(companyID: string, id: string): Promise<ROE> {
+  return request(`${pr(companyID)}/roes/${id}`);
+}
+
+export async function saveROE(companyID: string, x: ROE): Promise<ROE> {
+  return request(`${pr(companyID)}/roes/${x.id}`, json('PUT', x));
+}
+
+export async function amendROE(companyID: string, id: string): Promise<ROE> {
+  return request(`${pr(companyID)}/roes/${id}/amend`, { method: 'POST' });
+}
+
+export async function deleteROE(companyID: string, id: string): Promise<void> {
+  return request(`${pr(companyID)}/roes/${id}`, { method: 'DELETE' });
+}
+
+export async function downloadROE(companyID: string, id: string): Promise<void> {
+  return saveFile(`${pr(companyID)}/roes/${id}/file`);
 }
