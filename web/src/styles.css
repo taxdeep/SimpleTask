@@ -742,3 +742,54 @@ button.link.stmt-drill:hover { color: var(--accent, #2563eb); text-decoration: u
 @media (max-width: 900px) { .create-panel { grid-template-columns: repeat(2, minmax(150px, auto)); } }
 @keyframes create-flash { from { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.45); } to { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0); } }
 .create-flash { animation: create-flash 1.6s ease-out; }
+
+/* ── Reports home ─────────────────────────────────────────────────────── */
+.reports-home { max-width: 1200px; display: flex; flex-direction: column; gap: 12px; }
+.rh-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.rh-head h1 { flex: 1; font-size: 22px; }
+.rh-search { position: relative; width: min(360px, 100%); }
+.rh-search input { width: 100%; padding: 8px 36px 8px 32px; border-radius: 8px; }
+.rh-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.rh-kbd { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font: inherit; font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; pointer-events: none; }
+.rh-search-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: none; padding: 4px; color: var(--muted); display: inline-flex; cursor: pointer; }
+.rh-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.rh-kpi { display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--text); }
+.rh-kpi:hover, .rh-kpi:focus-visible { border-color: var(--accent); }
+.rh-kpi-label { font-size: 12px; color: var(--muted); }
+.rh-kpi-value { font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rh-kpi-value small { font-size: 11px; font-weight: 400; color: var(--muted); }
+.rh-kpi-value.neg { color: #b91c1c; }
+.rh-kpi-note { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); min-height: 16px; }
+.rh-kpi-note.late { color: #b91c1c; }
+.rh-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.rh-top.single { grid-template-columns: 1fr; }
+.rh-top:not(.single) .rh-list { grid-template-columns: 1fr; }
+.rh-section { padding: 0; overflow: hidden; }
+.rh-section-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 11px 14px; border: 0; border-radius: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.rh-section-head:hover { background: #f8fafc; }
+.rh-section-head.static { cursor: default; background: none; }
+.rh-section-icon { color: var(--accent); }
+.rh-section-title { font-size: 14px; font-weight: 600; }
+.rh-section-count { font-size: 11px; color: var(--muted); background: var(--bg); border-radius: 10px; padding: 1px 8px; }
+.rh-empty { margin: 0; padding: 4px 14px 14px; }
+.rh-list { list-style: none; margin: 0; padding: 0 14px 8px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; }
+.rh-item { display: flex; align-items: center; gap: 4px; border-top: 1px solid #f1f3f5; min-width: 0; }
+.rh-item-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-radius: 6px; text-decoration: none; color: var(--text); }
+.rh-item-icon { flex: none; color: var(--muted); }
+.rh-item-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.rh-item-title { font-weight: 500; }
+.rh-item-desc { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rh-item-link:hover .rh-item-title, .rh-item-link:focus-visible .rh-item-title { color: var(--accent); }
+.rh-star { flex: none; border: 0; background: none; padding: 6px; display: inline-flex; color: #9ca3af; cursor: pointer; }
+.rh-star:hover, .rh-star.on { color: #d97706; }
+@media (max-width: 900px) {
+  .rh-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rh-top, .rh-list { grid-template-columns: 1fr; }
+}
+.report-home-link { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
+/* Aging reports */
+table.stmt.aging .aging-late { color: #b91c1c; }
+table.stmt.aging .aging-total { font-weight: 600; }
+table.stmt.aging tr.aging-doc td { background: #fafbfc; }
+table.stmt.aging tr.aging-doc td:first-child { padding-left: 32px; }
+.aging-empty { text-align: center; padding: 24px 0; }

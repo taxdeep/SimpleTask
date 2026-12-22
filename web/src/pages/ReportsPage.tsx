@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, Download, Printer, RefreshCw } from 'lucide-react';
 import {
   accountLedger,
@@ -31,11 +31,15 @@ import StatementTable, {
   useNodeLabel,
   type ColSpec,
 } from '../components/StatementTable';
+import AgingReport from '../components/AgingReport';
+import ReportsHome from './ReportsHome';
 import { Checkbox, Combobox, DatePicker, IconButton, Select } from '../ui';
-import type { AccountLedger, ChartAccount, Statement } from '../lib/types';
+import type { AccountLedger, ChartAccount, Company, Statement } from '../lib/types';
 
 type Tab = 'income' | 'balance' | 'trial' | 'detail';
 const TABS: readonly Tab[] = ['income', 'balance', 'trial', 'detail'];
+type AgingTab = 'ar_aging' | 'ap_aging';
+const isAging = (v: string | null): v is AgingTab => v === 'ar_aging' || v === 'ap_aging';
 const BYS: readonly ColumnsBy[] = ['total', 'month', 'quarter', 'year'];
 const CMPS: readonly Compare[] = ['none', 'prev_period', 'prev_year'];
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -44,7 +48,62 @@ const pick = <T extends string>(v: string | null, allowed: readonly T[], fallbac
   allowed.includes(v as T) ? (v as T) : fallback;
 
 /**
- * Reports, after QuickBooks Online's: a report period (presets or any
+ * Reports: the reports home at /reports, or the report named by ?tab
+ * (?account alone opens that account's ledger).
+ */
+export default function ReportsPage() {
+  const { companyID = '' } = useParams();
+  const { company, loaded } = useCompany(companyID);
+  const [params] = useSearchParams();
+  const tab = params.get('tab');
+  if (!tab && !params.get('account')) {
+    return <ReportsHome key={companyID} companyID={companyID} company={company} loaded={loaded} />;
+  }
+  if (isAging(tab)) {
+    return (
+      <div className="page">
+        <main className="content report-page">
+          <ReportTabs companyID={companyID} active={tab} />
+          <AgingReport key={tab} companyID={companyID} company={company} kind={tab === 'ar_aging' ? 'ar' : 'ap'} />
+        </main>
+      </div>
+    );
+  }
+  return <ReportView companyID={companyID} company={company} loaded={loaded} />;
+}
+
+/**
+ * Back to the reports home, and the reports to switch between. Switching
+ * keeps the period and other settings in the URL; a drill-down's Back goes.
+ */
+function ReportTabs({ companyID, active }: { companyID: string; active: Tab | AgingTab }) {
+  const { t } = useLang();
+  const [params, setParams] = useSearchParams();
+  return (
+    <div className="report-tabs no-print">
+      <Link className="pill link report-home-link" to={`/c/${companyID}/reports`}>
+        <ArrowLeft size={13} /> {t('report.allReports')}
+      </Link>
+      {[...TABS, 'ar_aging' as const, 'ap_aging' as const].map((id) => (
+        <button
+          key={id}
+          className={`pill ${active === id ? 'active' : ''}`}
+          onClick={() => {
+            const next = new URLSearchParams(params);
+            next.set('tab', id);
+            next.delete('back');
+            setParams(next, { replace: true });
+          }}
+        >
+          {t(`report.title.${id}` as TKey)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One report, after QuickBooks Online's: a report period (presets or any
  * dates), columns by month / quarter / year, a comparison with the previous
  * period or year, collapsible sections and sub-accounts, and a drill-down
  * from any account amount to its transactions. Everything lives in the URL
@@ -58,11 +117,9 @@ const pick = <T extends string>(v: string | null, allowed: readonly T[], fallbac
  *   Trial Balance   — every account's debit or credit balance as of a date
  *   Account Ledger  — one account's transactions in the period
  */
-export default function ReportsPage() {
-  const { companyID = '' } = useParams();
+function ReportView({ companyID, company, loaded }: { companyID: string; company?: Company; loaded: boolean }) {
   const { t, lang } = useLang();
   const navigate = useNavigate();
-  const { company, loaded } = useCompany(companyID);
   const fyStart = company?.FiscalYearStart;
   const { label, totalLabel } = useNodeLabel();
   const [params, setParams] = useSearchParams();
@@ -263,29 +320,12 @@ export default function ReportsPage() {
       return n;
     });
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: 'income', label: t('report.title.income') },
-    { id: 'balance', label: t('report.title.balance') },
-    { id: 'trial', label: t('report.title.trial') },
-    { id: 'detail', label: t('report.title.detail') },
-  ];
-
   const diff = statement?.difference?.find((d) => toUnits(d) !== 0n);
 
   return (
     <div className="page">
       <main className="content report-page">
-        <div className="report-tabs no-print">
-          {tabs.map((x) => (
-            <button
-              key={x.id}
-              className={`pill ${tab === x.id ? 'active' : ''}`}
-              onClick={() => patch({ tab: x.id, back: null })}
-            >
-              {x.label}
-            </button>
-          ))}
-        </div>
+        <ReportTabs companyID={companyID} active={tab} />
 
         <section className="card report-filters no-print">
           {tab === 'detail' && (

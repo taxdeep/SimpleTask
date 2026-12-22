@@ -759,6 +759,27 @@ export async function listAPPayments(companyID: string): Promise<PaymentListItem
   return request(`/c/${companyID}/ap/payments`);
 }
 
+/** One credit note (AR) or vendor credit (AP), as the aging reports need it. */
+interface CreditBase {
+  id: string;
+  credit_no: string;
+  currency: string;
+  issue_date: string;
+  status: string;
+  /** Not yet applied to an invoice or bill. */
+  unallocated: string;
+}
+
+/** GET /api/c/{companyID}/ar/credits */
+export async function listARCredits(companyID: string): Promise<(CreditBase & { contact_id: string; contact_name: string })[]> {
+  return request(`/c/${companyID}/ar/credits`);
+}
+
+/** GET /api/c/{companyID}/ap/credits */
+export async function listAPCredits(companyID: string): Promise<(CreditBase & { vendor_id: string; vendor_name: string })[]> {
+  return request(`/c/${companyID}/ap/credits`);
+}
+
 // ── Tax codes ────────────────────────────────────────────────────────────────
 
 export interface TaxCode {
