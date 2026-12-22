@@ -9,7 +9,9 @@ import LoginPage from './pages/LoginPage';
 import SetupPage from './pages/SetupPage';
 import CompanyPage from './pages/CompanyPage';
 import DashboardPage from './pages/DashboardPage';
-import LedgerPage from './pages/LedgerPage';
+import JournalPage from './pages/JournalPage';
+import JournalEntryPage from './pages/JournalEntryPage';
+import JournalDetailPage from './pages/JournalDetailPage';
 import ArPage from './pages/ArPage';
 import ApPage from './pages/ApPage';
 import AdminPage from './pages/AdminPage';
@@ -123,7 +125,23 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         path="/c/:companyID/entries"
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
-            <LedgerPage userId={userId} />
+            <JournalPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/entries/new"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <JournalEntryPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/entries/:entryID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <JournalDetailPage />
           </CompanyRoute>
         }
       />

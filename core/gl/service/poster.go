@@ -63,6 +63,8 @@ type Store interface {
 	// InactiveAccounts returns the codes of the given accounts (by id) that
 	// are inactive, share-locking every row read.
 	InactiveAccounts(ctx context.Context, tx platform.Tx, ids []string) ([]string, error)
+	// ContactExists reports whether the company has this customer / vendor.
+	ContactExists(ctx context.Context, tx platform.Tx, id string) (bool, error)
 }
 
 // StoredEntry is what the store persists.
@@ -77,6 +79,7 @@ type StoredEntry struct {
 	SourceID       string
 	IdempotencyKey string
 	ReversesID     string
+	CorrectsID     string
 	Lines          []StoredLine
 }
 
@@ -91,6 +94,7 @@ type StoredLine struct {
 	BaseCredit platform.Money
 	ContactID  string
 	TaxCodeID  string
+	Memo       string
 }
 
 // BalanceDelta is a single balance row update.
@@ -206,6 +210,7 @@ func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostReques
 		SourceModule:   req.Source.Module,
 		SourceID:       req.Source.ID,
 		IdempotencyKey: req.IdempotencyKey,
+		CorrectsID:     req.CorrectsID,
 	}
 	// Lines: store account id resolved above, with base amounts.
 	// (Balance deltas are computed from base amounts.)
@@ -220,6 +225,7 @@ func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostReques
 			BaseCredit: l.BaseCredit,
 			ContactID:  l.ContactID,
 			TaxCodeID:  l.TaxCodeID,
+			Memo:       l.Memo,
 		})
 	}
 
@@ -366,6 +372,21 @@ func (s *Service) PostManual(ctx context.Context, tx platform.Tx, req glapi.Post
 	if err := gl_domain.PriceManualLines(lines, base); err != nil {
 		return glapi.PostedEntry{}, err
 	}
+	seen := map[string]bool{"": true}
+	for i, l := range req.Lines {
+		req.Lines[i].Memo = strings.TrimSpace(l.Memo)
+		if seen[l.ContactID] {
+			continue
+		}
+		ok, err := s.store.ContactExists(ctx, tx, l.ContactID)
+		if err != nil {
+			return glapi.PostedEntry{}, err
+		}
+		if !ok {
+			return glapi.PostedEntry{}, gl_domain.Refuse("gl.contact_not_found", "gl: line %d: no such customer or vendor", i+1)
+		}
+		seen[l.ContactID] = true
+	}
 	for i, l := range lines {
 		req.Lines[i].Currency, req.Lines[i].Rate = l.Currency, l.Rate
 		req.Lines[i].BaseDebit, req.Lines[i].BaseCredit = l.BaseDebit, l.BaseCredit
@@ -475,6 +496,7 @@ func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.Reverse
 			BaseCredit: l.BaseDebit,  // swap base
 			ContactID:  l.ContactID,
 			TaxCodeID:  l.TaxCodeID,
+			Memo:       l.Memo,
 		})
 	}
 
@@ -530,6 +552,24 @@ func (s *Service) ReverseManual(ctx context.Context, tx platform.Tx, req glapi.R
 	}
 	req.Source = glapi.SourceRef{}
 	return s.Reverse(ctx, tx, req)
+}
+
+// CorrectManual replaces an entry typed in by hand: it reverses the entry on
+// reverseDate and posts req in its place, linked to it, in the caller's
+// transaction — both happen or neither. A posted entry itself never changes.
+// The reversal's idempotency key derives from req's, so a replay of the whole
+// request returns the same replacement.
+func (s *Service) CorrectManual(ctx context.Context, tx platform.Tx, entryID string, reverseDate platform.Date,
+	reason string, req glapi.PostRequest) (glapi.PostedEntry, error) {
+	rev := glapi.ReverseRequest{EntryID: entryID, ReverseDate: reverseDate, Reason: reason}
+	if req.IdempotencyKey != "" {
+		rev.IdempotencyKey = req.IdempotencyKey + ":reverse"
+	}
+	if _, err := s.ReverseManual(ctx, tx, rev); err != nil {
+		return glapi.PostedEntry{}, err
+	}
+	req.CorrectsID = entryID
+	return s.PostManual(ctx, tx, req)
 }
 
 // ── Period management ──────────────────────────────────────────────────────

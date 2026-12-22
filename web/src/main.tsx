@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import App from './App';
 import './styles/index.css';
 import './styles.css';
@@ -11,10 +11,12 @@ import { initViewport } from './ui/viewport';
 initDensity();
 initViewport();
 
+// A data router, so a page with unsaved input can hold navigation (useBlocker).
+// App declares its own <Routes> below the catch-all.
+const router = createBrowserRouter([{ path: '*', element: <App /> }]);
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <RouterProvider router={router} />
   </StrictMode>,
 );

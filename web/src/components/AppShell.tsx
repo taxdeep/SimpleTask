@@ -114,7 +114,7 @@ export default function AppShell({
       .catch(() => {});
   }, []);
 
-  const active = (to: string) => !!to && location.pathname === to;
+  const active = (to: string) => !!to && (location.pathname === to || (to.endsWith('/entries') && location.pathname.startsWith(`${to}/`)));
 
   return (
     <div className="shell">

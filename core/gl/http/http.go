@@ -27,6 +27,9 @@ type ManualPoster interface {
 	PostManual(ctx context.Context, tx platform.Tx, req glapi.PostRequest) (glapi.PostedEntry, error)
 	// ReverseManual reverses an entry entered by hand.
 	ReverseManual(ctx context.Context, tx platform.Tx, req glapi.ReverseRequest) (glapi.PostedEntry, error)
+	// CorrectManual reverses an entry entered by hand and posts its replacement.
+	CorrectManual(ctx context.Context, tx platform.Tx, entryID string, reverseDate platform.Date,
+		reason string, req glapi.PostRequest) (glapi.PostedEntry, error)
 }
 
 // Server holds the gl poster, the journal reader and the transaction entry
@@ -46,21 +49,24 @@ func NewServer(poster ManualPoster, journal glapi.Journal, db *platform.DB) *Ser
 func (s *Server) Register(r chi.Router) {
 	r.Route("/api/c/{companyID}/gl", func(r chi.Router) {
 		r.Get("/journal-entries", s.listEntries)
+		r.Get("/journal-entries/next", s.nextEntry)
 		r.Get("/journal-entries/{id}", s.entryDetail)
 		r.Post("/journal-entries", s.createAndPost)
 		r.Post("/journal-entries/{id}/reverse", s.reverse)
+		r.Post("/journal-entries/{id}/correct", s.correct)
 	})
 }
 
 // listEntries lists posted entries, newest first:
 //
-//	GET /journal-entries?fiscal_year=&from=&to=&account=&q=&limit=&offset=
+//	GET /journal-entries?fiscal_year=&from=&to=&account=&q=&type=&source=&limit=&offset=
 func (s *Server) listEntries(w http.ResponseWriter, req *http.Request) {
 	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
 	q := req.URL.Query()
 	num := func(k string) int { n, _ := strconv.Atoi(q.Get(k)); return n }
 	f := glapi.JournalFilter{FiscalYear: num("fiscal_year"), From: q.Get("from"), To: q.Get("to"),
-		Account: q.Get("account"), Query: q.Get("q"), Limit: num("limit"), Offset: num("offset")}
+		Account: q.Get("account"), Query: q.Get("q"),
+		Type: glapi.EntryType(q.Get("type")), Source: q.Get("source"), Limit: num("limit"), Offset: num("offset")}
 	for _, d := range []string{f.From, f.To} {
 		if d != "" && !isDate(d) {
 			writeErr(w, http.StatusBadRequest, "gl.bad_date", "from / to must be YYYY-MM-DD")
@@ -78,6 +84,26 @@ func (s *Server) listEntries(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
+}
+
+// nextEntry previews the number of the next entry: GET /journal-entries/next?date=.
+func (s *Server) nextEntry(w http.ResponseWriter, req *http.Request) {
+	date := req.URL.Query().Get("date")
+	if !isDate(date) {
+		writeErr(w, http.StatusBadRequest, "gl.bad_date", "date must be YYYY-MM-DD")
+		return
+	}
+	var n glapi.NextEntry
+	err := s.db.InTx(req.Context(), platform.CompanyID(chi.URLParam(req, "companyID")), func(tx platform.Tx) error {
+		var err error
+		n, err = s.journal.NextEntryPreview(req.Context(), tx, platform.Date(date))
+		return err
+	})
+	if err != nil {
+		writeGLErr(w, err, "gl.journal_next_failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, n)
 }
 
 // entryDetail returns one posted entry with its lines.
@@ -107,6 +133,7 @@ type lineReq struct {
 	Rate        string `json:"rate"`
 	ContactID   string `json:"contact_id"`
 	TaxCodeID   string `json:"tax_code_id"`
+	Memo        string `json:"memo"`
 }
 
 type createReq struct {
@@ -117,14 +144,8 @@ type createReq struct {
 	Lines          []lineReq `json:"lines"`
 }
 
-func (s *Server) createAndPost(w http.ResponseWriter, req *http.Request) {
-	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
-
-	var body createReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
+// request turns the wire form into a manual posting.
+func (body createReq) request() glapi.PostRequest {
 	lines := make([]glapi.Line, 0, len(body.Lines))
 	for _, l := range body.Lines {
 		lines = append(lines, glapi.Line{
@@ -136,9 +157,10 @@ func (s *Server) createAndPost(w http.ResponseWriter, req *http.Request) {
 			Rate:      money(l.Rate),
 			ContactID: l.ContactID,
 			TaxCodeID: l.TaxCodeID,
+			Memo:      l.Memo,
 		})
 	}
-	post := glapi.PostRequest{
+	return glapi.PostRequest{
 		IdempotencyKey: body.IdempotencyKey,
 		Source:         glapi.SourceRef{Module: "gl", ID: "manual"},
 		EntryDate:      platform.Date(body.EntryDate),
@@ -146,6 +168,17 @@ func (s *Server) createAndPost(w http.ResponseWriter, req *http.Request) {
 		Memo:           body.Memo,
 		Lines:          lines,
 	}
+}
+
+func (s *Server) createAndPost(w http.ResponseWriter, req *http.Request) {
+	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
+
+	var body createReq
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	post := body.request()
 
 	// The acting user was put in the context by the company guard
 	// (httpx.CompanyGuard) from the session; it is never taken from the client.
@@ -195,6 +228,37 @@ func (s *Server) reverse(w http.ResponseWriter, req *http.Request) {
 	})
 	if err != nil {
 		writeGLErr(w, err, "gl.reverse_failed")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"entry_id": posted.EntryID,
+		"entry_no": posted.EntryNo,
+	})
+}
+
+// correct reverses an entry typed in by hand and posts its replacement in one
+// transaction: POST /journal-entries/{id}/correct, the body of a new entry
+// plus reverse_date and reason.
+func (s *Server) correct(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		createReq
+		ReverseDate string `json:"reverse_date"`
+		Reason      string `json:"reason"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	ctx := req.Context()
+	var posted glapi.PostedEntry
+	err := s.db.InTx(ctx, platform.CompanyID(chi.URLParam(req, "companyID")), func(tx platform.Tx) error {
+		var err error
+		posted, err = s.poster.CorrectManual(ctx, tx, chi.URLParam(req, "id"),
+			platform.Date(body.ReverseDate), body.Reason, body.request())
+		return err
+	})
+	if err != nil {
+		writeGLErr(w, err, "gl.correct_failed")
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{

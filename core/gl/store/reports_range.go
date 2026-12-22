@@ -263,14 +263,14 @@ func (s *Store) AccountLedger(ctx context.Context, tx platform.Tx, code string, 
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT e.id::text, e.entry_date::text, e.fiscal_year, e.entry_no, e.entry_type::text,
-		       e.memo, e.source_module, e.source_id, l.currency,
+		       COALESCE(NULLIF(l.memo, ''), e.memo), e.source_module, e.source_id, l.currency,
 		       l.debit::text, l.credit::text, l.base_debit::text, l.base_credit::text
 		FROM gl.journal_lines l
 		JOIN gl.journal_entries e ON e.id = l.entry_id
 		WHERE l.company_id = $1 AND l.account_id = $2 AND e.status = 'posted'
 		  AND ($3::date IS NULL OR e.entry_date >= $3::date) AND e.entry_date <= $4::date
 		  AND NOT (e.entry_type = 'closing' AND ($5 OR e.fiscal_year = $6))
-		ORDER BY e.entry_date, e.fiscal_year, e.entry_no, l.id`,
+		ORDER BY e.entry_date, e.fiscal_year, e.entry_no, l.line_no, l.id`,
 		string(tx.CompanyID()), id, nullDate(r.From), string(r.To), pl, fy)
 	if err != nil {
 		return l, fmt.Errorf("gl: ledger: %w", err)

@@ -97,7 +97,7 @@ export default function DashboardPage() {
         <div className="dash-actions">
           <Link to={`${base}/ar`} className="pill">{t('dash.actions.invoice')} +</Link>
           <Link to={`${base}/ap`} className="pill">{t('dash.actions.bill')} +</Link>
-          <Link to={`${base}/entries`} className="pill">{t('dash.actions.entry')} +</Link>
+          <Link to={`${base}/entries/new`} className="pill">{t('dash.actions.entry')} +</Link>
         </div>
 
         <h2 className="dash-section-title">{t('dash.glance.title')}</h2>

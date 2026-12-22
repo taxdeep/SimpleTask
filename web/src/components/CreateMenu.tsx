@@ -101,7 +101,7 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
     ] },
     { key: 'create.group.bank', items: banks ? banking : [] },
     { key: 'create.group.other', items: [
-      { key: 'create.journal', to: `${base}/entries?new=journal` },
+      { key: 'create.journal', to: `${base}/entries/new` },
       ...(admin ? [
         { key: 'create.account' as TKey, to: `${base}/chart?new=account` },
         { key: 'create.payRun' as TKey, to: `${base}/payroll?tab=runs&new=pay_run` },

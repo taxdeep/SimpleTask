@@ -213,7 +213,7 @@ export default function Combobox({
         disabled={disabled}
         placeholder={placeholder}
         title={focused ? undefined : display}
-        value={focused ? query : display}
+        value={focused && dirty ? query : display}
         onFocus={(e) => {
           setFocused(true);
           setQuery(display);

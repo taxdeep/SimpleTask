@@ -18,7 +18,7 @@ import { useLang } from '../lib/i18n';
 import type { BankAccount, RegisterLine, UndepositedItem } from '../lib/types';
 import LineGrid, { parseAmount } from '../components/LineGrid';
 import Combobox from '../components/Combobox';
-import { MODULE_LABEL } from '../components/JournalList';
+import { MODULE_LABEL } from '../lib/journal';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { taxOptions } from '../lib/partyLabel';
 import { postableOptions, useChartAccounts } from '../lib/accounts';

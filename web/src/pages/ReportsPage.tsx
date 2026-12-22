@@ -448,7 +448,7 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
           )}
 
           {tab === 'detail' && !account && <p className="muted">{t('report.ledger.pick')}</p>}
-          {tab === 'detail' && ledger && <LedgerTable ledger={ledger} base={company?.BaseCurrency ?? ''} />}
+          {tab === 'detail' && ledger && <LedgerTable companyID={companyID} ledger={ledger} base={company?.BaseCurrency ?? ''} />}
         </section>
       </main>
     </div>
@@ -456,7 +456,7 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
 }
 
 /** An account's transactions with opening, running and ending balances. */
-function LedgerTable({ ledger, base }: { ledger: AccountLedger; base: string }) {
+function LedgerTable({ companyID, ledger, base }: { companyID: string; ledger: AccountLedger; base: string }) {
   const { t } = useLang();
   const fmt = (v: string) => fmtUnits(toUnits(v));
   const pl = ledger.Account.Type === 'income' || ledger.Account.Type === 'expense';
@@ -491,7 +491,7 @@ function LedgerTable({ ledger, base }: { ledger: AccountLedger; base: string }) 
           {ledger.Lines.map((l, i) => (
             <tr key={`${l.EntryID}-${i}`}>
               <td className="nowrap">{l.EntryDate}</td>
-              <td className="nowrap">{l.FiscalYear}-{l.EntryNo}</td>
+              <td className="nowrap"><Link to={`/c/${companyID}/entries/${l.EntryID}`}>{l.FiscalYear}-{l.EntryNo}</Link></td>
               <td>{t(`report.entryType.${l.EntryType}` as TKey)}</td>
               <td>{l.Memo || (l.SourceModule ? `${l.SourceModule} ${l.SourceID}` : '')}</td>
               {foreign && (

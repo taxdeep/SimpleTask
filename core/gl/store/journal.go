@@ -17,19 +17,26 @@ import (
 var _ glapi.Journal = (*Store)(nil)
 
 // entryColumns selects one listed entry; e is the entry, o the entry it
-// reverses, r the entry reversing it (at most one: ux_gl_entries_reverses).
+// reverses, r the entry reversing it (at most one: ux_gl_entries_reverses),
+// c the entry it corrects, k the entry correcting it (ux_gl_entries_corrects).
 const entryColumns = `
 	e.id::text, e.entry_no, e.fiscal_year, e.entry_date::text, e.entry_type::text,
-	e.memo, e.source_module, e.source_id,
+	e.memo, COALESCE((SELECT l.memo FROM gl.journal_lines l
+	          WHERE l.company_id = e.company_id AND l.entry_id = e.id AND l.memo <> ''
+	          ORDER BY l.line_no LIMIT 1), ''), e.source_module, e.source_id,
 	COALESCE((SELECT SUM(l.base_debit) FROM gl.journal_lines l
 	          WHERE l.company_id = e.company_id AND l.entry_id = e.id), 0)::text,
 	COALESCE(o.id::text, ''), COALESCE(o.entry_no, 0),
-	COALESCE(r.id::text, ''), COALESCE(r.entry_no, 0)`
+	COALESCE(r.id::text, ''), COALESCE(r.entry_no, 0),
+	COALESCE(c.id::text, ''), COALESCE(c.entry_no, 0),
+	COALESCE(k.id::text, ''), COALESCE(k.entry_no, 0)`
 
 const entryJoins = `
 	FROM gl.journal_entries e
 	LEFT JOIN gl.journal_entries o ON o.id = e.reverses_id
-	LEFT JOIN gl.journal_entries r ON r.company_id = e.company_id AND r.reverses_id = e.id`
+	LEFT JOIN gl.journal_entries r ON r.company_id = e.company_id AND r.reverses_id = e.id
+	LEFT JOIN gl.journal_entries c ON c.id = e.corrects_id
+	LEFT JOIN gl.journal_entries k ON k.company_id = e.company_id AND k.corrects_id = e.id`
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -43,8 +50,9 @@ func scanEntry(row scanner, extra ...any) (glapi.JournalEntry, error) {
 	var e glapi.JournalEntry
 	var typ, total string
 	dest := append([]any{&e.ID, &e.EntryNo, &e.FiscalYear, &e.EntryDate, &typ,
-		&e.Memo, &e.SourceModule, &e.SourceID, &total,
-		&e.ReversesID, &e.ReversesNo, &e.ReversedByID, &e.ReversedByNo}, extra...)
+		&e.Memo, &e.LineMemo, &e.SourceModule, &e.SourceID, &total,
+		&e.ReversesID, &e.ReversesNo, &e.ReversedByID, &e.ReversedByNo,
+		&e.CorrectsID, &e.CorrectsNo, &e.CorrectedByID, &e.CorrectedByNo}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return e, err
 	}
@@ -74,10 +82,18 @@ func (s *Store) ListEntries(ctx context.Context, tx platform.Tx, f glapi.Journal
 		        SELECT 1 FROM gl.journal_lines l JOIN gl.accounts a ON a.id = l.account_id
 		        WHERE l.company_id = e.company_id AND l.entry_id = e.id AND a.code = $5::text))
 		  AND ($6::text = '' OR e.entry_no::text = $6::text
-		       OR e.memo ILIKE '%' || $6::text || '%' OR e.source_id ILIKE '%' || $6::text || '%')
+		       OR e.memo ILIKE '%' || $6::text || '%' OR e.source_id ILIKE '%' || $6::text || '%'
+		       OR EXISTS (SELECT 1 FROM gl.journal_lines l WHERE l.company_id = e.company_id
+		                  AND l.entry_id = e.id AND l.memo ILIKE '%' || $6::text || '%'))
+		  AND ($9::text = '' OR e.entry_type::text = $9::text)
+		  AND ($10::text = ''
+		       OR ($10::text = 'manual' AND e.source_module IN ('', 'gl') AND e.entry_type <> 'closing')
+		       OR ($10::text = 'close' AND e.entry_type = 'closing')
+		       OR e.source_module = $10::text)
 		ORDER BY e.entry_date DESC, e.fiscal_year DESC, e.entry_no DESC
 		LIMIT $7 OFFSET $8`,
-		string(tx.CompanyID()), f.FiscalYear, f.From, f.To, strings.TrimSpace(f.Account), q, f.Limit, f.Offset)
+		string(tx.CompanyID()), f.FiscalYear, f.From, f.To, strings.TrimSpace(f.Account), q, f.Limit, f.Offset,
+		string(f.Type), f.Source)
 	if err != nil {
 		return glapi.JournalPage{}, fmt.Errorf("gl: list entries: %w", err)
 	}
@@ -93,7 +109,8 @@ func (s *Store) ListEntries(ctx context.Context, tx platform.Tx, f glapi.Journal
 	return page, rows.Err()
 }
 
-// EntryDetail returns one posted entry with its lines, debits first.
+// EntryDetail returns one posted entry with its lines, in the order they were
+// entered (entries older than line numbers: debits first).
 func (s *Store) EntryDetail(ctx context.Context, tx platform.Tx, entryID string) (glapi.JournalEntryDetail, error) {
 	var d glapi.JournalEntryDetail
 	if !isUUID(entryID) {
@@ -112,11 +129,12 @@ func (s *Store) EntryDetail(ctx context.Context, tx platform.Tx, entryID string)
 	d.JournalEntry = e
 	rows, err := tx.QueryContext(ctx, `
 		SELECT a.code, a.name, l.debit::text, l.credit::text, l.currency, l.fx_rate::text,
-		       l.base_debit::text, l.base_credit::text, l.tax_code
+		       l.base_debit::text, l.base_credit::text, l.tax_code,
+		       COALESCE(l.contact_id::text, ''), l.memo
 		FROM gl.journal_lines l
 		JOIN gl.accounts a ON a.id = l.account_id
 		WHERE l.company_id = $1 AND l.entry_id = $2
-		ORDER BY (l.base_debit > 0) DESC, a.code`, string(tx.CompanyID()), entryID)
+		ORDER BY l.line_no, (l.base_debit > 0) DESC, a.code`, string(tx.CompanyID()), entryID)
 	if err != nil {
 		return d, fmt.Errorf("gl: load lines: %w", err)
 	}
@@ -125,7 +143,8 @@ func (s *Store) EntryDetail(ctx context.Context, tx platform.Tx, entryID string)
 	for rows.Next() {
 		var l glapi.JournalLine
 		var debit, credit, rate, bd, bc string
-		if err := rows.Scan(&l.AccountCode, &l.AccountName, &debit, &credit, &l.Currency, &rate, &bd, &bc, &l.TaxCode); err != nil {
+		if err := rows.Scan(&l.AccountCode, &l.AccountName, &debit, &credit, &l.Currency, &rate, &bd, &bc,
+			&l.TaxCode, &l.ContactID, &l.Memo); err != nil {
 			return d, err
 		}
 		l.Debit, l.Credit, l.Rate = mustMoney(debit), mustMoney(credit), mustMoney(rate)
@@ -133,4 +152,20 @@ func (s *Store) EntryDetail(ctx context.Context, tx platform.Tx, entryID string)
 		d.Lines = append(d.Lines, l)
 	}
 	return d, rows.Err()
+}
+
+// NextEntryPreview returns the number the next entry on this date would get,
+// without reserving it.
+func (s *Store) NextEntryPreview(ctx context.Context, tx platform.Tx, date platform.Date) (glapi.NextEntry, error) {
+	var n glapi.NextEntry
+	err := tx.QueryRowContext(ctx, `
+		SELECT p.fiscal_year, COALESCE(c.last_entry_no, 0) + 1
+		FROM gl.periods p
+		LEFT JOIN gl.entry_counters c ON c.company_id = p.company_id AND c.fiscal_year = p.fiscal_year
+		WHERE p.company_id = $1 AND p.start_date <= $2::date AND p.end_date >= $2::date
+		LIMIT 1`, string(tx.CompanyID()), string(date)).Scan(&n.FiscalYear, &n.EntryNo)
+	if errors.Is(err, sql.ErrNoRows) {
+		return glapi.NextEntry{}, nil
+	}
+	return n, err
 }

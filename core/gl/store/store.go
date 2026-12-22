@@ -150,12 +150,12 @@ func (s *Store) InsertEntry(ctx context.Context, tx platform.Tx, e gl_service.St
 	err := tx.QueryRowContext(ctx, `
 		INSERT INTO gl.journal_entries
 		  (company_id, fiscal_year, entry_no, entry_date, period_id, status,
-		   entry_type, memo, source_module, source_id, idempotency_key, reverses_id)
-		VALUES ($1, $2, $3, $4::date, $5, 'draft', $6::gl_entry_type, $7, $8, $9, $10, $11)
+		   entry_type, memo, source_module, source_id, idempotency_key, reverses_id, corrects_id)
+		VALUES ($1, $2, $3, $4::date, $5, 'draft', $6::gl_entry_type, $7, $8, $9, $10, $11, $12)
 		RETURNING id`,
 		string(companyID), e.FiscalYear, e.EntryNo, string(e.EntryDate), e.PeriodID,
 		string(e.EntryType), e.Memo, e.SourceModule, e.SourceID, e.IdempotencyKey,
-		nullableID(e.ReversesID)).Scan(&entryID)
+		nullableID(e.ReversesID), nullableID(e.CorrectsID)).Scan(&entryID)
 	if err != nil {
 		return "", fmt.Errorf("gl_store: insert entry: %w", err)
 	}
@@ -163,16 +163,16 @@ func (s *Store) InsertEntry(ctx context.Context, tx platform.Tx, e gl_service.St
 	if len(e.Lines) == 0 {
 		return "", errors.New("gl_store: entry has no lines")
 	}
-	for _, l := range e.Lines {
+	for i, l := range e.Lines {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO gl.journal_lines
 			  (company_id, entry_id, account_id, debit, credit, currency, fx_rate,
-			   base_debit, base_credit, contact_id, tax_code)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			   base_debit, base_credit, contact_id, tax_code, memo, line_no)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 			string(companyID), entryID, l.AccountID,
 			l.Debit.String(), l.Credit.String(), l.Currency, l.Rate.String(),
 			l.BaseDebit.String(), l.BaseCredit.String(),
-			nullableID(l.ContactID), l.TaxCodeID); err != nil {
+			nullableID(l.ContactID), l.TaxCodeID, l.Memo, i+1); err != nil {
 			return "", fmt.Errorf("gl_store: insert line: %w", err)
 		}
 	}
@@ -258,10 +258,10 @@ func (s *Store) EntryByID(ctx context.Context, tx platform.Tx, entryID string) (
 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.account_id::text, l.debit::text, l.credit::text, l.currency, l.fx_rate::text,
-		       l.base_debit::text, l.base_credit::text, l.contact_id::text, l.tax_code
+		       l.base_debit::text, l.base_credit::text, l.contact_id::text, l.tax_code, l.memo
 		FROM gl.journal_lines l
 		WHERE l.entry_id = $1 AND l.company_id = $2
-		ORDER BY l.id`, entryID, string(companyID))
+		ORDER BY l.line_no, l.id`, entryID, string(companyID))
 	if err != nil {
 		return e, fmt.Errorf("gl_store: load lines: %w", err)
 	}
@@ -271,7 +271,7 @@ func (s *Store) EntryByID(ctx context.Context, tx platform.Tx, entryID string) (
 		var debit, credit, rate, baseDebit, baseCredit string
 		var contactID, taxCodeID sql.NullString
 		if err := rows.Scan(&l.AccountID, &debit, &credit, &l.Currency, &rate,
-			&baseDebit, &baseCredit, &contactID, &taxCodeID); err != nil {
+			&baseDebit, &baseCredit, &contactID, &taxCodeID, &l.Memo); err != nil {
 			return e, fmt.Errorf("gl_store: scan line: %w", err)
 		}
 		l.Debit = mustMoney(debit)
@@ -287,6 +287,17 @@ func (s *Store) EntryByID(ctx context.Context, tx platform.Tx, entryID string) (
 		return e, fmt.Errorf("gl_store: iterate lines: %w", err)
 	}
 	return e, nil
+}
+
+// ContactExists reports whether the company has this customer / vendor.
+func (s *Store) ContactExists(ctx context.Context, tx platform.Tx, id string) (bool, error) {
+	if !isUUID(id) {
+		return false, nil
+	}
+	var ok bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM parties.parties WHERE company_id = $1 AND id = $2)`,
+		string(tx.CompanyID()), id).Scan(&ok)
+	return ok, err
 }
 
 // ReversesExists reports whether the entry already has a reversal

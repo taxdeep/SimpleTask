@@ -90,6 +90,8 @@ export interface JournalLine {
   rate: string;
   contact_id?: string;
   tax_code_id?: string;
+  /** Line description. */
+  memo?: string;
 }
 
 /** A journal entry as sent to the API. */

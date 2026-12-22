@@ -793,3 +793,45 @@ table.stmt.aging .aging-total { font-weight: 600; }
 table.stmt.aging tr.aging-doc td { background: #fafbfc; }
 table.stmt.aging tr.aging-doc td:first-child { padding-left: 32px; }
 .aging-empty { text-align: center; padding: 24px 0; }
+
+/* ── Journal: list, entry, detail (v0.18) ─────────────────────────────── */
+.page-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; min-height: 32px; }
+.page-head h1 { font-size: 20px; }
+.page-head .grow { flex: 1; }
+.btn-primary-link { display: inline-flex; align-items: center; gap: 4px; padding: 7px 14px; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; }
+.btn-primary-link:hover { background: var(--accent-hover); }
+.page-head .back-link, .page-head .act { display: inline-flex; align-items: center; gap: 5px; }
+.journal-filters { margin-bottom: 12px; }
+.journal-filters .report-filter { margin-bottom: 0; }
+.journal-filters .journal-search { flex: 1; min-width: 200px; }
+.journal-filters .journal-account { min-width: 220px; }
+table.journal.stale { opacity: 0.6; }
+.je-page { max-width: 1300px; }
+.je-grid { overflow-x: auto; }
+.je-grid table.lines.grid { width: 100%; min-width: 960px; }
+.je-date { width: 140px; }
+.entry-head .fld .ui-datepicker-anchor svg { width: 15px; height: 15px; }
+.je-actions .totals .ok { padding: 0; margin: 0; border: 0; background: none; font-weight: 600; }
+.je-actions .totals .bad { font-weight: 600; }
+table.journal td a, .je-links a, .stmt-ledger td a, .je-posted a { color: var(--accent); text-decoration: none; }
+table.journal td a:hover, .je-links a:hover, .stmt-ledger td a:hover, .je-posted a:hover { text-decoration: underline; }
+.page-head .act { border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; background: var(--card); color: var(--text); }
+table.lines.grid th.grid-actions, table.lines.grid td.grid-actions { width: 104px; background: #f8fafc; }
+.je-row-actions { display: flex; opacity: 0; }
+tr.grid-row:hover .je-row-actions, tr.grid-row:focus-within .je-row-actions { opacity: 1; }
+.je-row-actions button { padding: 4px 5px; border: 0; line-height: 0; }
+.je-warn { margin: 0 0 10px; padding: 7px 10px; border-radius: 6px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 13px; }
+.je-warn .link { margin-left: 6px; }
+.je-correct { margin-bottom: 12px; padding: 10px 12px 2px; border: 1px solid #bfdbfe; background: #f5f9ff; border-radius: 8px; }
+.je-correct p { margin: 0 0 8px; }
+.je-posted { margin-bottom: 10px; }
+.je-tips { margin: 10px 2px; line-height: 1.6; }
+.je-reverse { margin-bottom: 12px; }
+.je-sheet { padding: 18px 20px; }
+.je-title { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-bottom: 12px; }
+.je-title h1 { font-size: 20px; }
+.je-memo { margin: 4px 0 0; font-size: 14px; }
+.je-facts { display: flex; gap: 28px; margin: 0; }
+.je-facts dt { font-size: 12px; color: var(--muted); }
+.je-facts dd { margin: 2px 0 0; font-weight: 500; }
+.je-links { display: flex; gap: 16px; margin: 0 0 10px; }

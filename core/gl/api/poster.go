@@ -42,6 +42,7 @@ type Line struct {
 	Rate        platform.Money // base per 1 foreign unit, in 10 decimals
 	ContactID   string         // optional AR/AP contact reference
 	TaxCodeID   string         // optional tax code reference
+	Memo        string         // optional line description
 }
 
 // SourceRef identifies the business document that produced this entry, for
@@ -60,6 +61,8 @@ type PostRequest struct {
 	EntryType      EntryType
 	Memo           string
 	Lines          []Line
+	// CorrectsID is the reversed entry this one replaces (CorrectManual).
+	CorrectsID string
 }
 
 // PostedEntry is the result of a successful post.

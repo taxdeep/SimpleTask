@@ -33,6 +33,8 @@ export interface GridColumn<T> {
    * How to write the value back. Omit for a read-only column.
    */
   set?: (row: T, value: string) => void;
+  /** Called when an input cell loses focus (e.g. to tidy what was typed). */
+  commit?: (row: T) => void;
   /** Cell kind; drives inputMode / number formatting. Default 'text'. */
   kind?: CellKind;
   /** Fixed pixel width for the column (Excel-like column widths). */
@@ -72,6 +74,12 @@ export interface LineGridProps<T> {
    * the cell's value into rows startRow+1..endRow of the same column.
    */
   onFillDown?: (startRow: number, col: number, value: string, endRow: number) => void;
+  /** Also take a multi-cell paste into picker (render) cells. */
+  pasteInPickers?: boolean;
+  /** First look at a key in a cell; return true when it was handled. */
+  onCellKey?: (e: KeyboardEvent, row: number, col: number) => boolean;
+  /** Extra controls at the end of each line, before the delete button. */
+  rowActions?: (idx: number) => ReactNode;
   /** Placeholder shown when rows is empty. */
   empty?: ReactNode;
   /**
@@ -109,6 +117,9 @@ export default function LineGrid<T>({
   onEnterNewLine,
   onPasteGrid,
   onFillDown,
+  pasteInPickers,
+  onCellKey,
+  rowActions,
   empty,
   footer,
   className,
@@ -233,6 +244,10 @@ export default function LineGrid<T>({
   }
 
   function handleKey(e: KeyboardEvent, r: number, c: number) {
+    if (onCellKey?.(e, r, c)) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Enter') {
       e.preventDefault();
       const isLast = r === rows.length - 1;
@@ -242,7 +257,12 @@ export default function LineGrid<T>({
       // first editable cell.
       const here = cells.findIndex((x) => x.r === r && x.c === c);
       if (next >= 0) move({ r, c }, next - here);
-      else if (isLast && onEnterNewLine) onEnterNewLine();
+      else if (isLast && onEnterNewLine) {
+        onEnterNewLine();
+        // Go to the line just added, once it is there.
+        setTimeout(() => gridRef.current
+          ?.querySelector<HTMLElement>(`[data-grid-r="${r + 1}"] input, [data-grid-r="${r + 1}"] select`)?.focus(), 0);
+      }
       return;
     }
     if (e.key === 'Tab') {
@@ -273,6 +293,7 @@ export default function LineGrid<T>({
               {c.title}
             </th>
           ))}
+          {rowActions && <th className="grid-actions" aria-hidden />}
           {onRemove && <th className="grid-del" aria-hidden />}
         </tr>
       </thead>
@@ -292,6 +313,7 @@ export default function LineGrid<T>({
                     // <select>s keep their own arrow keys.
                     <div
                       className="cell-wrap"
+                      onPaste={pasteInPickers ? (e) => handlePaste(e, r, c) : undefined}
                       onKeyDown={(e) => {
                         if (e.defaultPrevented) return;
                         if ((e.target as HTMLElement).tagName === 'SELECT' && e.key.startsWith('Arrow')) return;
@@ -313,6 +335,7 @@ export default function LineGrid<T>({
                         onKeyDown={(e) => handleKey(e, r, c)}
                         onPaste={(e) => handlePaste(e, r, c)}
                         onChange={(e) => col.set!(row, e.target.value)}
+                        onBlur={col.commit ? () => col.commit!(row) : undefined}
                       />
                       {onFillDown && (
                         <span
@@ -326,6 +349,7 @@ export default function LineGrid<T>({
                 </td>
               );
             })}
+            {rowActions && <td className="grid-actions">{rowActions(r)}</td>}
             {onRemove && (
               <td className="grid-del">
                 <button className="ghost danger grid-del-btn" onClick={() => onRemove(r)} title={t('grid.removeRow')}>
@@ -343,6 +367,7 @@ export default function LineGrid<T>({
                 {footer(col, i)}
               </td>
             ))}
+            {rowActions && <td className="grid-actions" />}
             {onRemove && <td className="grid-del" />}
           </tr>
         )}

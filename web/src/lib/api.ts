@@ -106,6 +106,8 @@ function friendlyError(body: Partial<ApiError>): string {
         : 'This entry was posted by a module (invoice, payment, payroll…); void or reverse it there so the documents stay in step';
     case 'gl.reverse_system_entry':
       return zh ? '结账凭证和冲销凭证不能手工冲销' : 'Closing and reversal entries cannot be reversed by hand';
+    case 'gl.contact_not_found':
+      return zh ? '往来单位不存在，请重新选择' : 'That customer or vendor does not exist; pick another';
     case 'gl.already_reversed':
       return zh ? '该凭证已冲销过' : 'This entry has already been reversed';
     case 'gl.reverse_before_entry':
@@ -419,6 +421,27 @@ export async function reverseEntry(
   });
 }
 
+/**
+ * POST /api/c/{companyID}/gl/journal-entries/{id}/correct — reverse an entry
+ * typed in by hand and post its replacement, both or neither.
+ */
+export async function correctEntry(
+  companyID: string,
+  entryID: string,
+  body: CreateEntryRequest & { reverse_date: string; reason: string },
+): Promise<PostedEntry> {
+  return request(`/c/${companyID}/gl/journal-entries/${entryID}/correct`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+/** GET …/gl/journal-entries/next?date= — the number the next entry would get (0: no period). */
+export async function nextEntryNo(companyID: string, date: string): Promise<{ fiscal_year: number; entry_no: number }> {
+  return request(`/c/${companyID}/gl/journal-entries/next?date=${date}`);
+}
+
 /** One posted journal entry as listed (amounts are strings, ADR D2). */
 export interface JournalEntry {
   id: string;
@@ -427,6 +450,8 @@ export interface JournalEntry {
   entry_date: string;
   entry_type: 'normal' | 'adjusting' | 'closing' | 'reversal' | 'opening';
   memo: string;
+  /** The first line memo, to show when the entry has no memo of its own. */
+  line_memo: string;
   source_module: string;
   source_id: string;
   /** Sum of the base-currency debits. */
@@ -435,6 +460,11 @@ export interface JournalEntry {
   reverses_no: number;
   reversed_by_id: string;
   reversed_by_no: number;
+  /** The reversed entry this one replaces / the entry that replaced this one. */
+  corrects_id: string;
+  corrects_no: number;
+  corrected_by_id: string;
+  corrected_by_no: number;
   /** Whether a user may reverse it by hand now. */
   reversible: boolean;
 }
@@ -449,6 +479,8 @@ export interface JournalLine {
   base_debit: string;
   base_credit: string;
   tax_code?: string;
+  contact_id?: string;
+  memo?: string;
 }
 
 export interface JournalEntryDetail extends JournalEntry {
@@ -461,6 +493,9 @@ export interface JournalFilter {
   to?: string;
   account?: string;
   q?: string;
+  type?: string;
+  /** manual, close, or a posting module (ar, ap, bank…). */
+  source?: string;
   limit?: number;
   offset?: number;
 }
