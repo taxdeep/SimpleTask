@@ -15,7 +15,9 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"citus/core/audit"
 	"citus/core/engineapi"
+	"citus/core/fieldcrypt"
 	glapi "citus/core/gl/api"
 	"citus/core/platform"
 	"citus/modules/payroll/calc"
@@ -51,6 +53,8 @@ func (payrollModule) Register(reg engineapi.Registrar) error {
 			{Column: "employer_expense_account", Label: "Payroll settings: employer contributions expense"},
 			{Column: "remittance_payable_account", Label: "Payroll settings: remittances payable"},
 			{Column: "net_pay_payable_account", Label: "Payroll settings: net pay payable"},
+			{Column: "tips_payable_account", Label: "Payroll settings: tips payable"},
+			{Column: "reimbursement_account", Label: "Payroll settings: reimbursements"},
 		})
 	})
 	return nil
@@ -58,11 +62,16 @@ func (payrollModule) Register(reg engineapi.Registrar) error {
 
 // Service implements payroll operations against the engine.
 type Service struct {
-	eng engineapi.Engine
+	eng    engineapi.Engine
+	cipher *fieldcrypt.Cipher // nil: SINs cannot be stored or shown
+	audit  *audit.Service
 }
 
-// NewService constructs the payroll service.
-func NewService(eng engineapi.Engine) *Service { return &Service{eng: eng} }
+// NewService constructs the payroll service. cipher encrypts SINs; without
+// one everything else works and saving a SIN is refused.
+func NewService(eng engineapi.Engine, auditSvc *audit.Service, cipher *fieldcrypt.Cipher) *Service {
+	return &Service{eng: eng, audit: auditSvc, cipher: cipher}
+}
 
 // Error is a payroll rule violation. Code is stable (payroll.<area>.<reason>)
 // and Message is for people.
@@ -85,8 +94,14 @@ type Settings struct {
 	EmployerExpenseAccount   string   `json:"employer_expense_account"`
 	RemittancePayableAccount string   `json:"remittance_payable_account"`
 	NetPayPayableAccount     string   `json:"net_pay_payable_account"`
+	TipsPayableAccount       string   `json:"tips_payable_account"`
+	ReimbursementAccount     string   `json:"reimbursement_account"`
 	Version                  int64    `json:"version"`
 	Editions                 []string `json:"editions"` // CRA T4127 editions shipped
+	// EarningTypes is the catalogue of earnings a pay line can hold.
+	EarningTypes []EarningType `json:"earning_types"`
+	// SINReady is false when the server has no encryption key for SINs.
+	SINReady bool `json:"sin_ready"`
 }
 
 // defaultAccounts are created on first use, so a new company can run payroll
@@ -94,8 +109,10 @@ type Settings struct {
 var defaultAccounts = []struct{ code, name, typ string }{
 	{"2300", "Payroll Remittances Payable", "liability"},
 	{"2310", "Net Pay Payable", "liability"},
+	{"2320", "Tips Payable", "liability"},
 	{"6100", "Wages and Salaries", "expense"},
 	{"6110", "Employer Payroll Contributions", "expense"},
+	{"6120", "Employee Expense Reimbursements", "expense"},
 }
 
 // ensureSetup creates the settings row and the default GL accounts if they do
@@ -131,14 +148,18 @@ func (s *Service) GetSettings(ctx context.Context, tx platform.Tx) (Settings, er
 	var st Settings
 	err := tx.QueryRowContext(ctx, `
 		SELECT wages_expense_account, employer_expense_account,
-		       remittance_payable_account, net_pay_payable_account, version
+		       remittance_payable_account, net_pay_payable_account,
+		       tips_payable_account, reimbursement_account, version
 		FROM payroll.settings WHERE company_id = $1`, string(tx.CompanyID())).
 		Scan(&st.WagesExpenseAccount, &st.EmployerExpenseAccount,
-			&st.RemittancePayableAccount, &st.NetPayPayableAccount, &st.Version)
+			&st.RemittancePayableAccount, &st.NetPayPayableAccount,
+			&st.TipsPayableAccount, &st.ReimbursementAccount, &st.Version)
 	if err != nil {
 		return Settings{}, fmt.Errorf("payroll: read settings: %w", err)
 	}
 	st.Editions = calc.Editions()
+	st.EarningTypes = EarningTypes
+	st.SINReady = s.cipher != nil
 	return st, nil
 }
 
@@ -152,17 +173,21 @@ func (s *Service) UpdateSettings(ctx context.Context, tx platform.Tx, in Setting
 	in.EmployerExpenseAccount = strings.TrimSpace(in.EmployerExpenseAccount)
 	in.RemittancePayableAccount = strings.TrimSpace(in.RemittancePayableAccount)
 	in.NetPayPayableAccount = strings.TrimSpace(in.NetPayPayableAccount)
-	if err := validateMapping(ctx, tx, in); err != nil {
+	in.TipsPayableAccount = strings.TrimSpace(in.TipsPayableAccount)
+	in.ReimbursementAccount = strings.TrimSpace(in.ReimbursementAccount)
+	if err := validateMapping(ctx, tx, in, true, true); err != nil {
 		return Settings{}, err
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE payroll.settings
 		SET wages_expense_account = $2, employer_expense_account = $3,
 		    remittance_payable_account = $4, net_pay_payable_account = $5,
+		    tips_payable_account = $7, reimbursement_account = $8,
 		    updated_at = now(), version = version + 1
 		WHERE company_id = $1 AND version = $6`,
 		string(tx.CompanyID()), in.WagesExpenseAccount, in.EmployerExpenseAccount,
-		in.RemittancePayableAccount, in.NetPayPayableAccount, in.Version)
+		in.RemittancePayableAccount, in.NetPayPayableAccount, in.Version,
+		in.TipsPayableAccount, in.ReimbursementAccount)
 	if err != nil {
 		return Settings{}, fmt.Errorf("payroll: update settings: %w", err)
 	}
@@ -174,17 +199,25 @@ func (s *Service) UpdateSettings(ctx context.Context, tx platform.Tx, in Setting
 
 // validateMapping checks every mapped account is an active, postable,
 // non-control account of the right type. A control account would refuse the
-// posting (or, for the payables, the bank payment that clears them).
-func validateMapping(ctx context.Context, tx platform.Tx, st Settings) error {
-	checks := []struct {
+// posting (or, for the payables, the bank payment that clears them). The tips
+// and reimbursement accounts matter only to a run that uses them.
+func validateMapping(ctx context.Context, tx platform.Tx, st Settings, tips, reimbursements bool) error {
+	type check struct {
 		code  string
 		want  glapi.AccountType
 		label string
-	}{
+	}
+	checks := []check{
 		{st.WagesExpenseAccount, glapi.AccountExpense, "wages expense"},
 		{st.EmployerExpenseAccount, glapi.AccountExpense, "employer contributions expense"},
 		{st.RemittancePayableAccount, glapi.AccountLiability, "remittances payable"},
 		{st.NetPayPayableAccount, glapi.AccountLiability, "net pay payable"},
+	}
+	if tips {
+		checks = append(checks, check{st.TipsPayableAccount, glapi.AccountLiability, "tips payable"})
+	}
+	if reimbursements {
+		checks = append(checks, check{st.ReimbursementAccount, glapi.AccountExpense, "reimbursements"})
 	}
 	for _, c := range checks {
 		if c.code == "" {

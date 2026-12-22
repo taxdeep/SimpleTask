@@ -57,6 +57,11 @@ func (s *Server) Register(r chi.Router) {
 			}
 			return s.svc.UpdateEmployee(q.Context(), tx, chi.URLParam(q, "id"), in)
 		}))
+		// POST, not GET: showing a SIN writes an audit record.
+		r.Post("/employees/{id}/sin/reveal", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			sin, err := s.svc.RevealSIN(q.Context(), tx, chi.URLParam(q, "id"))
+			return map[string]string{"sin": sin}, err
+		}))
 		r.Put("/employees/{id}/ytd/{year}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
 			var in YTDOpening
 			if err := decode(q, &in); err != nil {
@@ -95,12 +100,26 @@ func (s *Server) Register(r chi.Router) {
 			}
 			return s.svc.AddEmployee(q.Context(), tx, chi.URLParam(q, "id"), in.EmployeeID)
 		}))
-		r.Patch("/runs/{id}/lines/{lineID}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
-			var in LineInput
+		r.Put("/runs/{id}/earnings", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in struct {
+				Lines []LineEarnings `json:"lines"`
+			}
 			if err := decode(q, &in); err != nil {
 				return nil, err
 			}
-			return s.svc.UpdateLine(q.Context(), tx, chi.URLParam(q, "id"), chi.URLParam(q, "lineID"), in)
+			return s.svc.SetEarnings(q.Context(), tx, chi.URLParam(q, "id"), in.Lines)
+		}))
+		r.Put("/runs/{id}/payments", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in struct {
+				Payments []Payment `json:"payments"`
+			}
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.SetPayments(q.Context(), tx, chi.URLParam(q, "id"), in.Payments)
+		}))
+		r.Get("/runs/{id}/stubs", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			return s.svc.PayStubs(q.Context(), tx, chi.URLParam(q, "id"))
 		}))
 		r.Delete("/runs/{id}/lines/{lineID}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
 			return s.svc.RemoveLine(q.Context(), tx, chi.URLParam(q, "id"), chi.URLParam(q, "lineID"))
@@ -161,6 +180,8 @@ func (s *Server) handle(okStatus int, fn func(q *http.Request, tx platform.Tx) (
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "payroll.failed", "message": err.Error()})
 			return
 		}
+		// Pay amounts and SINs must not linger in a browser or proxy cache.
+		w.Header().Set("Cache-Control", "no-store")
 		if okStatus == http.StatusNoContent || out == nil {
 			w.WriteHeader(http.StatusNoContent)
 			return

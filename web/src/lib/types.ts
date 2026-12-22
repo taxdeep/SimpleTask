@@ -589,10 +589,35 @@ export interface PayrollSettings {
   employer_expense_account: string;
   remittance_payable_account: string;
   net_pay_payable_account: string;
+  tips_payable_account: string;
+  reimbursement_account: string;
   version: number;
   /** CRA T4127 editions the calculator ships. */
   editions: string[];
+  earning_types: EarningType[];
+  /** False when the server has no key to encrypt SINs with. */
+  sin_ready: boolean;
 }
+
+export interface EarningType {
+  code: string;
+  /** Entered as hours × rate; the default rate is multiplier × the hourly rate. */
+  hourly: boolean;
+  multiplier: string;
+  tax: 'periodic' | 'bonus' | 'none';
+  post: 'wages' | 'tips' | 'reimbursement';
+  already_paid: boolean;
+}
+
+export interface Earning {
+  type: string;
+  hours: string;
+  rate: string;
+  amount: string;
+  memo: string;
+}
+
+export type PaymentMethod = 'cheque' | 'transfer' | 'cash';
 
 export interface YTDOpening {
   tax_year: number;
@@ -628,6 +653,20 @@ export interface Employee {
   termination_date: string;
   status: 'active' | 'terminated';
   version: number;
+  birth_date: string;
+  job_title: string;
+  address_line: string;
+  city: string;
+  address_region: string;
+  postal_code: string;
+  /** T4 box 45, 1–5. */
+  dental_code: number | null;
+  payment_method: PaymentMethod;
+  /** Write-only: a new SIN to store. */
+  sin?: string;
+  /** Last three digits of the stored SIN; "" = none on file. */
+  sin_last3: string;
+  sin_expiry: string;
   ytd_openings?: YTDOpening[];
 }
 
@@ -638,8 +677,16 @@ export interface PayLine {
   employee_name: string;
   province: string;
   pay_type: 'salary' | 'hourly';
+  hourly_rate: string;
+  earnings?: Earning[];
   hours: string;
+  /** Every taxable earning, tips included. */
   gross: string;
+  bonus: string;
+  tips: string;
+  /** Part of gross already handed over in cash; not in net. */
+  tips_paid: string;
+  non_taxable: string;
   cpp: string;
   cpp2: string;
   ei: string;
@@ -650,11 +697,19 @@ export interface PayLine {
   employer_cpp2: string;
   employer_ei: string;
   edition: string;
+  payment_method: PaymentMethod;
+  payment_ref: string;
+  /** The last finalized pay of the same kind. */
+  previous?: { pay_date: string; hours: string; gross: string; net: string };
 }
 
 export interface PayRunTotals {
   employees: number;
+  hours: string;
   gross: string;
+  tips: string;
+  tips_paid: string;
+  non_taxable: string;
   employee_deductions: string;
   net: string;
   employer_cost: string;
@@ -663,6 +718,7 @@ export interface PayRunTotals {
 
 export interface PayRun {
   id: string;
+  run_type: 'regular' | 'off_cycle';
   pay_frequency: number;
   period_start: string;
   period_end: string;
@@ -674,4 +730,27 @@ export interface PayRun {
   version: number;
   totals: PayRunTotals;
   lines?: PayLine[];
+  next_cheque_no?: string;
+}
+
+export interface PayStub {
+  line: PayLine;
+  job_title: string;
+  address: string;
+  ytd: {
+    gross: string;
+    cpp: string;
+    cpp2: string;
+    ei: string;
+    federal_tax: string;
+    provincial_tax: string;
+    earnings: Record<string, string>;
+  };
+}
+
+export interface PayStubs {
+  company_name: string;
+  company_address: string;
+  run: PayRun;
+  stubs: PayStub[];
 }

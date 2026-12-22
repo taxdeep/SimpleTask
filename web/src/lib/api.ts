@@ -27,8 +27,11 @@ import type {
   PartyInput,
   PeriodInfo,
   PostedEntry,
+  Earning,
   Employee,
+  PaymentMethod,
   PayRun,
+  PayStubs,
   PayrollSettings,
   YTDOpening,
 } from './types';
@@ -274,7 +277,17 @@ const PAYROLL_ERRORS: Record<string, [string, string]> = {
   'run.currency': ['工资以 CAD 过账，本账套本位币不是 CAD', 'Payroll posts in CAD; the company base currency is not CAD'],
   'run.frequency_mismatch': ['该员工的发薪频率与本工资单不同', 'The employee is on a different pay frequency'],
   'run.duplicate_employee': ['该员工已在本工资单中', 'The employee is already in this pay run'],
-  'run.negative_net': ['扣款超过应发工资', 'Deductions exceed gross pay'],
+  'run.negative_net': ['扣款超过本次可发金额（已发小费只扣税，不再发放）', 'Deductions exceed the pay left to pay out (tips already paid only bring deductions)'],
+  'run.not_found': ['找不到这张工资单，可能已被删除', 'Pay run not found; it may have been deleted'],
+  'run.not_finalized': ['工资单定稿后才能查看工资条', 'Pay stubs are available once the pay run is finalized'],
+  'earning.bad_hours': ['工时须为非负数，最多 5 位小数', 'Hours must be non-negative, at most five decimals'],
+  'earning.bad_rate': ['费率须为非负数，最多 4 位小数', 'The rate must be non-negative, at most four decimals'],
+  'earning.bad_amount': ['金额须为非负数，最多 2 位小数', 'Amounts must be non-negative, at most two decimals'],
+  'payment.duplicate_cheque': ['本工资单里有重复的支票号', 'A cheque number is used twice in this pay run'],
+  'employee.bad_sin': ['SIN 不正确，请核对数字', 'The SIN is not valid; check the digits'],
+  'employee.sin_unavailable': ['服务器未配置加密密钥，暂时不能保存或查看 SIN', 'The server has no encryption key, so SINs cannot be saved or shown'],
+  'employee.sin_wrong_key': ['SIN 是用另一把密钥加密的，请恢复原密钥', 'The SIN was saved with a different key; restore the original key'],
+  'employee.bad_birth_date': ['出生日期不正确（须早于入职日期）', 'Invalid birth date (must be before the hire date)'],
   'run.calc_failed': ['计算失败', 'Calculation failed'],
   'ytd.locked': ['该年度已有定稿工资单，期初累计不能再修改', 'A pay run of that year is finalized; the opening YTD is locked'],
   'settings.bad_account': ['科目须为可过账、启用、非控制科目，且类型正确（费用/负债）', 'Accounts must be active, postable, non-control, of the right type'],
@@ -1463,7 +1476,7 @@ export async function getPayRun(companyID: string, id: string): Promise<PayRun> 
 
 export async function createPayRun(
   companyID: string,
-  body: { pay_frequency: number; period_start: string; period_end: string; pay_date: string; memo?: string },
+  body: { run_type: PayRun['run_type']; pay_frequency: number; period_start: string; period_end: string; pay_date: string; memo?: string },
 ): Promise<PayRun> {
   return request(`${pr(companyID)}/runs`, json('POST', body));
 }
@@ -1476,13 +1489,31 @@ export async function addPayRunEmployee(companyID: string, id: string, employeeI
   return request(`${pr(companyID)}/runs/${id}/lines`, json('POST', { employee_id: employeeID }));
 }
 
-export async function updatePayLine(
+/** Replace every earning of the given lines, then recalculate the run. */
+export async function setPayEarnings(
   companyID: string,
   id: string,
-  lineID: string,
-  body: { hours?: string; gross?: string },
+  lines: { line_id: string; earnings: Earning[] }[],
 ): Promise<PayRun> {
-  return request(`${pr(companyID)}/runs/${id}/lines/${lineID}`, json('PATCH', body));
+  return request(`${pr(companyID)}/runs/${id}/earnings`, json('PUT', { lines }));
+}
+
+export async function setPayments(
+  companyID: string,
+  id: string,
+  payments: { line_id: string; method: PaymentMethod; ref: string }[],
+): Promise<PayRun> {
+  return request(`${pr(companyID)}/runs/${id}/payments`, json('PUT', { payments }));
+}
+
+export async function getPayStubs(companyID: string, id: string): Promise<PayStubs> {
+  return request(`${pr(companyID)}/runs/${id}/stubs`);
+}
+
+/** The full SIN. The server records who asked for it. */
+export async function revealSIN(companyID: string, employeeID: string): Promise<string> {
+  const r = await request<{ sin: string }>(`${pr(companyID)}/employees/${employeeID}/sin/reveal`, { method: 'POST' });
+  return r.sin;
 }
 
 export async function removePayLine(companyID: string, id: string, lineID: string): Promise<PayRun> {

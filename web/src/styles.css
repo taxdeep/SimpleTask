@@ -684,7 +684,8 @@ table.report tr.report-total td { font-weight: 700; border-top: 2px solid var(--
 .tax-return .badge-warn { margin: 8px 0; }
 .tax-code-form { margin: 8px 0 16px; background: #fafbfc; }
 .tax-code-form h3 { margin: 0 0 10px; font-size: 15px; }
-.form-row label.check { flex-direction: row; align-items: center; gap: 6px; }
+.form-row label.check { flex-direction: row; align-items: center; gap: 6px; white-space: nowrap; }
+.form-row label.check input { width: auto; }
 
 /* ── Reports (v0.17): filters, statement sheet, print ─────────────────────── */
 .report-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
@@ -835,3 +836,58 @@ tr.grid-row:hover .je-row-actions, tr.grid-row:focus-within .je-row-actions { op
 .je-facts dt { font-size: 12px; color: var(--muted); }
 .je-facts dd { margin: 2px 0 0; font-weight: 500; }
 .je-links { display: flex; gap: 16px; margin: 0 0 10px; }
+
+/* ── Payroll: pay run steps, pay stubs ────────────────────────────────── */
+.pr-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.pr-bar h2 { margin: 0; }
+.pr-bar select { width: auto; }
+.pr-bar .grow, .pay-run .entry-actions .grow { flex: 1; }
+.pr-bar .act, .pr-tools .act { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.pr-steps { list-style: none; display: flex; gap: 8px; margin: 0 0 14px; padding: 0 0 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.pr-steps li { flex: 1; min-width: 120px; }
+.pr-steps button { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; border-bottom: 3px solid var(--border); border-radius: 0; background: none; color: var(--muted); padding: 6px 4px; }
+.pr-steps button:disabled { cursor: not-allowed; opacity: 0.6; }
+.pr-steps i { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--border); font-style: normal; font-size: 12px; }
+.pr-steps .past button { border-bottom-color: #93c5fd; }
+.pr-steps .past i { background: #dbeafe; color: var(--accent); }
+.pr-steps .active button { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+.pr-steps .active i { background: var(--accent); color: #fff; }
+.pr-tools { display: flex; align-items: center; gap: 10px 24px; flex-wrap: wrap; margin-bottom: 10px; }
+.pr-tools > span { display: inline-flex; align-items: center; gap: 6px; }
+.pr-scroll { overflow-x: auto; }
+.pr-entry { min-width: 900px; }
+.pr-entry td { border-bottom: 0; padding: 3px 6px; }
+.pr-entry tr.pr-first td { border-top: 1px solid var(--border); }
+.pr-entry input { padding: 4px 6px; }
+.pr-entry input.num { width: 110px; }
+.pr-entry input.bad { border-color: var(--danger); color: var(--danger); }
+.pr-entry .pr-memo { width: 100%; min-width: 90px; }
+.pr-entry select { width: 190px; padding: 4px 6px; }
+.pr-hint { display: block; font-size: 11px; line-height: 1.3; }
+.pr-row-actions { white-space: nowrap; }
+.pr-row-actions button { padding: 4px 6px; line-height: 0; }
+.pr-row-actions button.danger { line-height: normal; font-size: 12px; }
+.pr-pay { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
+@media (max-width: 900px) { .pr-pay { grid-template-columns: 1fr; } }
+.pr-facts { margin: 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; }
+.pr-facts div { display: flex; justify-content: space-between; padding: 5px 0; font-variant-numeric: tabular-nums; }
+.pr-facts dt { color: var(--muted); }
+.pr-facts dd { margin: 0; }
+.pr-facts div:last-child { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 9px; font-weight: 700; }
+.pr-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.pr-cards > div { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; }
+.pr-cards span { font-size: 12px; color: var(--muted); }
+.pr-cards b { font-size: 20px; }
+.pr-group { font-size: 13px; margin: 14px 0 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.pr-sin { margin-bottom: 8px; }
+.pr-sin div { display: flex; align-items: center; gap: 10px; height: 32px; }
+.pay-stub { max-width: 900px; margin: 0 auto 16px; }
+.pay-stub header, .stub-who { display: flex; justify-content: space-between; gap: 24px; }
+.pay-stub header { border-bottom: 2px solid var(--text); padding-bottom: 8px; margin-bottom: 12px; }
+.pay-stub h2, .pay-stub h3, .pay-stub p { margin: 0; }
+.pay-stub .right { text-align: right; }
+.pay-stub .pre { white-space: pre-line; }
+.stub-net { font-size: 22px; font-weight: 700; }
+.stub-cols { display: grid; grid-template-columns: 3fr 2fr; gap: 24px; margin: 14px 0; align-items: start; }
+.stub-sum { font-size: 13px; }
+@media print { .pay-stub { border: 0; box-shadow: none; max-width: none; padding: 0; break-after: page; } .pay-stub:last-child { break-after: auto; } }

@@ -229,3 +229,96 @@ func TestRejected(t *testing.T) {
 		t.Error("P = 0 accepted")
 	}
 }
+
+// TestPayevoNov2026 reproduces two real monthly BC pays computed by another
+// payroll provider, to the cent.
+func TestPayevoNov2026(t *testing.T) {
+	for _, c := range []struct{ gross, deductions, employerCPP, employerEI string }{
+		{"947.50", "54.46", "39.02", "21.62"},
+		{"2013.63", "188.80", "102.46", "45.95"},
+	} {
+		r, err := Calculate(Input{PayDate: date("2026-11-30"), Province: "BC", Periods: 12, Gross: d(c.gross)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eq(t, c.gross+" deductions", r.CPP.Add(r.CPP2).Add(r.EI).Add(r.FederalTax).Add(r.ProvincialTax), c.deductions)
+		eq(t, c.gross+" employer CPP", r.EmployerCPP, c.employerCPP)
+		eq(t, c.gross+" employer EI", r.EmployerEI, c.employerEI)
+	}
+}
+
+// TestBonusCRAExample is the "Regular bonus calculation" example of the 124th
+// edition: $1,000 weekly, a $2,500 bonus, $1,500 of bonuses earlier in the
+// year with $14.60 of additional CPP. CRA prints a federal bonus tax of 324.21;
+// it rounds the credits before subtracting, so allow two cents.
+func TestBonusCRAExample(t *testing.T) {
+	claim := d("16879")
+	in := Input{PayDate: date("2027-07-23"), Province: "AB", Periods: 52, Gross: d("1000"), Bonus: d("2500"),
+		PriorBonus: d("1500"), PriorBonusF5: d("14.60"), FederalClaim: &claim}
+	r, err := Calculate(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "CPP on 3,500 with one exemption", r.CPP, "197.38")
+	eq(t, "F5B", r.BonusF5, "24.52")
+	fed := r.FederalTax.Sub(round2(r.Parts.T1.Div(d("52"))))
+	if fed.Sub(d("324.21")).Abs().GreaterThan(d("0.02")) {
+		t.Errorf("federal tax on the bonus = %s, CRA example 324.21", fed)
+	}
+}
+
+func TestBonusAlone(t *testing.T) {
+	// CRA's 2026 example: $450 paid separately, 450 × 5.95% = 26.78, no exemption.
+	r, err := Calculate(Input{PayDate: date("2026-06-29"), Province: "BC", Periods: 24, Bonus: d("450"), UsualGross: d("2000")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "CPP", r.CPP, "26.78")
+	eq(t, "EI", r.EI, "7.34")
+	if !r.BonusTax.IsPositive() || !r.BonusTax.Equal(r.FederalTax.Add(r.ProvincialTax)) {
+		t.Errorf("bonus tax %s, total %s", r.BonusTax, r.FederalTax.Add(r.ProvincialTax))
+	}
+	// A year's total of $5,000 or less: a flat 15%.
+	r, _ = Calculate(Input{PayDate: date("2026-06-29"), Province: "BC", Periods: 24, Bonus: d("1000")})
+	eq(t, "low income tax", r.FederalTax, "150")
+	eq(t, "low income provincial", r.ProvincialTax, "0")
+}
+
+// Once CPP and EI are paid up, the credits stay at the year's maximum, so the
+// tax of a later pay does not go up.
+func TestCreditsAfterMaximum(t *testing.T) {
+	base := Input{PayDate: date("2026-12-18"), Province: "ON", Periods: 26, Gross: d("5000")}
+	before, _ := Calculate(base)
+	base.YTDCPP, base.YTDCPP2, base.YTDPensionable, base.YTDEI = d("4230.45"), d("416"), d("90000"), d("1123.07")
+	after, _ := Calculate(base)
+	// Only the additional-CPP deduction from income is gone: 48.65 × 26%.
+	if diff := after.FederalTax.Sub(before.FederalTax); diff.IsNegative() || diff.GreaterThan(d("12.65")) {
+		t.Errorf("federal tax %s after the maximum, %s before", after.FederalTax, before.FederalTax)
+	}
+	// K2 = 0.14 × (3,519.45 + 1,123.07)
+	eq(t, "K2 at maximum", after.Parts.K2.Round(2), "649.95")
+}
+
+func TestCPPMonths(t *testing.T) {
+	for _, c := range []struct {
+		birth, pay string
+		applies    bool
+		months     int
+	}{
+		{"1990-05-01", "2026-03-31", true, 12},
+		{"2008-06-15", "2026-06-30", false, 6}, // turned 18 this month
+		{"2008-06-15", "2026-07-15", true, 6},
+		{"2008-12-01", "2026-12-31", false, 0},
+		{"2009-01-01", "2026-12-31", false, 0},
+		{"1956-02-24", "2026-02-28", true, 2}, // CRA's example
+		{"1956-02-24", "2026-03-15", false, 2},
+		{"1955-02-24", "2026-01-15", false, 0},
+	} {
+		ok, m := CPPMonths(date(c.birth), date(c.pay))
+		if ok != c.applies || m != c.months {
+			t.Errorf("CPPMonths(%s, %s) = %v, %d; want %v, %d", c.birth, c.pay, ok, m, c.applies, c.months)
+		}
+	}
+	r, _ := Calculate(Input{PayDate: date("2026-02-15"), Province: "ON", Periods: 12, Gross: d("20000"), CPPMonths: 2})
+	eq(t, "prorated maximum", r.CPP, "705.08")
+}

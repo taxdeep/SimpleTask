@@ -23,6 +23,7 @@ import (
 	"citus/core/currency"
 	currency_store "citus/core/currency/store"
 	"citus/core/engine"
+	"citus/core/fieldcrypt"
 	gl_http "citus/core/gl/http"
 	gl_service "citus/core/gl/service"
 	gl_store "citus/core/gl/store"
@@ -139,7 +140,7 @@ func main() {
 	arSvc := ar.NewService(eng)
 	apSvc := ap.NewService(eng)
 	bankSvc := bank.NewService(eng)
-	payrollSvc := payroll.NewService(eng)
+	payrollSvc := payroll.NewService(eng, auditSvc, fieldCipher())
 
 	// ── HTTP routes ───────────────────────────────────────────────────────────
 	setupSvc := setup.NewService(pool)
@@ -197,8 +198,24 @@ func main() {
 	}
 
 	// Keep references so the compiler doesn't drop the service wiring.
-	_ = auditSvc
 	_ = eng
+}
+
+// fieldCipher builds the cipher for encrypted columns (SINs) from the
+// environment. A missing or malformed key must not take accounting down: the
+// server starts and only the encrypted fields are unavailable.
+func fieldCipher() *fieldcrypt.Cipher {
+	key := os.Getenv(fieldcrypt.EnvKey)
+	if key == "" {
+		log.Printf("%s not set: employee SINs cannot be saved or shown", fieldcrypt.EnvKey)
+		return nil
+	}
+	c, err := fieldcrypt.New(key)
+	if err != nil {
+		log.Printf("%s: %v; employee SINs cannot be saved or shown", fieldcrypt.EnvKey, err)
+		return nil
+	}
+	return c
 }
 
 // spaFallback serves the built SPA, letting the client router handle deep

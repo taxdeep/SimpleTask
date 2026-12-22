@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
 
+	"citus/core/audit"
+	"citus/core/fieldcrypt"
 	"citus/core/platform"
 	"citus/modules/payroll/calc"
 )
@@ -20,8 +22,11 @@ import (
 // Frequencies are the supported pay frequencies (pay periods per year).
 var Frequencies = []int{52, 26, 24, 12}
 
-// Employee is one employee as the UI sees it. SIN is deliberately not stored
-// yet: it needs field encryption, which is a core service still to come.
+// PaymentMethods are the ways an employee can be paid.
+var PaymentMethods = []string{"cheque", "transfer", "cash"}
+
+// Employee is one employee as the UI sees it. The SIN is write-only here: it
+// is stored encrypted and read back only through RevealSIN, which is audited.
 type Employee struct {
 	ID                string           `json:"id"`
 	EmployeeNo        string           `json:"employee_no"`
@@ -42,6 +47,17 @@ type Employee struct {
 	HireDate          string           `json:"hire_date"`
 	TerminationDate   string           `json:"termination_date"` // "" = employed
 	Status            string           `json:"status"`           // active | terminated
+	BirthDate         string           `json:"birth_date"`       // drives CPP at 18 and 70
+	JobTitle          string           `json:"job_title"`
+	AddressLine       string           `json:"address_line"`
+	City              string           `json:"city"`
+	AddressRegion     string           `json:"address_region"`
+	PostalCode        string           `json:"postal_code"`
+	DentalCode        *int             `json:"dental_code"`    // T4 box 45, 1–5
+	PaymentMethod     string           `json:"payment_method"` // cheque | transfer | cash
+	SIN               string           `json:"sin,omitempty"`  // input only; "" keeps the stored one
+	SINLast3          string           `json:"sin_last3"`      // "" = no SIN on file
+	SINExpiry         string           `json:"sin_expiry"`     // for a SIN starting with 9
 	Version           int64            `json:"version"`
 	YTDOpenings       []YTDOpening     `json:"ytd_openings,omitempty"`
 }
@@ -62,7 +78,9 @@ type YTDOpening struct {
 const employeeCols = `id::text, employee_no, first_name, last_name, email, province,
 	pay_frequency, pay_type, annual_salary, hourly_rate, default_hours,
 	federal_claim, provincial_claim, ontario_dependants, cpp_exempt, ei_exempt,
-	hire_date::text, COALESCE(termination_date::text, ''), status, version`
+	hire_date::text, COALESCE(termination_date::text, ''), status, version,
+	COALESCE(birth_date::text, ''), job_title, address_line, city, address_region, postal_code,
+	dental_code, payment_method, sin_last3, COALESCE(sin_expiry::text, '')`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -72,7 +90,9 @@ func scanEmployee(r scanner) (Employee, error) {
 	err := r.Scan(&e.ID, &e.EmployeeNo, &e.FirstName, &e.LastName, &e.Email, &e.Province,
 		&e.PayFrequency, &e.PayType, &e.AnnualSalary, &e.HourlyRate, &e.DefaultHours,
 		&fc, &pc, &e.OntarioDependants, &e.CPPExempt, &e.EIExempt,
-		&e.HireDate, &e.TerminationDate, &e.Status, &e.Version)
+		&e.HireDate, &e.TerminationDate, &e.Status, &e.Version,
+		&e.BirthDate, &e.JobTitle, &e.AddressLine, &e.City, &e.AddressRegion, &e.PostalCode,
+		&e.DentalCode, &e.PaymentMethod, &e.SINLast3, &e.SINExpiry)
 	if fc.Valid {
 		e.FederalClaim = &fc.Decimal
 	}
@@ -144,6 +164,21 @@ func normalize(e *Employee) error {
 	e.Province = strings.ToUpper(strings.TrimSpace(e.Province))
 	e.PayType = strings.TrimSpace(e.PayType)
 	e.TerminationDate = strings.TrimSpace(e.TerminationDate)
+	for _, f := range []*string{&e.BirthDate, &e.JobTitle, &e.AddressLine, &e.City, &e.SINExpiry} {
+		*f = strings.TrimSpace(*f)
+	}
+	e.AddressRegion = strings.ToUpper(strings.TrimSpace(e.AddressRegion))
+	e.PostalCode = strings.ToUpper(strings.TrimSpace(e.PostalCode))
+	if e.PaymentMethod == "" {
+		e.PaymentMethod = PaymentMethods[0]
+	}
+	if e.SIN != "" {
+		sin, ok := normalizeSIN(e.SIN)
+		if !ok {
+			return fail("employee.bad_sin", "the SIN is not valid; check the digits")
+		}
+		e.SIN = sin
+	}
 
 	switch {
 	case e.EmployeeNo == "":
@@ -171,6 +206,10 @@ func normalize(e *Employee) error {
 		return fail("employee.bad_claim", "TD1 claim amounts must not be negative")
 	case e.OntarioDependants < 0:
 		return fail("employee.bad_dependants", "dependants must not be negative")
+	case e.DentalCode != nil && (*e.DentalCode < 1 || *e.DentalCode > 5):
+		return fail("employee.bad_dental_code", "the dental benefits code is 1 to 5")
+	case !slices.Contains(PaymentMethods, e.PaymentMethod):
+		return fail("employee.bad_payment_method", "payment method must be cheque, transfer or cash")
 	}
 	hire, err := time.Parse("2006-01-02", e.HireDate)
 	if err != nil {
@@ -180,6 +219,17 @@ func normalize(e *Employee) error {
 		term, err := time.Parse("2006-01-02", e.TerminationDate)
 		if err != nil || term.Before(hire) {
 			return fail("employee.bad_termination_date", "termination date must be YYYY-MM-DD and not before the hire date")
+		}
+	}
+	if e.BirthDate != "" {
+		birth, err := time.Parse("2006-01-02", e.BirthDate)
+		if err != nil || !birth.Before(hire) || birth.Year() < 1900 {
+			return fail("employee.bad_birth_date", "birth date must be YYYY-MM-DD and before the hire date")
+		}
+	}
+	if e.SINExpiry != "" {
+		if _, err := time.Parse("2006-01-02", e.SINExpiry); err != nil {
+			return fail("employee.bad_sin_expiry", "SIN expiry must be YYYY-MM-DD")
 		}
 	}
 	// Keep only the field that matters for the pay type, so a stale value
@@ -218,6 +268,76 @@ func isUnique(err error) bool {
 	return errors.As(err, &pe) && pe.Code == "23505"
 }
 
+// normalizeSIN strips spaces and dashes and checks the length, the first
+// digit (0 and 8 are never issued to people) and the Luhn check digit.
+func normalizeSIN(s string) (string, bool) {
+	s = strings.NewReplacer(" ", "", "-", "").Replace(s)
+	if len(s) != 9 || s[0] == '0' || s[0] == '8' {
+		return "", false
+	}
+	sum := 0
+	for i, c := range s {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+		n := int(c - '0')
+		if i%2 == 1 {
+			if n *= 2; n > 9 {
+				n -= 9
+			}
+		}
+		sum += n
+	}
+	return s, sum%10 == 0
+}
+
+func sinContext(tx platform.Tx, employeeID string) string {
+	return "payroll.employees.sin:" + string(tx.CompanyID()) + ":" + employeeID
+}
+
+// saveSIN encrypts and stores a normalized SIN.
+func (s *Service) saveSIN(ctx context.Context, tx platform.Tx, e *Employee, sin string) error {
+	if s.cipher == nil {
+		return fail("employee.sin_unavailable", "the server has no encryption key, so SINs cannot be saved")
+	}
+	sealed, err := s.cipher.Seal(sin, sinContext(tx, e.ID))
+	if err != nil {
+		return fmt.Errorf("payroll: encrypt sin: %w", err)
+	}
+	e.SINLast3 = sin[6:]
+	if _, err := tx.ExecContext(ctx, `UPDATE payroll.employees SET sin_enc = $3, sin_last3 = $4
+		WHERE company_id = $1 AND id = $2`, string(tx.CompanyID()), e.ID, sealed, e.SINLast3); err != nil {
+		return fmt.Errorf("payroll: save sin: %w", err)
+	}
+	return s.audit.Record(ctx, tx, audit.Entry{Action: "payroll.sin.save", Entity: "payroll.employees", EntityID: e.ID})
+}
+
+// RevealSIN returns an employee's full SIN and records who asked.
+func (s *Service) RevealSIN(ctx context.Context, tx platform.Tx, id string) (string, error) {
+	if _, err := s.GetEmployee(ctx, tx, id); err != nil {
+		return "", err
+	}
+	var sealed []byte
+	if err := tx.QueryRowContext(ctx, `SELECT sin_enc FROM payroll.employees
+		WHERE company_id = $1 AND id = $2`, string(tx.CompanyID()), id).Scan(&sealed); err != nil {
+		return "", fmt.Errorf("payroll: read sin: %w", err)
+	}
+	if len(sealed) == 0 {
+		return "", fail("employee.no_sin", "no SIN on file")
+	}
+	if s.cipher == nil {
+		return "", fail("employee.sin_unavailable", "the server has no encryption key, so the SIN cannot be read")
+	}
+	sin, err := s.cipher.Open(sealed, sinContext(tx, id))
+	if errors.Is(err, fieldcrypt.ErrWrongKey) {
+		return "", fail("employee.sin_wrong_key", "the SIN was saved with a different encryption key")
+	}
+	if err != nil {
+		return "", fmt.Errorf("payroll: decrypt sin: %w", err)
+	}
+	return sin, s.audit.Record(ctx, tx, audit.Entry{Action: "payroll.sin.reveal", Entity: "payroll.employees", EntityID: id})
+}
+
 // CreateEmployee adds an employee.
 func (s *Service) CreateEmployee(ctx context.Context, tx platform.Tx, in Employee) (Employee, error) {
 	if err := normalize(&in); err != nil {
@@ -227,20 +347,28 @@ func (s *Service) CreateEmployee(ctx context.Context, tx platform.Tx, in Employe
 		INSERT INTO payroll.employees (company_id, employee_no, first_name, last_name, email,
 			province, pay_frequency, pay_type, annual_salary, hourly_rate, default_hours,
 			federal_claim, provincial_claim, ontario_dependants, cpp_exempt, ei_exempt,
-			hire_date, termination_date, status, created_by)
+			hire_date, termination_date, status, created_by, birth_date, job_title, address_line,
+			city, address_region, postal_code, dental_code, payment_method, sin_expiry)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::date,
-			NULLIF($18,'')::date,$19,NULLIF($20,'')::uuid)
+			NULLIF($18,'')::date,$19,NULLIF($20,'')::uuid,NULLIF($21,'')::date,$22,$23,$24,$25,
+			$26,$27,$28,NULLIF($29,'')::date)
 		RETURNING `+employeeCols,
 		string(tx.CompanyID()), in.EmployeeNo, in.FirstName, in.LastName, in.Email,
 		in.Province, in.PayFrequency, in.PayType, in.AnnualSalary.String(), in.HourlyRate.String(),
 		in.DefaultHours.String(), nullDec(in.FederalClaim), nullDec(in.ProvincialClaim),
 		in.OntarioDependants, in.CPPExempt, in.EIExempt, in.HireDate, in.TerminationDate,
-		in.Status, string(tx.UserID())))
+		in.Status, string(tx.UserID()), in.BirthDate, in.JobTitle, in.AddressLine, in.City,
+		in.AddressRegion, in.PostalCode, in.DentalCode, in.PaymentMethod, in.SINExpiry))
 	if isUnique(err) {
 		return Employee{}, fail("employee.duplicate_number", "employee number %s is already used", in.EmployeeNo)
 	}
 	if err != nil {
 		return Employee{}, fmt.Errorf("payroll: create employee: %w", err)
+	}
+	if in.SIN != "" {
+		if err := s.saveSIN(ctx, tx, &e, in.SIN); err != nil {
+			return Employee{}, err
+		}
 	}
 	return e, nil
 }
@@ -259,14 +387,18 @@ func (s *Service) UpdateEmployee(ctx context.Context, tx platform.Tx, id string,
 			email = $6, province = $7, pay_frequency = $8, pay_type = $9, annual_salary = $10,
 			hourly_rate = $11, default_hours = $12, federal_claim = $13, provincial_claim = $14,
 			ontario_dependants = $15, cpp_exempt = $16, ei_exempt = $17, hire_date = $18::date,
-			termination_date = NULLIF($19,'')::date, status = $20, version = version + 1
+			termination_date = NULLIF($19,'')::date, status = $20,
+			birth_date = NULLIF($22,'')::date, job_title = $23, address_line = $24, city = $25,
+			address_region = $26, postal_code = $27, dental_code = $28, payment_method = $29,
+			sin_expiry = NULLIF($30,'')::date, version = version + 1
 		WHERE company_id = $1 AND id = $2 AND version = $21
 		RETURNING `+employeeCols,
 		string(tx.CompanyID()), id, in.EmployeeNo, in.FirstName, in.LastName, in.Email,
 		in.Province, in.PayFrequency, in.PayType, in.AnnualSalary.String(), in.HourlyRate.String(),
 		in.DefaultHours.String(), nullDec(in.FederalClaim), nullDec(in.ProvincialClaim),
 		in.OntarioDependants, in.CPPExempt, in.EIExempt, in.HireDate, in.TerminationDate,
-		in.Status, in.Version))
+		in.Status, in.Version, in.BirthDate, in.JobTitle, in.AddressLine, in.City,
+		in.AddressRegion, in.PostalCode, in.DentalCode, in.PaymentMethod, in.SINExpiry))
 	if isUnique(err) {
 		return Employee{}, fail("employee.duplicate_number", "employee number %s is already used", in.EmployeeNo)
 	}
@@ -281,6 +413,11 @@ func (s *Service) UpdateEmployee(ctx context.Context, tx platform.Tx, id string,
 	}
 	if err != nil {
 		return Employee{}, fmt.Errorf("payroll: update employee: %w", err)
+	}
+	if in.SIN != "" {
+		if err := s.saveSIN(ctx, tx, &e, in.SIN); err != nil {
+			return Employee{}, err
+		}
 	}
 	return e, nil
 }
