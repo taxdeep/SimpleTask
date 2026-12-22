@@ -244,7 +244,7 @@ export default function ApPage(_props: { userId?: string }) {
   return (
     <div className="page">
       <main className="content ledger-grid">
-        <section className="card entry-card">
+        <section className="card entry-card" data-create="bill">
           <div className="entry-head">
             <div className="fld">
               <span>{t('ap.billNo')}</span>
@@ -348,7 +348,7 @@ export default function ApPage(_props: { userId?: string }) {
           </div>
         </section>
 
-        <section className="card">
+        <section className="card" data-create="payment">
           <h2>{t('ap.registerPayment')}</h2>
           <div className="form-row">
             <label>{t('ap.paymentNo')}<input value={payNo} onChange={(e) => setPayNo(e.target.value)} placeholder="PAY-001" /></label>

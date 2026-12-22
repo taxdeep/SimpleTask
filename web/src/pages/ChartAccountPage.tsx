@@ -16,6 +16,7 @@ import { useCompanyCurrencies } from '../lib/currencies';
 import ListFilter, { useListFilter } from '../components/ListFilter';
 import { REPORT_GROUPS, type AccountRole, type ChartAccount, type ChartInput } from '../lib/types';
 import { confirm } from '../ui';
+import { useCreateIntent } from '../lib/createIntent';
 
 const emptyForm: ChartInput = {
   code: '', name: '', type: 'asset', currency: 'CAD', is_postable: true, report_group: '', parent_code: '',
@@ -91,6 +92,9 @@ export default function ChartAccountPage() {
     setForm({ ...emptyForm, currency: cur.base });
     setEditingCode('');
   }
+
+  // "＋ New › Add account": a blank form.
+  useCreateIntent(['account'], () => resetForm());
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -216,7 +220,7 @@ export default function ChartAccountPage() {
           <span className="muted">{accounts.length}</span>
         </div>
 
-        <section className="card">
+        <section className="card" data-create="account">
           <h3>{editingCode ? `${t('chart.edit')} · ${editingCode}` : t('chart.add')}</h3>
           <form onSubmit={handleSubmit} className="party-form">
             <div className="form-row">

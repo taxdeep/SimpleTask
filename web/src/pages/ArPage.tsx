@@ -239,7 +239,7 @@ export default function ArPage(_props: { userId?: string }) {
   return (
     <div className="page">
       <main className="content ledger-grid">
-        <section className="card entry-card">
+        <section className="card entry-card" data-create="invoice">
           <div className="entry-head">
             <div className="fld">
               <span>{t('inv.no')}</span>
@@ -343,7 +343,7 @@ export default function ArPage(_props: { userId?: string }) {
           </div>
         </section>
 
-        <section className="card">
+        <section className="card" data-create="receipt">
           <h2>{t('ar.registerReceipt')}</h2>
           <div className="form-row">
             <label>{t('ar.receiptNo')}<input value={rcptNo} onChange={(e) => setRcptNo(e.target.value)} placeholder="RCPT-001" /></label>

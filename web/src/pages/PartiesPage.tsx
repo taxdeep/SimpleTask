@@ -8,6 +8,7 @@ import {
   updateParty,
 } from '../lib/api';
 import { useLang } from '../lib/i18n';
+import { useCreateIntent } from '../lib/createIntent';
 import { rank } from '../lib/search';
 import { useCompanyCurrencies } from '../lib/currencies';
 import Combobox from '../components/Combobox';
@@ -69,6 +70,9 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
     setEditingId('');
   }
 
+  // "＋ New › Add customer / supplier": a blank form.
+  useCreateIntent(['party'], () => resetForm());
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
@@ -125,7 +129,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
           <span className="muted">{parties.length}</span>
         </div>
 
-        <section className="card">
+        <section className="card" data-create="party">
           <h3>{editingId ? t('party.edit') : t('party.add')}</h3>
           <form onSubmit={handleSubmit} className="party-form">
             <div className="form-row">

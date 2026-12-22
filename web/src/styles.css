@@ -729,3 +729,16 @@ button.link.stmt-drill:hover { color: var(--accent, #2563eb); text-decoration: u
   table.stmt tr { break-inside: avoid; }
   .stmt-drill { text-decoration: none !important; }
 }
+
+/* ── "＋ New" menu (v0.17.1) ───────────────────────────────────────────── */
+.create-menu { position: relative; }
+.create-button { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 12px 0 8px; border-radius: 6px; border: 1px solid var(--accent, #2563eb); background: var(--accent, #2563eb); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.create-button:hover, .create-button.open { filter: brightness(0.92); }
+.create-panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; display: grid; grid-template-columns: repeat(4, minmax(150px, auto)); gap: 4px 28px; padding: 18px 22px; background: #fff; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.15); }
+.create-col { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+.create-col-head { font-weight: 700; font-size: 13px; margin-bottom: 8px; color: var(--text, #111827); }
+.create-item { display: block; padding: 6px 8px; margin: 0 -8px; border-radius: 6px; font-size: 13px; color: var(--text, #111827); text-decoration: none; white-space: nowrap; }
+.create-item:hover, .create-item:focus { background: #eef4ff; color: var(--accent, #2563eb); outline: none; }
+@media (max-width: 900px) { .create-panel { grid-template-columns: repeat(2, minmax(150px, auto)); } }
+@keyframes create-flash { from { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.45); } to { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0); } }
+.create-flash { animation: create-flash 1.6s ease-out; }

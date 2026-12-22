@@ -65,7 +65,9 @@ function CompanyRoute({
     if (!company) return;
     try {
       const updated = await setCompanyLanguage(company.ID, l);
-      setCompany(updated);
+      // The language endpoint returns the company without the caller's role;
+      // keep it, or role-gated UI (payroll, "＋ New") would disappear.
+      setCompany({ ...updated, Role: updated.Role || company.Role });
     } catch {
       // Keep the local switch even if the backend write fails (still usable).
     }

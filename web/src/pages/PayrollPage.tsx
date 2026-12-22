@@ -23,6 +23,7 @@ import { fmtUnits, toUnits } from '../lib/money';
 import type { Employee, PayLine, PayRun, PayrollSettings, YTDOpening } from '../lib/types';
 import { confirm } from '../ui';
 import { useUrlTab } from '../lib/urlTab';
+import { useCreateIntent } from '../lib/createIntent';
 
 const PROVINCES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'SK', 'YT'];
 const FREQUENCIES = [52, 26, 24, 12];
@@ -133,7 +134,7 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
 
   return (
     <>
-      <section className="card">
+      <section className="card" data-create="pay_run">
         <h2>{t('payroll.newRun')}</h2>
         <form onSubmit={handleCreate}>
           <div className="form-row">
@@ -409,6 +410,8 @@ function EmployeesTab({ companyID, say }: { companyID: string; say: Say }) {
   const { t } = useLang();
   const [list, setList] = useState<Employee[]>([]);
   const [form, setForm] = useState<Partial<Employee>>(blankEmployee);
+  // "＋ New › Add employee": a blank form.
+  useCreateIntent(['employee'], () => setForm(blankEmployee()));
   const [busy, setBusy] = useState(false);
 
   async function refresh() {
@@ -460,7 +463,7 @@ function EmployeesTab({ companyID, say }: { companyID: string; say: Say }) {
 
   return (
     <>
-      <section className="card">
+      <section className="card" data-create="employee">
         <div className="list-head">
           <h2>{form.id ? t('payroll.editEmployee') : t('payroll.newEmployee')}</h2>
           {form.id && <button className="ghost" type="button" onClick={() => setForm(blankEmployee())}>+ {t('payroll.newEmployee')}</button>}

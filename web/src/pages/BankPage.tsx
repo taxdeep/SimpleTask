@@ -25,6 +25,8 @@ import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { TaxCode } from '../lib/api';
 import { confirm } from '../ui';
+import { useCreateIntent } from '../lib/createIntent';
+import { lastBankKey } from '../components/CreateMenu';
 
 /** One editable bank transaction line (Excel-style batch entry). */
 interface DraftTx {
@@ -164,6 +166,21 @@ export default function BankPage() {
   useEffect(() => {
     if (wantedId) setSelectedId(wantedId);
   }, [wantedId]);
+
+  // The "＋ New" menu prefers the account last opened here.
+  useEffect(() => {
+    if (selectedId) localStorage.setItem(lastBankKey(companyID), selectedId);
+  }, [companyID, selectedId]);
+
+  // "＋ New" menu: open the asked-for form.
+  useCreateIntent(['bank_account', 'bank_tx', 'split', 'deposit'], (n) => {
+    if (n === 'bank_account') setShowNew(true);
+    else if (n === 'deposit') setTab('deposit');
+    else {
+      setTab('add');
+      setAddMode(n === 'split' ? 'split' : 'batch');
+    }
+  });
 
   async function loadUndeposited() {
     try {
@@ -501,7 +518,7 @@ export default function BankPage() {
             </div>
 
             {showNew && (
-              <form onSubmit={handleCreateAccount} className="bank-new">
+              <form onSubmit={handleCreateAccount} className="bank-new" data-create="bank_account">
                 <label>
                   {t('card.kind')}
                   <select value={accKind} onChange={(e) => setAccKind(e.target.value as 'bank' | 'credit_card')}>
@@ -668,7 +685,7 @@ export default function BankPage() {
               </div>
 
               {tab === 'deposit' && selected.is_active && !card ? (
-                <form onSubmit={handleDeposit}>
+                <form onSubmit={handleDeposit} data-create="deposit">
                   <p className="muted small">{t('deposit.hint')}</p>
                   <div className="bank-register-wrap">
                     <table className="report bank-register">
@@ -737,7 +754,7 @@ export default function BankPage() {
                   <button type="button" className={`pill ${addMode === 'split' ? 'active' : ''}`} onClick={() => setAddMode('split')}>{t('bank.modeSplit')}</button>
                 </div>
                 {addMode === 'split' ? (
-                <form onSubmit={handlePostSplit}>
+                <form onSubmit={handlePostSplit} data-create="split">
                   <div className="form-row">
                     <label>
                       {t('bank.date')}
@@ -802,7 +819,7 @@ export default function BankPage() {
                   </div>
                 </form>
                 ) : (
-                <form onSubmit={handlePostTx}>
+                <form onSubmit={handlePostTx} data-create="bank_tx">
                   <LineGrid
                     rows={txLines}
                     keyOf={(l) => String(l.id)}

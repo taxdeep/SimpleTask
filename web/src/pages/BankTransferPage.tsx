@@ -54,6 +54,22 @@ export default function BankTransferPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
 
+  // A new ?to= / ?from= while the page is open (e.g. the "＋ New" menu's
+  // "Pay down credit card"): take it, and the paying account for a card.
+  const qTo = params.get('to') ?? '';
+  const qFrom = params.get('from') ?? '';
+  useEffect(() => {
+    if (qFrom) setFrom(qFrom);
+    if (!qTo) return;
+    setTo(qTo);
+    const card = accounts.find((a) => a.id === qTo);
+    if (card && !qFrom) {
+      const bank = accounts.find((a) => a.is_active && a.kind !== 'credit_card' && a.currency === card.currency);
+      if (bank) setFrom(bank.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qTo, qFrom]);
+
   const active = accounts.filter((a) => a.is_active);
   const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const fromAcc = byId.get(from);

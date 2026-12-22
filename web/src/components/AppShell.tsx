@@ -4,6 +4,8 @@ import { useLang } from '../lib/i18n';
 import { logout } from '../lib/api';
 import type { Company } from '../lib/types';
 import GlobalSearch from './GlobalSearch';
+import CreateMenu from './CreateMenu';
+import { useCreateFocus } from '../lib/createIntent';
 import {
   BarChart3, Banknote, BookOpen, Building2, ChevronDown, ChevronRight, FileText, Landmark,
   LayoutDashboard, Library, Receipt, Settings, type LucideIcon,
@@ -33,6 +35,10 @@ export default function AppShell({
   const { companyID } = useParams();
 
   const base = companyID ? `/c/${companyID}` : '';
+  // "＋ New" for members who may enter transactions (not viewers); it opens
+  // pages with ?new=<form>, which this brings into view.
+  useCreateFocus();
+  const canCreate = !!companyID && !!company?.Role && company.Role !== 'viewer';
   // Payroll is confidential: the server only serves it to admins and up.
   const seesPayroll = ['owner', 'admin', 'sysadmin'].includes(company?.Role ?? '');
 
@@ -179,6 +185,7 @@ export default function AppShell({
       <div className="shell-main">
         <header className="shell-toolbar">
           <div className="shell-brand">{company?.Name || t('nav.companies')}</div>
+          {canCreate && <CreateMenu companyID={companyID!} role={company?.Role ?? ''} />}
           <div className="shell-search">
             <GlobalSearch
               companyID={companyID}

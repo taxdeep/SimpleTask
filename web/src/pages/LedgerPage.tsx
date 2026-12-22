@@ -239,7 +239,7 @@ export default function LedgerPage(_props: { userId?: string }) {
   return (
     <div className="page">
       <main className="content ledger-grid">
-        <section className="card entry-card">
+        <section className="card entry-card" data-create="journal">
           <div className="entry-head">
             <div className="fld">
               <span>{t('ledger.date')}</span>
