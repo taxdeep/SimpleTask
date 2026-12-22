@@ -95,6 +95,8 @@ type YTD struct {
 	// Earnings is by earning type. Amounts paid before payroll ran here are
 	// only in the totals above, not broken down.
 	Earnings map[string]decimal.Decimal `json:"earnings"`
+	// Deductions is by deduction type, likewise.
+	Deductions map[string]decimal.Decimal `json:"deductions"`
 }
 
 // PayStub is one employee's statement for a run.
@@ -154,7 +156,7 @@ func (s *Service) PayStubs(ctx context.Context, tx platform.Tx, runID string) (P
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		y := YTD{Earnings: map[string]decimal.Decimal{}}
+		y := YTD{Earnings: map[string]decimal.Decimal{}, Deductions: map[string]decimal.Decimal{}}
 		if err := rows.Scan(&id, &y.Gross, &y.CPP, &y.CPP2, &y.EI, &y.FederalTax, &y.ProvincialTax); err != nil {
 			return PayStubs{}, err
 		}
@@ -163,26 +165,34 @@ func (s *Service) PayStubs(ctx context.Context, tx platform.Tx, runID string) (P
 	if err := rows.Err(); err != nil {
 		return PayStubs{}, err
 	}
-	byType, err := tx.QueryContext(ctx, `
-		SELECT l.employee_id::text, x.type, SUM(x.amount)
-		FROM payroll.run_earnings x JOIN payroll.run_lines l ON l.id = x.line_id`+upTo+`
-		GROUP BY l.employee_id, x.type`, cid, runID)
-	if err != nil {
-		return PayStubs{}, fmt.Errorf("payroll: stub earnings: %w", err)
-	}
-	defer byType.Close()
-	for byType.Next() {
-		var id, typ string
-		var amt decimal.Decimal
-		if err := byType.Scan(&id, &typ, &amt); err != nil {
+	for _, q := range []struct {
+		table string
+		into  func(*YTD) map[string]decimal.Decimal
+	}{
+		{"payroll.run_earnings", func(y *YTD) map[string]decimal.Decimal { return y.Earnings }},
+		{"payroll.run_deductions", func(y *YTD) map[string]decimal.Decimal { return y.Deductions }},
+	} {
+		byType, err := tx.QueryContext(ctx, `
+			SELECT l.employee_id::text, x.type, SUM(x.amount)
+			FROM `+q.table+` x JOIN payroll.run_lines l ON l.id = x.line_id`+upTo+`
+			GROUP BY l.employee_id, x.type`, cid, runID)
+		if err != nil {
+			return PayStubs{}, fmt.Errorf("payroll: stub details: %w", err)
+		}
+		defer byType.Close()
+		for byType.Next() {
+			var id, typ string
+			var amt decimal.Decimal
+			if err := byType.Scan(&id, &typ, &amt); err != nil {
+				return PayStubs{}, err
+			}
+			if y := ytds[id]; y != nil {
+				q.into(y)[typ] = amt
+			}
+		}
+		if err := byType.Err(); err != nil {
 			return PayStubs{}, err
 		}
-		if y := ytds[id]; y != nil {
-			y.Earnings[typ] = amt
-		}
-	}
-	if err := byType.Err(); err != nil {
-		return PayStubs{}, err
 	}
 
 	for _, l := range r.Lines {

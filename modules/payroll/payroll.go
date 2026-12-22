@@ -55,6 +55,10 @@ func (payrollModule) Register(reg engineapi.Registrar) error {
 			{Column: "net_pay_payable_account", Label: "Payroll settings: net pay payable"},
 			{Column: "tips_payable_account", Label: "Payroll settings: tips payable"},
 			{Column: "reimbursement_account", Label: "Payroll settings: reimbursements"},
+			{Column: "vacation_payable_account", Label: "Payroll settings: vacation pay payable"},
+			{Column: "vacation_expense_account", Label: "Payroll settings: vacation pay expense"},
+			{Column: "deductions_payable_account", Label: "Payroll settings: deductions payable"},
+			{Column: "advances_account", Label: "Payroll settings: employee advances"},
 		})
 	})
 	return nil
@@ -90,6 +94,10 @@ func fail(code, format string, args ...any) error {
 
 // Settings is the company's GL account mapping for payroll postings.
 type Settings struct {
+	VacationPayableAccount   string   `json:"vacation_payable_account"`
+	VacationExpenseAccount   string   `json:"vacation_expense_account"`
+	DeductionsPayableAccount string   `json:"deductions_payable_account"`
+	AdvancesAccount          string   `json:"advances_account"`
 	WagesExpenseAccount      string   `json:"wages_expense_account"`
 	EmployerExpenseAccount   string   `json:"employer_expense_account"`
 	RemittancePayableAccount string   `json:"remittance_payable_account"`
@@ -100,6 +108,8 @@ type Settings struct {
 	Editions                 []string `json:"editions"` // CRA T4127 editions shipped
 	// EarningTypes is the catalogue of earnings a pay line can hold.
 	EarningTypes []EarningType `json:"earning_types"`
+	// DeductionTypes is the catalogue of deductions other than CPP, EI and tax.
+	DeductionTypes []DeductionType `json:"deduction_types"`
 	// SINReady is false when the server has no encryption key for SINs.
 	SINReady bool `json:"sin_ready"`
 }
@@ -107,12 +117,16 @@ type Settings struct {
 // defaultAccounts are created on first use, so a new company can run payroll
 // without touching the chart first. Existing codes are left alone.
 var defaultAccounts = []struct{ code, name, typ string }{
+	{"1250", "Employee Advances", "asset"},
 	{"2300", "Payroll Remittances Payable", "liability"},
 	{"2310", "Net Pay Payable", "liability"},
 	{"2320", "Tips Payable", "liability"},
+	{"2330", "Vacation Pay Payable", "liability"},
+	{"2340", "Employee Deductions Payable", "liability"},
 	{"6100", "Wages and Salaries", "expense"},
 	{"6110", "Employer Payroll Contributions", "expense"},
 	{"6120", "Employee Expense Reimbursements", "expense"},
+	{"6130", "Vacation Pay Expense", "expense"},
 }
 
 // ensureSetup creates the settings row and the default GL accounts if they do
@@ -149,16 +163,19 @@ func (s *Service) GetSettings(ctx context.Context, tx platform.Tx) (Settings, er
 	err := tx.QueryRowContext(ctx, `
 		SELECT wages_expense_account, employer_expense_account,
 		       remittance_payable_account, net_pay_payable_account,
-		       tips_payable_account, reimbursement_account, version
+		       tips_payable_account, reimbursement_account, vacation_payable_account,
+		       vacation_expense_account, deductions_payable_account, advances_account, version
 		FROM payroll.settings WHERE company_id = $1`, string(tx.CompanyID())).
 		Scan(&st.WagesExpenseAccount, &st.EmployerExpenseAccount,
 			&st.RemittancePayableAccount, &st.NetPayPayableAccount,
-			&st.TipsPayableAccount, &st.ReimbursementAccount, &st.Version)
+			&st.TipsPayableAccount, &st.ReimbursementAccount, &st.VacationPayableAccount,
+			&st.VacationExpenseAccount, &st.DeductionsPayableAccount, &st.AdvancesAccount, &st.Version)
 	if err != nil {
 		return Settings{}, fmt.Errorf("payroll: read settings: %w", err)
 	}
 	st.Editions = calc.Editions()
 	st.EarningTypes = EarningTypes
+	st.DeductionTypes = DeductionTypes
 	st.SINReady = s.cipher != nil
 	return st, nil
 }
@@ -169,13 +186,13 @@ func (s *Service) UpdateSettings(ctx context.Context, tx platform.Tx, in Setting
 	if err := s.ensureSetup(ctx, tx); err != nil {
 		return Settings{}, err
 	}
-	in.WagesExpenseAccount = strings.TrimSpace(in.WagesExpenseAccount)
-	in.EmployerExpenseAccount = strings.TrimSpace(in.EmployerExpenseAccount)
-	in.RemittancePayableAccount = strings.TrimSpace(in.RemittancePayableAccount)
-	in.NetPayPayableAccount = strings.TrimSpace(in.NetPayPayableAccount)
-	in.TipsPayableAccount = strings.TrimSpace(in.TipsPayableAccount)
-	in.ReimbursementAccount = strings.TrimSpace(in.ReimbursementAccount)
-	if err := validateMapping(ctx, tx, in, true, true); err != nil {
+	for _, code := range []*string{&in.WagesExpenseAccount, &in.EmployerExpenseAccount,
+		&in.RemittancePayableAccount, &in.NetPayPayableAccount, &in.TipsPayableAccount,
+		&in.ReimbursementAccount, &in.VacationPayableAccount, &in.VacationExpenseAccount,
+		&in.DeductionsPayableAccount, &in.AdvancesAccount} {
+		*code = strings.TrimSpace(*code)
+	}
+	if err := validateMapping(ctx, tx, in, uses{true, true, true, true, true}); err != nil {
 		return Settings{}, err
 	}
 	res, err := tx.ExecContext(ctx, `
@@ -183,11 +200,14 @@ func (s *Service) UpdateSettings(ctx context.Context, tx platform.Tx, in Setting
 		SET wages_expense_account = $2, employer_expense_account = $3,
 		    remittance_payable_account = $4, net_pay_payable_account = $5,
 		    tips_payable_account = $7, reimbursement_account = $8,
+		    vacation_payable_account = $9, vacation_expense_account = $10,
+		    deductions_payable_account = $11, advances_account = $12,
 		    updated_at = now(), version = version + 1
 		WHERE company_id = $1 AND version = $6`,
 		string(tx.CompanyID()), in.WagesExpenseAccount, in.EmployerExpenseAccount,
 		in.RemittancePayableAccount, in.NetPayPayableAccount, in.Version,
-		in.TipsPayableAccount, in.ReimbursementAccount)
+		in.TipsPayableAccount, in.ReimbursementAccount, in.VacationPayableAccount,
+		in.VacationExpenseAccount, in.DeductionsPayableAccount, in.AdvancesAccount)
 	if err != nil {
 		return Settings{}, fmt.Errorf("payroll: update settings: %w", err)
 	}
@@ -197,11 +217,14 @@ func (s *Service) UpdateSettings(ctx context.Context, tx platform.Tx, in Setting
 	return s.GetSettings(ctx, tx)
 }
 
+// uses says which of the optional accounts a posting needs.
+type uses struct{ tips, reimbursements, vacation, deductions, advances bool }
+
 // validateMapping checks every mapped account is an active, postable,
 // non-control account of the right type. A control account would refuse the
-// posting (or, for the payables, the bank payment that clears them). The tips
-// and reimbursement accounts matter only to a run that uses them.
-func validateMapping(ctx context.Context, tx platform.Tx, st Settings, tips, reimbursements bool) error {
+// posting (or, for the payables, the bank payment that clears them). The
+// accounts in uses matter only to a run that posts to them.
+func validateMapping(ctx context.Context, tx platform.Tx, st Settings, u uses) error {
 	type check struct {
 		code  string
 		want  glapi.AccountType
@@ -213,11 +236,21 @@ func validateMapping(ctx context.Context, tx platform.Tx, st Settings, tips, rei
 		{st.RemittancePayableAccount, glapi.AccountLiability, "remittances payable"},
 		{st.NetPayPayableAccount, glapi.AccountLiability, "net pay payable"},
 	}
-	if tips {
+	if u.tips {
 		checks = append(checks, check{st.TipsPayableAccount, glapi.AccountLiability, "tips payable"})
 	}
-	if reimbursements {
+	if u.reimbursements {
 		checks = append(checks, check{st.ReimbursementAccount, glapi.AccountExpense, "reimbursements"})
+	}
+	if u.vacation {
+		checks = append(checks, check{st.VacationPayableAccount, glapi.AccountLiability, "vacation pay payable"},
+			check{st.VacationExpenseAccount, glapi.AccountExpense, "vacation pay expense"})
+	}
+	if u.deductions {
+		checks = append(checks, check{st.DeductionsPayableAccount, glapi.AccountLiability, "deductions payable"})
+	}
+	if u.advances {
+		checks = append(checks, check{st.AdvancesAccount, glapi.AccountAsset, "employee advances"})
 	}
 	for _, c := range checks {
 		if c.code == "" {

@@ -56,6 +56,12 @@ function Stub({ d, s }: { d: Stubs; s: PayStub }) {
     ['payroll.fedTax', l.federal_tax, s.ytd.federal_tax],
     ['payroll.provTax', l.provincial_tax, s.ytd.provincial_tax],
   ];
+  const statutory = deductions.length;
+  // One row per type, whether taken from this pay or earlier in the year.
+  for (const code of new Set([...(l.deductions ?? []).map((x) => x.type), ...Object.keys(s.ytd.deductions)])) {
+    const cur = (l.deductions ?? []).filter((x) => x.type === code).reduce((a, x) => a + Number(x.amount), 0).toFixed(2);
+    deductions.push([`payroll.dt.${code}` as TKey, cur, s.ytd.deductions[code] ?? '0']);
+  }
   const total = (i: 1 | 2) => fmtUnits(deductions.reduce((a, x) => a + toUnits(x[i]), 0n));
   // A type that appears twice shows its year-to-date once.
   const seen = new Set<string>();
@@ -97,7 +103,7 @@ function Stub({ d, s }: { d: Stubs; s: PayStub }) {
                 <tr key={i}>
                   <td>{t(`payroll.et.${e.type}` as TKey)}{e.memo && <span className="muted small"> {e.memo}</span>}</td>
                   <td className="num">{toUnits(e.hours) > 0n ? Number(e.hours) : ''}</td>
-                  <td className="num">{toUnits(e.rate) > 0n ? fmt(e.rate) : ''}</td>
+                  <td className="num">{toUnits(e.rate) > 0n ? Number(e.rate).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) : ''}</td>
                   <td className="num">{fmt(e.amount)}</td>
                   <td className="num">{first ? fmt(s.ytd.earnings[e.type]) : ''}</td>
                 </tr>
@@ -111,13 +117,18 @@ function Stub({ d, s }: { d: Stubs; s: PayStub }) {
             <th>{t('payroll.deductions')}</th><th className="num">{t('payroll.amount')}</th><th className="num">{t('payroll.ytd')}</th>
           </tr></thead>
           <tbody>
-            {deductions.filter((x) => toUnits(x[1]) + toUnits(x[2]) > 0n || x[0] !== 'payroll.cpp2').map(([k, cur, ytd]) => (
+            {deductions.filter((x, i) => toUnits(x[1]) + toUnits(x[2]) > 0n || (i < statutory && x[0] !== 'payroll.cpp2')).map(([k, cur, ytd]) => (
               <tr key={k}><td>{t(k)}</td><td className="num">{fmt(cur)}</td><td className="num">{fmt(ytd)}</td></tr>
             ))}
             <tr className="report-total"><td>{t('payroll.total')}</td><td className="num">{total(1)}</td><td className="num">{total(2)}</td></tr>
           </tbody>
         </table>
       </div>
+      {(l.vacation_method === 'accrue' || toUnits(l.vacation_used) > 0n) && (
+        <p className="small muted">
+          {t('payroll.vacEarned')} {fmt(l.vacation_accrued)} · {t('payroll.vacUsed')} {fmt(l.vacation_used)} · {t('payroll.vacBalance')} <b>{fmt(l.vacation_balance)}</b>
+        </p>
+      )}
       <p className="stub-sum">
         {t('payroll.gross')} {fmt(l.gross)}
         {' − '}{t('payroll.deductions')} {total(1)}

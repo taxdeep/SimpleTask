@@ -853,6 +853,7 @@ tr.grid-row:hover .je-row-actions, tr.grid-row:focus-within .je-row-actions { op
 .pr-steps .active button { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
 .pr-steps .active i { background: var(--accent); color: #fff; }
 .pr-tools { display: flex; align-items: center; gap: 10px 24px; flex-wrap: wrap; margin-bottom: 10px; }
+.pr-tools input[type=search] { width: 220px; }
 .pr-tools > span { display: inline-flex; align-items: center; gap: 6px; }
 .pr-scroll { overflow-x: auto; }
 .pr-entry { min-width: 900px; }
@@ -867,6 +868,19 @@ tr.grid-row:hover .je-row-actions, tr.grid-row:focus-within .je-row-actions { op
 .pr-row-actions { white-space: nowrap; }
 .pr-row-actions button { padding: 4px 6px; line-height: 0; }
 .pr-row-actions button.danger { line-height: normal; font-size: 12px; }
+.pr-views { display: inline-flex; gap: 2px; margin-bottom: 12px; padding: 3px; border-radius: 8px; background: var(--border); }
+.pr-views button { border: 0; border-radius: 6px; background: none; color: var(--muted); padding: 5px 14px; }
+.pr-views button.active { background: #fff; color: var(--text); font-weight: 600; }
+.pr-days th, .pr-days td { padding: 3px 4px; white-space: nowrap; }
+.pr-days th:first-child, .pr-days td:first-child { position: sticky; left: 0; z-index: 1; background: #fff; }
+.pr-days input { width: 46px; padding: 4px; }
+.pr-days input.bad { border-color: var(--danger); color: var(--danger); }
+.pr-days .weekend { background: #f8fafc; }
+.pr-days .week-start { border-left: 1px solid var(--border); }
+.pr-recurring { margin-bottom: 8px; }
+.pr-recurring table { margin-bottom: 8px; }
+.pr-recurring input.num { display: inline-block; }
+.pr-recurring .act { display: inline-flex; align-items: center; gap: 4px; }
 .pr-pay { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
 @media (max-width: 900px) { .pr-pay { grid-template-columns: 1fr; } }
 .pr-facts { margin: 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; }

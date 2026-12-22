@@ -7,7 +7,7 @@ import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
 import { FREQUENCIES, nextPeriod } from '../lib/payroll';
-import type { EarningType, PayRun, PayrollSettings } from '../lib/types';
+import type { DeductionType, EarningType, PayRun, PayrollSettings } from '../lib/types';
 import { useUrlTab } from '../lib/urlTab';
 
 const fmt = (s: string | undefined) => fmtUnits(toUnits(s));
@@ -73,6 +73,7 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
   const runID = params.get('run') ?? '';
   const [runs, setRuns] = useState<PayRun[]>([]);
   const [types, setTypes] = useState<EarningType[]>([]);
+  const [deductionTypes, setDeductionTypes] = useState<DeductionType[]>([]);
   const [busy, setBusy] = useState(false);
 
   const [type, setType] = useState<PayRun['run_type']>('regular');
@@ -99,7 +100,7 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
   }
   useEffect(() => {
     refresh(true);
-    getPayrollSettings(companyID).then((s) => setTypes(s.earning_types)).catch(say.error);
+    getPayrollSettings(companyID).then((s) => { setTypes(s.earning_types); setDeductionTypes(s.deduction_types); }).catch(say.error);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
 
@@ -132,7 +133,7 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
   if (runID) {
     return types.length > 0 ? (
       <RunWizard
-        key={runID} companyID={companyID} runID={runID} runs={runs} types={types}
+        key={runID} companyID={companyID} runID={runID} runs={runs} types={types} deductionTypes={deductionTypes}
         step={(params.get('step') ?? '') as Step | ''} setStep={(s) => show(runID, s, true)}
         onClose={() => show('', '')} onChanged={() => refresh()} onError={say.error} clearMsgs={() => say.ok('')}
       />
@@ -238,6 +239,10 @@ function SettingsTab({ companyID, say }: { companyID: string; say: Say }) {
     { key: 'net_pay_payable_account', label: 'payroll.netAcct' },
     { key: 'tips_payable_account', label: 'payroll.tipsAcct' },
     { key: 'reimbursement_account', label: 'payroll.reimbAcct' },
+    { key: 'vacation_expense_account', label: 'payroll.vacExpAcct' },
+    { key: 'vacation_payable_account', label: 'payroll.vacPayAcct' },
+    { key: 'deductions_payable_account', label: 'payroll.dedAcct' },
+    { key: 'advances_account', label: 'payroll.advAcct' },
   ];
 
   async function save(e: FormEvent) {

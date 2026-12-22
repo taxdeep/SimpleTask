@@ -109,6 +109,24 @@ func (s *Server) Register(r chi.Router) {
 			}
 			return s.svc.SetEarnings(q.Context(), tx, chi.URLParam(q, "id"), in.Lines)
 		}))
+		r.Put("/runs/{id}/deductions", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in struct {
+				Lines []LineDeductions `json:"lines"`
+			}
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.SetDeductions(q.Context(), tx, chi.URLParam(q, "id"), in.Lines)
+		}))
+		r.Put("/runs/{id}/days", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			var in struct {
+				Lines []LineDays `json:"lines"`
+			}
+			if err := decode(q, &in); err != nil {
+				return nil, err
+			}
+			return s.svc.SetDays(q.Context(), tx, chi.URLParam(q, "id"), in.Lines)
+		}))
 		r.Put("/runs/{id}/payments", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
 			var in struct {
 				Payments []Payment `json:"payments"`

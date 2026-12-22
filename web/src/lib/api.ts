@@ -27,6 +27,7 @@ import type {
   PartyInput,
   PeriodInfo,
   PostedEntry,
+  Deduction,
   Earning,
   Employee,
   PaymentMethod,
@@ -277,12 +278,17 @@ const PAYROLL_ERRORS: Record<string, [string, string]> = {
   'run.currency': ['工资以 CAD 过账，本账套本位币不是 CAD', 'Payroll posts in CAD; the company base currency is not CAD'],
   'run.frequency_mismatch': ['该员工的发薪频率与本工资单不同', 'The employee is on a different pay frequency'],
   'run.duplicate_employee': ['该员工已在本工资单中', 'The employee is already in this pay run'],
-  'run.negative_net': ['扣款超过本次可发金额（已发小费只扣税，不再发放）', 'Deductions exceed the pay left to pay out (tips already paid only bring deductions)'],
+  'run.negative_net': ['扣款超过本次可发金额，请减少其他扣款（已发小费只扣税，不再发放）', 'Deductions exceed the pay left to pay out; lower the other deductions (tips already paid only bring deductions)'],
   'run.not_found': ['找不到这张工资单，可能已被删除', 'Pay run not found; it may have been deleted'],
   'run.not_finalized': ['工资单定稿后才能查看工资条', 'Pay stubs are available once the pay run is finalized'],
   'earning.bad_hours': ['工时须为非负数，最多 5 位小数', 'Hours must be non-negative, at most five decimals'],
   'earning.bad_rate': ['费率须为非负数，最多 4 位小数', 'The rate must be non-negative, at most four decimals'],
   'earning.bad_amount': ['金额须为非负数，最多 2 位小数', 'Amounts must be non-negative, at most two decimals'],
+  'deduction.bad_amount': ['扣款金额须为非负数，最多 2 位小数', 'Deduction amounts must be non-negative, at most two decimals'],
+  'deduction.amount_or_percent': ['每条固定扣款请填金额或百分比，二选一', 'Give each recurring deduction an amount or a percentage, not both'],
+  'day.bad_hours': ['每天工时须在 0 到 24 之间，最多 2 位小数', 'Hours in a day are 0 to 24, at most two decimals'],
+  'day.not_hourly': ['只有时薪制员工可以按日录入工时', 'Only hourly employees can have hours by day'],
+  'employee.bad_vacation_rate': ['请填写假期工资比例（如 4 或 6）', 'Enter the vacation pay percentage (e.g. 4 or 6)'],
   'payment.duplicate_cheque': ['本工资单里有重复的支票号', 'A cheque number is used twice in this pay run'],
   'employee.bad_sin': ['SIN 不正确，请核对数字', 'The SIN is not valid; check the digits'],
   'employee.sin_unavailable': ['服务器未配置加密密钥，暂时不能保存或查看 SIN', 'The server has no encryption key, so SINs cannot be saved or shown'],
@@ -290,7 +296,7 @@ const PAYROLL_ERRORS: Record<string, [string, string]> = {
   'employee.bad_birth_date': ['出生日期不正确（须早于入职日期）', 'Invalid birth date (must be before the hire date)'],
   'run.calc_failed': ['计算失败', 'Calculation failed'],
   'ytd.locked': ['该年度已有定稿工资单，期初累计不能再修改', 'A pay run of that year is finalized; the opening YTD is locked'],
-  'settings.bad_account': ['科目须为可过账、启用、非控制科目，且类型正确（费用/负债）', 'Accounts must be active, postable, non-control, of the right type'],
+  'settings.bad_account': ['科目须为可过账、启用、非控制科目，且类型正确', 'Accounts must be active, postable, non-control, of the right type'],
   'settings.account_not_found': ['科目不存在', 'Account not found'],
   'settings.version_conflict': ['设置已被他人修改，请刷新后重试', 'Settings were changed by someone else; reload'],
 };
@@ -1496,6 +1502,24 @@ export async function setPayEarnings(
   lines: { line_id: string; earnings: Earning[] }[],
 ): Promise<PayRun> {
   return request(`${pr(companyID)}/runs/${id}/earnings`, json('PUT', { lines }));
+}
+
+/** Replace the hours by day of the given lines; no days goes back to one total. */
+export async function setPayDays(
+  companyID: string,
+  id: string,
+  lines: { line_id: string; days: { date: string; hours: string }[] }[],
+): Promise<PayRun> {
+  return request(`${pr(companyID)}/runs/${id}/days`, json('PUT', { lines }));
+}
+
+/** Replace the other deductions of the given lines, or reset them to the employee's recurring ones. */
+export async function setPayDeductions(
+  companyID: string,
+  id: string,
+  lines: { line_id: string; reset?: boolean; deductions?: Deduction[] }[],
+): Promise<PayRun> {
+  return request(`${pr(companyID)}/runs/${id}/deductions`, json('PUT', { lines }));
 }
 
 export async function setPayments(

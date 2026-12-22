@@ -591,10 +591,15 @@ export interface PayrollSettings {
   net_pay_payable_account: string;
   tips_payable_account: string;
   reimbursement_account: string;
+  vacation_payable_account: string;
+  vacation_expense_account: string;
+  deductions_payable_account: string;
+  advances_account: string;
   version: number;
   /** CRA T4127 editions the calculator ships. */
   editions: string[];
   earning_types: EarningType[];
+  deduction_types: DeductionType[];
   /** False when the server has no key to encrypt SINs with. */
   sin_ready: boolean;
 }
@@ -607,6 +612,40 @@ export interface EarningType {
   tax: 'periodic' | 'bonus' | 'none';
   post: 'wages' | 'tips' | 'reimbursement';
   already_paid: boolean;
+  /** Vacation pay is a percentage of these. */
+  vacationable: boolean;
+}
+
+/** A deduction other than CPP, EI and income tax. */
+export interface DeductionType {
+  code: string;
+  /** Lowers the income that tax is withheld on. */
+  pre_tax: boolean;
+  /** Repays an advance; the others are owed to someone else. */
+  advance: boolean;
+}
+
+export interface RecurringDeduction {
+  id?: string;
+  type: string;
+  /** Either an amount or a percentage of pay without tips; the other is 0. */
+  amount: string;
+  percent: string;
+  /** Stops once this much was taken; 0 = no end. */
+  limit_total: string;
+  memo: string;
+  taken?: string;
+}
+
+export interface Deduction {
+  type: string;
+  amount: string;
+  /** More than amount when the pay was too small to take it all. */
+  wanted: string;
+  memo: string;
+  recurring_id: string;
+  /** Follows the employee's recurring deduction. */
+  auto: boolean;
 }
 
 export interface Earning {
@@ -615,7 +654,11 @@ export interface Earning {
   rate: string;
   amount: string;
   memo: string;
+  /** "" = typed in; the others are computed with the run. */
+  source: '' | 'days' | 'vacation';
 }
+
+export type VacationMethod = 'none' | 'each_pay' | 'accrue';
 
 export type PaymentMethod = 'cheque' | 'transfer' | 'cash';
 
@@ -667,6 +710,13 @@ export interface Employee {
   /** Last three digits of the stored SIN; "" = none on file. */
   sin_last3: string;
   sin_expiry: string;
+  vacation_method: VacationMethod;
+  vacation_rate: string;
+  vacation_opening: string;
+  /** Split hours entered by day into regular and overtime (BC). */
+  auto_overtime: boolean;
+  /** Only when one employee is read; null in the list. */
+  deductions?: RecurringDeduction[] | null;
   ytd_openings?: YTDOpening[];
 }
 
@@ -699,6 +749,15 @@ export interface PayLine {
   edition: string;
   payment_method: PaymentMethod;
   payment_ref: string;
+  deductions?: Deduction[];
+  other_deductions: string;
+  days?: { date: string; hours: string }[];
+  vacation_method: VacationMethod;
+  vacation_accrued: string;
+  vacation_used: string;
+  /** Vacation pay owed after this pay. */
+  vacation_balance: string;
+  termination_date: string;
   /** The last finalized pay of the same kind. */
   previous?: { pay_date: string; hours: string; gross: string; net: string };
 }
@@ -710,7 +769,13 @@ export interface PayRunTotals {
   tips: string;
   tips_paid: string;
   non_taxable: string;
+  /** CPP, EI and income tax. */
   employee_deductions: string;
+  other_deductions: string;
+  /** Part of other_deductions owed to others (all but advances). */
+  withheld: string;
+  vacation_accrued: string;
+  vacation_used: string;
   net: string;
   employer_cost: string;
   remittance: string;
@@ -745,6 +810,7 @@ export interface PayStub {
     federal_tax: string;
     provincial_tax: string;
     earnings: Record<string, string>;
+    deductions: Record<string, string>;
   };
 }
 

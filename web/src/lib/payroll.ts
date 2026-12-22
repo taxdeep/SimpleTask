@@ -1,3 +1,4 @@
+import { evalAmount } from './calc';
 import type { Employee, PayRun } from './types';
 
 export const PROVINCES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'SK', 'YT'];
@@ -20,6 +21,22 @@ export function nextPeriod(runs: PayRun[], freq: number): { start: string; end: 
   else end = addDays(start, freq === 26 ? 13 : 6);
   const lag = Math.round((Date.parse(last.pay_date) - Date.parse(last.period_end)) / 86_400_000);
   return { start, end, pay: addDays(end, lag) };
+}
+
+export function datesBetween(start: string, end: string): string[] {
+  const out: string[] = [];
+  for (let d = start; d <= end && out.length < 62; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+
+/** Text in a number field that is not a non-negative number or sum. */
+export const isBad = (s: string) => s.trim() !== '' && !((evalAmount(s) ?? -1) >= 0);
+
+/** BC: 6% vacation pay is due once five years of employment are complete. */
+export function vacationRateLow(e: Pick<Employee, 'province' | 'hire_date' | 'vacation_method' | 'vacation_rate' | 'status'>, today: string): boolean {
+  if (e.province !== 'BC' || e.vacation_method === 'none' || e.status === 'terminated' || !e.hire_date) return false;
+  const five = `${Number(e.hire_date.slice(0, 4)) + 5}${e.hire_date.slice(4)}`;
+  return Number(e.vacation_rate) < (today >= five ? 6 : 4);
 }
 
 /** Number `count` cheques from `start`, keeping its leading zeros. */

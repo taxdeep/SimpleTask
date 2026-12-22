@@ -53,13 +53,19 @@ type Employee struct {
 	City              string           `json:"city"`
 	AddressRegion     string           `json:"address_region"`
 	PostalCode        string           `json:"postal_code"`
-	DentalCode        *int             `json:"dental_code"`    // T4 box 45, 1–5
-	PaymentMethod     string           `json:"payment_method"` // cheque | transfer | cash
-	SIN               string           `json:"sin,omitempty"`  // input only; "" keeps the stored one
-	SINLast3          string           `json:"sin_last3"`      // "" = no SIN on file
-	SINExpiry         string           `json:"sin_expiry"`     // for a SIN starting with 9
-	Version           int64            `json:"version"`
-	YTDOpenings       []YTDOpening     `json:"ytd_openings,omitempty"`
+	DentalCode        *int             `json:"dental_code"`      // T4 box 45, 1–5
+	PaymentMethod     string           `json:"payment_method"`   // cheque | transfer | cash
+	SIN               string           `json:"sin,omitempty"`    // input only; "" keeps the stored one
+	SINLast3          string           `json:"sin_last3"`        // "" = no SIN on file
+	SINExpiry         string           `json:"sin_expiry"`       // for a SIN starting with 9
+	VacationMethod    string           `json:"vacation_method"`  // none | each_pay | accrue
+	VacationRate      decimal.Decimal  `json:"vacation_rate"`    // percent of vacationable earnings
+	VacationOpening   decimal.Decimal  `json:"vacation_opening"` // owed when payroll started here
+	AutoOvertime      bool             `json:"auto_overtime"`    // split daily hours by the BC rules
+	// Recurring deductions; nil in an update leaves them alone.
+	Deductions  []RecurringDeduction `json:"deductions"`
+	Version     int64                `json:"version"`
+	YTDOpenings []YTDOpening         `json:"ytd_openings,omitempty"`
 }
 
 // YTDOpening is what an employee was paid in a year before payroll ran here.
@@ -80,7 +86,8 @@ const employeeCols = `id::text, employee_no, first_name, last_name, email, provi
 	federal_claim, provincial_claim, ontario_dependants, cpp_exempt, ei_exempt,
 	hire_date::text, COALESCE(termination_date::text, ''), status, version,
 	COALESCE(birth_date::text, ''), job_title, address_line, city, address_region, postal_code,
-	dental_code, payment_method, sin_last3, COALESCE(sin_expiry::text, '')`
+	dental_code, payment_method, sin_last3, COALESCE(sin_expiry::text, ''),
+	vacation_method, vacation_rate, vacation_opening, auto_overtime`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -92,7 +99,8 @@ func scanEmployee(r scanner) (Employee, error) {
 		&fc, &pc, &e.OntarioDependants, &e.CPPExempt, &e.EIExempt,
 		&e.HireDate, &e.TerminationDate, &e.Status, &e.Version,
 		&e.BirthDate, &e.JobTitle, &e.AddressLine, &e.City, &e.AddressRegion, &e.PostalCode,
-		&e.DentalCode, &e.PaymentMethod, &e.SINLast3, &e.SINExpiry)
+		&e.DentalCode, &e.PaymentMethod, &e.SINLast3, &e.SINExpiry,
+		&e.VacationMethod, &e.VacationRate, &e.VacationOpening, &e.AutoOvertime)
 	if fc.Valid {
 		e.FederalClaim = &fc.Decimal
 	}
@@ -151,7 +159,11 @@ func (s *Service) GetEmployee(ctx context.Context, tx platform.Tx, id string) (E
 		}
 		e.YTDOpenings = append(e.YTDOpenings, y)
 	}
-	return e, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Employee{}, err
+	}
+	e.Deductions, err = s.recurring(ctx, tx, id, "")
+	return e, err
 }
 
 // normalize trims and validates an employee; it returns a payroll.employee.*
@@ -171,6 +183,9 @@ func normalize(e *Employee) error {
 	e.PostalCode = strings.ToUpper(strings.TrimSpace(e.PostalCode))
 	if e.PaymentMethod == "" {
 		e.PaymentMethod = PaymentMethods[0]
+	}
+	if e.VacationMethod == "" {
+		e.VacationMethod = vacationNone
 	}
 	if e.SIN != "" {
 		sin, ok := normalizeSIN(e.SIN)
@@ -210,6 +225,16 @@ func normalize(e *Employee) error {
 		return fail("employee.bad_dental_code", "the dental benefits code is 1 to 5")
 	case !slices.Contains(PaymentMethods, e.PaymentMethod):
 		return fail("employee.bad_payment_method", "payment method must be cheque, transfer or cash")
+	case !slices.Contains(VacationMethods, e.VacationMethod):
+		return fail("employee.bad_vacation_method", "vacation pay must be none, each_pay or accrue")
+	case e.VacationRate.IsNegative() || e.VacationRate.GreaterThan(hundred) || !e.VacationRate.Equal(round2(e.VacationRate)),
+		e.VacationMethod != vacationNone && !e.VacationRate.IsPositive():
+		return fail("employee.bad_vacation_rate", "the vacation pay rate must be a percentage with at most two decimals")
+	case !validMoney(e.VacationOpening.Abs()):
+		return fail("employee.bad_amount", "amounts must have at most two decimals")
+	}
+	if err := normalizeRecurring(e.Deductions); err != nil {
+		return err
 	}
 	hire, err := time.Parse("2006-01-02", e.HireDate)
 	if err != nil {
@@ -348,17 +373,19 @@ func (s *Service) CreateEmployee(ctx context.Context, tx platform.Tx, in Employe
 			province, pay_frequency, pay_type, annual_salary, hourly_rate, default_hours,
 			federal_claim, provincial_claim, ontario_dependants, cpp_exempt, ei_exempt,
 			hire_date, termination_date, status, created_by, birth_date, job_title, address_line,
-			city, address_region, postal_code, dental_code, payment_method, sin_expiry)
+			city, address_region, postal_code, dental_code, payment_method, sin_expiry,
+			vacation_method, vacation_rate, vacation_opening, auto_overtime)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::date,
 			NULLIF($18,'')::date,$19,NULLIF($20,'')::uuid,NULLIF($21,'')::date,$22,$23,$24,$25,
-			$26,$27,$28,NULLIF($29,'')::date)
+			$26,$27,$28,NULLIF($29,'')::date,$30,$31,$32,$33)
 		RETURNING `+employeeCols,
 		string(tx.CompanyID()), in.EmployeeNo, in.FirstName, in.LastName, in.Email,
 		in.Province, in.PayFrequency, in.PayType, in.AnnualSalary.String(), in.HourlyRate.String(),
 		in.DefaultHours.String(), nullDec(in.FederalClaim), nullDec(in.ProvincialClaim),
 		in.OntarioDependants, in.CPPExempt, in.EIExempt, in.HireDate, in.TerminationDate,
 		in.Status, string(tx.UserID()), in.BirthDate, in.JobTitle, in.AddressLine, in.City,
-		in.AddressRegion, in.PostalCode, in.DentalCode, in.PaymentMethod, in.SINExpiry))
+		in.AddressRegion, in.PostalCode, in.DentalCode, in.PaymentMethod, in.SINExpiry,
+		in.VacationMethod, in.VacationRate.String(), in.VacationOpening.String(), in.AutoOvertime))
 	if isUnique(err) {
 		return Employee{}, fail("employee.duplicate_number", "employee number %s is already used", in.EmployeeNo)
 	}
@@ -370,7 +397,12 @@ func (s *Service) CreateEmployee(ctx context.Context, tx platform.Tx, in Employe
 			return Employee{}, err
 		}
 	}
-	return e, nil
+	if in.Deductions != nil {
+		if err := s.saveRecurring(ctx, tx, e.ID, in.Deductions); err != nil {
+			return Employee{}, err
+		}
+	}
+	return s.GetEmployee(ctx, tx, e.ID)
 }
 
 // UpdateEmployee replaces an employee's details (optimistic lock on Version).
@@ -390,7 +422,8 @@ func (s *Service) UpdateEmployee(ctx context.Context, tx platform.Tx, id string,
 			termination_date = NULLIF($19,'')::date, status = $20,
 			birth_date = NULLIF($22,'')::date, job_title = $23, address_line = $24, city = $25,
 			address_region = $26, postal_code = $27, dental_code = $28, payment_method = $29,
-			sin_expiry = NULLIF($30,'')::date, version = version + 1
+			sin_expiry = NULLIF($30,'')::date, vacation_method = $31, vacation_rate = $32,
+			vacation_opening = $33, auto_overtime = $34, version = version + 1
 		WHERE company_id = $1 AND id = $2 AND version = $21
 		RETURNING `+employeeCols,
 		string(tx.CompanyID()), id, in.EmployeeNo, in.FirstName, in.LastName, in.Email,
@@ -398,7 +431,8 @@ func (s *Service) UpdateEmployee(ctx context.Context, tx platform.Tx, id string,
 		in.DefaultHours.String(), nullDec(in.FederalClaim), nullDec(in.ProvincialClaim),
 		in.OntarioDependants, in.CPPExempt, in.EIExempt, in.HireDate, in.TerminationDate,
 		in.Status, in.Version, in.BirthDate, in.JobTitle, in.AddressLine, in.City,
-		in.AddressRegion, in.PostalCode, in.DentalCode, in.PaymentMethod, in.SINExpiry))
+		in.AddressRegion, in.PostalCode, in.DentalCode, in.PaymentMethod, in.SINExpiry,
+		in.VacationMethod, in.VacationRate.String(), in.VacationOpening.String(), in.AutoOvertime))
 	if isUnique(err) {
 		return Employee{}, fail("employee.duplicate_number", "employee number %s is already used", in.EmployeeNo)
 	}
@@ -419,7 +453,12 @@ func (s *Service) UpdateEmployee(ctx context.Context, tx platform.Tx, id string,
 			return Employee{}, err
 		}
 	}
-	return e, nil
+	if in.Deductions != nil {
+		if err := s.saveRecurring(ctx, tx, e.ID, in.Deductions); err != nil {
+			return Employee{}, err
+		}
+	}
+	return s.GetEmployee(ctx, tx, e.ID)
 }
 
 // SetYTDOpening records what an employee was paid in a year before payroll

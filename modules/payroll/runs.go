@@ -61,11 +61,21 @@ type Line struct {
 	EmployerCPP2  decimal.Decimal `json:"employer_cpp2"`
 	EmployerEI    decimal.Decimal `json:"employer_ei"`
 	Edition       string          `json:"edition"`
-	PaymentMethod string          `json:"payment_method"` // cheque | transfer | cash
-	PaymentRef    string          `json:"payment_ref"`
-	Previous      *PreviousPay    `json:"previous,omitempty"`
+	// Deductions are the ones other than CPP, EI and income tax; their sum is
+	// OtherDeductions.
+	Deductions      []Deduction     `json:"deductions,omitempty"`
+	OtherDeductions decimal.Decimal `json:"other_deductions"`
+	Days            []DayHours      `json:"days,omitempty"`
+	VacationMethod  string          `json:"vacation_method"`
+	VacationAccrued decimal.Decimal `json:"vacation_accrued"`
+	VacationUsed    decimal.Decimal `json:"vacation_used"`
+	VacationBalance decimal.Decimal `json:"vacation_balance"` // owed after this pay
+	TerminationDate string          `json:"termination_date"`
+	PaymentMethod   string          `json:"payment_method"` // cheque | transfer | cash
+	PaymentRef      string          `json:"payment_ref"`
+	Previous        *PreviousPay    `json:"previous,omitempty"`
 
-	bonusF5 decimal.Decimal
+	withheld decimal.Decimal
 }
 
 // PreviousPay is the employee's last finalized pay of the same kind, shown
@@ -87,6 +97,10 @@ type Totals struct {
 	NonTaxable         decimal.Decimal `json:"non_taxable"`
 	EmployeeDeductions decimal.Decimal `json:"employee_deductions"` // CPP + CPP2 + EI + income tax
 	Net                decimal.Decimal `json:"net"`
+	OtherDeductions    decimal.Decimal `json:"other_deductions"`
+	Withheld           decimal.Decimal `json:"withheld"` // part of OtherDeductions owed to others: all but advances
+	VacationAccrued    decimal.Decimal `json:"vacation_accrued"`
+	VacationUsed       decimal.Decimal `json:"vacation_used"`
 	EmployerCost       decimal.Decimal `json:"employer_cost"` // employer CPP + CPP2 + EI
 	Remittance         decimal.Decimal `json:"remittance"`    // owed to CRA: deductions + employer cost
 }
@@ -108,6 +122,10 @@ func totals(lines []Line) Totals {
 		t.TipsPaid = t.TipsPaid.Add(l.TipsPaid)
 		t.NonTaxable = t.NonTaxable.Add(l.NonTaxable)
 		t.EmployeeDeductions = t.EmployeeDeductions.Add(l.deductions())
+		t.OtherDeductions = t.OtherDeductions.Add(l.OtherDeductions)
+		t.Withheld = t.Withheld.Add(l.withheld)
+		t.VacationAccrued = t.VacationAccrued.Add(l.VacationAccrued)
+		t.VacationUsed = t.VacationUsed.Add(l.VacationUsed)
 		t.Net = t.Net.Add(l.Net)
 		t.EmployerCost = t.EmployerCost.Add(l.employerCost())
 	}
@@ -181,12 +199,22 @@ func (s *Service) GetRun(ctx context.Context, tx platform.Tx, id string) (Run, e
 	if err != nil {
 		return Run{}, err
 	}
+	ds, err := s.deductions(ctx, tx, id)
+	if err != nil {
+		return Run{}, err
+	}
+	days, err := s.dayHours(ctx, tx, id)
+	if err != nil {
+		return Run{}, err
+	}
 	prev, err := s.previousPays(ctx, tx, r)
 	if err != nil {
 		return Run{}, err
 	}
 	for i := range r.Lines {
 		r.Lines[i].Earnings = es[r.Lines[i].ID]
+		r.Lines[i].Deductions = ds[r.Lines[i].ID]
+		r.Lines[i].Days = days[r.Lines[i].ID]
 		if p, ok := prev[r.Lines[i].EmployeeID]; ok {
 			r.Lines[i].Previous = &p
 		}
@@ -247,9 +275,13 @@ func (s *Service) loadRun(ctx context.Context, tx platform.Tx, id string, lock b
 func (s *Service) lines(ctx context.Context, tx platform.Tx, runID string) ([]Line, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.id::text, l.employee_id::text, e.employee_no, e.first_name || ' ' || e.last_name,
-		       l.province, e.pay_type, e.hourly_rate, l.hours, l.gross, l.bonus, l.bonus_f5, l.tips,
+		       l.province, e.pay_type, e.hourly_rate, l.hours, l.gross, l.bonus, l.tips,
 		       l.tips_paid, l.non_taxable, l.payment_method, l.payment_ref, l.cpp, l.cpp2, l.ei, l.federal_tax,
-		       l.provincial_tax, l.net, l.employer_cpp, l.employer_cpp2, l.employer_ei, l.edition
+		       l.provincial_tax, l.net, l.employer_cpp, l.employer_cpp2, l.employer_ei, l.edition,
+		       l.other_deductions, e.vacation_method, l.vacation_accrued, l.vacation_used, l.vacation_balance,
+		       COALESCE(e.termination_date::text, ''),
+		       COALESCE((SELECT SUM(d.amount) FROM payroll.run_deductions d
+		         WHERE d.line_id = l.id AND d.type <> 'advance'), 0)
 		FROM payroll.run_lines l JOIN payroll.employees e ON e.id = l.employee_id
 		WHERE l.company_id = $1 AND l.run_id = $2
 		ORDER BY e.last_name, e.first_name, e.employee_no`, string(tx.CompanyID()), runID)
@@ -261,10 +293,11 @@ func (s *Service) lines(ctx context.Context, tx platform.Tx, runID string) ([]Li
 	for rows.Next() {
 		var l Line
 		if err := rows.Scan(&l.ID, &l.EmployeeID, &l.EmployeeNo, &l.EmployeeName, &l.Province,
-			&l.PayType, &l.HourlyRate, &l.Hours, &l.Gross, &l.Bonus, &l.bonusF5, &l.Tips,
+			&l.PayType, &l.HourlyRate, &l.Hours, &l.Gross, &l.Bonus, &l.Tips,
 			&l.TipsPaid, &l.NonTaxable, &l.PaymentMethod, &l.PaymentRef, &l.CPP, &l.CPP2, &l.EI, &l.FederalTax,
 			&l.ProvincialTax, &l.Net, &l.EmployerCPP, &l.EmployerCPP2, &l.EmployerEI,
-			&l.Edition); err != nil {
+			&l.Edition, &l.OtherDeductions, &l.VacationMethod, &l.VacationAccrued, &l.VacationUsed,
+			&l.VacationBalance, &l.TerminationDate, &l.withheld); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -334,7 +367,7 @@ func (s *Service) CreateRun(ctx context.Context, tx platform.Tx, in RunInput) (R
 				(e.TerminationDate != "" && e.TerminationDate < in.PeriodStart) {
 				continue
 			}
-			if err := s.addLine(ctx, tx, id, e, defaultEarnings(e)); err != nil {
+			if err := s.addLine(ctx, tx, id, e, true); err != nil {
 				return Run{}, err
 			}
 		}
@@ -350,7 +383,9 @@ const (
 	runOffCycle = "off_cycle"
 )
 
-func (s *Service) addLine(ctx context.Context, tx platform.Tx, runID string, e Employee, es []Earning) error {
+// addLine puts an employee in a run, with their usual pay and recurring
+// deductions or with nothing yet.
+func (s *Service) addLine(ctx context.Context, tx platform.Tx, runID string, e Employee, usual bool) error {
 	var id string
 	err := tx.QueryRowContext(ctx, `
 		INSERT INTO payroll.run_lines (company_id, run_id, employee_id, province, payment_method)
@@ -362,7 +397,17 @@ func (s *Service) addLine(ctx context.Context, tx platform.Tx, runID string, e E
 	if err != nil {
 		return fmt.Errorf("payroll: add line: %w", err)
 	}
-	return s.replaceEarnings(ctx, tx, id, es)
+	if !usual {
+		return nil
+	}
+	if err := s.replaceEarnings(ctx, tx, id, defaultEarnings(e)); err != nil {
+		return err
+	}
+	rec, err := s.recurring(ctx, tx, e.ID, runID)
+	if err != nil {
+		return err
+	}
+	return s.replaceDeductions(ctx, tx, id, autoDeductions(rec))
 }
 
 func (s *Service) draft(ctx context.Context, tx platform.Tx, id string) (Run, error) {
@@ -391,11 +436,7 @@ func (s *Service) AddEmployee(ctx context.Context, tx platform.Tx, runID, employ
 		return Run{}, fail("run.frequency_mismatch", "%s is paid %d times a year, this run %d",
 			e.FirstName+" "+e.LastName, e.PayFrequency, r.PayFrequency)
 	}
-	var es []Earning
-	if r.Type == runRegular {
-		es = defaultEarnings(e)
-	}
-	if err := s.addLine(ctx, tx, runID, e, es); err != nil {
+	if err := s.addLine(ctx, tx, runID, e, r.Type == runRegular); err != nil {
 		return Run{}, err
 	}
 	if err := s.calculate(ctx, tx, runID); err != nil {
@@ -448,7 +489,7 @@ func (s *Service) DeleteRun(ctx context.Context, tx platform.Tx, runID string) e
 // ytd is what an employee has been paid in the pay date's calendar year
 // before this run: finalized runs plus any opening amounts.
 type ytd struct {
-	pensionable, cpp, cpp2, ei, bonus, bonusF5 decimal.Decimal
+	pensionable, cpp, cpp2, ei, bonus, bonusF5, bonusPretax decimal.Decimal
 }
 
 func (s *Service) yearToDate(ctx context.Context, tx platform.Tx, employeeID, runID string, year int) (ytd, error) {
@@ -456,40 +497,41 @@ func (s *Service) yearToDate(ctx context.Context, tx platform.Tx, employeeID, ru
 	err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(pensionable), 0), COALESCE(SUM(cpp), 0),
 		       COALESCE(SUM(cpp2), 0), COALESCE(SUM(ei), 0),
-		       COALESCE(SUM(bonus), 0), COALESCE(SUM(bonus_f5), 0)
+		       COALESCE(SUM(bonus), 0), COALESCE(SUM(bonus_f5), 0),
+		       COALESCE(SUM(bonus_pretax), 0)
 		FROM (
-		  SELECT l.pensionable, l.cpp, l.cpp2, l.ei, l.bonus, l.bonus_f5
+		  SELECT l.pensionable, l.cpp, l.cpp2, l.ei, l.bonus, l.bonus_f5, l.bonus_pretax
 		  FROM payroll.run_lines l JOIN payroll.runs r ON r.id = l.run_id
 		  WHERE l.company_id = $1 AND l.employee_id = $2 AND r.id <> $3
 		    AND r.status = 'finalized' AND EXTRACT(YEAR FROM r.pay_date) = $4
 		  UNION ALL
-		  SELECT pensionable, cpp, cpp2, ei, 0, 0 FROM payroll.ytd_openings
+		  SELECT pensionable, cpp, cpp2, ei, 0, 0, 0 FROM payroll.ytd_openings
 		  WHERE company_id = $1 AND employee_id = $2 AND tax_year = $4
 		) t`, string(tx.CompanyID()), employeeID, runID, year).
-		Scan(&y.pensionable, &y.cpp, &y.cpp2, &y.ei, &y.bonus, &y.bonusF5)
+		Scan(&y.pensionable, &y.cpp, &y.cpp2, &y.ei, &y.bonus, &y.bonusF5, &y.bonusPretax)
 	if err != nil {
 		return ytd{}, fmt.Errorf("payroll: year to date: %w", err)
 	}
 	return y, nil
 }
 
-// usualPay is an employee's regular taxable pay, used to tax a bonus that is
-// paid on its own: the last finalized one, else the default pay.
-func (s *Service) usualPay(ctx context.Context, tx platform.Tx, e Employee, r Run) (decimal.Decimal, error) {
-	var last decimal.Decimal
-	err := tx.QueryRowContext(ctx, `
-		SELECT l.gross - l.bonus FROM payroll.run_lines l JOIN payroll.runs o ON o.id = l.run_id
+// usualPay is an employee's regular taxable pay and the pre-tax deductions
+// from it, used to tax a bonus that is paid on its own: the last finalized
+// one, else the default pay.
+func (s *Service) usualPay(ctx context.Context, tx platform.Tx, e Employee, r Run) (gross, pretax decimal.Decimal, err error) {
+	err = tx.QueryRowContext(ctx, `
+		SELECT l.gross - l.bonus, l.pretax FROM payroll.run_lines l JOIN payroll.runs o ON o.id = l.run_id
 		WHERE l.company_id = $1 AND l.employee_id = $2 AND o.id <> $3 AND o.status = 'finalized'
 		  AND o.pay_frequency = $4 AND o.pay_date <= $5::date AND l.gross > l.bonus
 		ORDER BY o.pay_date DESC, o.finalized_at DESC LIMIT 1`,
-		string(tx.CompanyID()), e.ID, r.ID, r.PayFrequency, r.PayDate).Scan(&last)
+		string(tx.CompanyID()), e.ID, r.ID, r.PayFrequency, r.PayDate).Scan(&gross, &pretax)
 	if errors.Is(err, sql.ErrNoRows) {
-		return sumEarnings(defaultEarnings(e), false).gross, nil
+		return sumEarnings(defaultEarnings(e), false).gross, decimal.Zero, nil
 	}
 	if err != nil {
-		return decimal.Zero, fmt.Errorf("payroll: usual pay: %w", err)
+		return gross, pretax, fmt.Errorf("payroll: usual pay: %w", err)
 	}
-	return last, nil
+	return gross, pretax, nil
 }
 
 // calculate recomputes every line of a run from the employees' current
@@ -499,7 +541,6 @@ func (s *Service) calculate(ctx context.Context, tx platform.Tx, runID string) e
 	if err != nil {
 		return err
 	}
-	pay, _ := time.Parse("2006-01-02", r.PayDate)
 	lines, err := s.lines(ctx, tx, runID)
 	if err != nil {
 		return err
@@ -508,65 +549,126 @@ func (s *Service) calculate(ctx context.Context, tx platform.Tx, runID string) e
 	if err != nil {
 		return err
 	}
+	ds, err := s.deductions(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
+	days, err := s.dayHours(ctx, tx, runID)
+	if err != nil {
+		return err
+	}
 	for _, l := range lines {
-		x := sumEarnings(es[l.ID], r.Type == runOffCycle)
-		e, err := s.GetEmployee(ctx, tx, l.EmployeeID)
-		if err != nil {
+		if err := s.calculateLine(ctx, tx, r, l.ID, l.EmployeeID, es[l.ID], ds[l.ID], days[l.ID]); err != nil {
 			return err
 		}
-		y, err := s.yearToDate(ctx, tx, e.ID, runID, pay.Year())
-		if err != nil {
+	}
+	return nil
+}
+
+func (s *Service) calculateLine(ctx context.Context, tx platform.Tx, r Run, lineID, employeeID string,
+	es []Earning, ds []Deduction, days []DayHours) error {
+	pay := mustDate(r.PayDate)
+	e, err := s.GetEmployee(ctx, tx, employeeID)
+	if err != nil {
+		return err
+	}
+
+	// Earnings that follow from others.
+	if es, err = s.withDays(ctx, tx, r, e, es, days); err != nil {
+		return err
+	}
+	es = withVacationPay(es, e, r)
+	if err := s.replaceEarnings(ctx, tx, lineID, es); err != nil {
+		return err
+	}
+	x := sumEarnings(es, r.Type == runOffCycle)
+	vac, err := s.vacationOwed(ctx, tx, e, r, es)
+	if err != nil {
+		return err
+	}
+	rec, err := s.recurring(ctx, tx, e.ID, r.ID)
+	if err != nil {
+		return err
+	}
+	ds = refreshAuto(ds, rec, x)
+
+	y, err := s.yearToDate(ctx, tx, e.ID, r.ID, pay.Year())
+	if err != nil {
+		return err
+	}
+	in := calc.Input{
+		PayDate: pay, Province: e.Province, Periods: r.PayFrequency,
+		Gross: x.gross.Sub(x.bonus), Bonus: x.bonus,
+		PriorBonus: y.bonus, PriorBonusF5: y.bonusF5, PriorBonusDeductions: y.bonusPretax,
+		YTDCPP: y.cpp, YTDCPP2: y.cpp2, YTDPensionable: y.pensionable, YTDEI: y.ei,
+		FederalClaim: e.FederalClaim, ProvincialClaim: e.ProvincialClaim,
+		OntarioDependants: e.OntarioDependants, CPPExempt: e.CPPExempt, EIExempt: e.EIExempt,
+	}
+	var usualPretax decimal.Decimal
+	if in.Gross.IsZero() && in.Bonus.IsPositive() {
+		if in.UsualGross, usualPretax, err = s.usualPay(ctx, tx, e, r); err != nil {
 			return err
 		}
-		in := calc.Input{
-			PayDate: pay, Province: e.Province, Periods: r.PayFrequency,
-			Gross: x.gross.Sub(x.bonus), Bonus: x.bonus,
-			PriorBonus: y.bonus, PriorBonusF5: y.bonusF5,
-			YTDCPP: y.cpp, YTDCPP2: y.cpp2, YTDPensionable: y.pensionable, YTDEI: y.ei,
-			FederalClaim: e.FederalClaim, ProvincialClaim: e.ProvincialClaim,
-			OntarioDependants: e.OntarioDependants, CPPExempt: e.CPPExempt, EIExempt: e.EIExempt,
+	}
+	if e.BirthDate != "" {
+		applies, months := calc.CPPMonths(mustDate(e.BirthDate), pay)
+		in.CPPExempt = in.CPPExempt || !applies
+		in.CPPMonths = months
+	}
+
+	// Automatic deductions give way when the pay is too small for them. Cutting
+	// a pre-tax one raises the tax, so go around until everything fits; the
+	// raise is always less than the cut, so it settles.
+	var res calc.Result
+	var statutory, pretax decimal.Decimal
+	for range 60 {
+		var plans, dues decimal.Decimal
+		plans, dues, in.BonusDeductions = splitPreTax(ds, x)
+		pretax = plans.Add(dues)
+		in.RPP, in.UnionDues = plans, dues
+		if in.UsualGross.IsPositive() {
+			in.RPP = usualPretax
 		}
-		if in.Gross.IsZero() && in.Bonus.IsPositive() {
-			if in.UsualGross, err = s.usualPay(ctx, tx, e, r); err != nil {
-				return err
-			}
-		}
-		if e.BirthDate != "" {
-			applies, months := calc.CPPMonths(mustDate(e.BirthDate), pay)
-			in.CPPExempt = in.CPPExempt || !applies
-			in.CPPMonths = months
-		}
-		res, err := calc.Calculate(in)
-		if err != nil {
+		if res, err = calc.Calculate(in); err != nil {
 			return fail("run.calc_failed", "%s %s: %v", e.FirstName, e.LastName, err)
 		}
-		ded := res.CPP.Add(res.CPP2).Add(res.EI).Add(res.FederalTax).Add(res.ProvincialTax)
-		net := x.gross.Sub(x.tipsPaid).Add(x.nonTaxable).Sub(ded)
-		if net.IsNegative() {
-			return fail("run.negative_net", "%s %s: deductions exceed the pay left to pay out", e.FirstName, e.LastName)
+		statutory = res.CPP.Add(res.CPP2).Add(res.EI).Add(res.FederalTax).Add(res.ProvincialTax)
+		if !cutAuto(ds, sumDeductions(ds).Add(statutory).Add(x.tipsPaid).Sub(x.gross)) {
+			break
 		}
-		pensionable, insurable := x.gross, x.gross
-		if in.CPPExempt {
-			pensionable = decimal.Zero
-		}
-		if in.EIExempt {
-			insurable = decimal.Zero
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE payroll.run_lines SET cpp = $3, cpp2 = $4, ei = $5, federal_tax = $6,
-			  provincial_tax = $7, net = $8, employer_cpp = $9, employer_cpp2 = $10,
-			  employer_ei = $11, edition = $12, province = $13, hours = $14, gross = $15,
-			  bonus = $16, bonus_f5 = $17, pensionable = $18, insurable = $19, tips = $20,
-			  tips_paid = $21, non_taxable = $22
-			WHERE company_id = $1 AND id = $2`,
-			string(tx.CompanyID()), l.ID, res.CPP.String(), res.CPP2.String(), res.EI.String(),
-			res.FederalTax.String(), res.ProvincialTax.String(), net.String(),
-			res.EmployerCPP.String(), res.EmployerCPP2.String(), res.EmployerEI.String(),
-			res.Edition, e.Province, x.hours.String(), x.gross.String(), x.bonus.String(),
-			res.BonusF5.String(), pensionable.String(), insurable.String(), x.tips.String(),
-			x.tipsPaid.String(), x.nonTaxable.String()); err != nil {
-			return fmt.Errorf("payroll: save line: %w", err)
-		}
+	}
+	other := sumDeductions(ds)
+	net := x.gross.Sub(x.tipsPaid).Add(x.nonTaxable).Sub(statutory).Sub(other)
+	if net.IsNegative() {
+		return fail("run.negative_net", "%s %s: deductions exceed the pay left to pay out", e.FirstName, e.LastName)
+	}
+	if err := s.replaceDeductions(ctx, tx, lineID, ds); err != nil {
+		return err
+	}
+
+	pensionable, insurable := x.gross, x.gross
+	if in.CPPExempt {
+		pensionable = decimal.Zero
+	}
+	if in.EIExempt {
+		insurable = decimal.Zero
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE payroll.run_lines SET cpp = $3, cpp2 = $4, ei = $5, federal_tax = $6,
+		  provincial_tax = $7, net = $8, employer_cpp = $9, employer_cpp2 = $10,
+		  employer_ei = $11, edition = $12, province = $13, hours = $14, gross = $15,
+		  bonus = $16, bonus_f5 = $17, pensionable = $18, insurable = $19, tips = $20,
+		  tips_paid = $21, non_taxable = $22, other_deductions = $23, pretax = $24,
+		  bonus_pretax = $25, vacation_accrued = $26, vacation_used = $27, vacation_balance = $28
+		WHERE company_id = $1 AND id = $2`,
+		string(tx.CompanyID()), lineID, res.CPP.String(), res.CPP2.String(), res.EI.String(),
+		res.FederalTax.String(), res.ProvincialTax.String(), net.String(),
+		res.EmployerCPP.String(), res.EmployerCPP2.String(), res.EmployerEI.String(),
+		res.Edition, e.Province, x.hours.String(), x.gross.String(), x.bonus.String(),
+		res.BonusF5.String(), pensionable.String(), insurable.String(), x.tips.String(),
+		x.tipsPaid.String(), x.nonTaxable.String(), other.String(), pretax.String(),
+		in.BonusDeductions.String(), vac.accrued.String(), vac.used.String(), vac.balance.String()); err != nil {
+		return fmt.Errorf("payroll: save line: %w", err)
 	}
 	return nil
 }
@@ -581,11 +683,16 @@ func serialize(ctx context.Context, tx platform.Tx) error {
 
 // FinalizeRun recalculates a draft run and posts it to the GL:
 //
-//	Dr wages expense              gross less tips
+//	Dr wages expense              gross less tips and vacation pay already accrued
+//	Dr vacation pay payable       vacation pay paid out of the balance
 //	Dr tips payable               tips paid out here
 //	Dr reimbursements             non-taxable repayments
 //	Dr employer contributions     employer CPP + CPP2 + EI
-//	   Cr remittances payable     employee deductions + employer contributions
+//	Dr vacation pay expense       vacation pay accrued by this pay
+//	   Cr vacation pay payable    the same
+//	   Cr remittances payable     CPP, EI and income tax + employer contributions
+//	   Cr employee advances       advances repaid
+//	   Cr deductions payable      each other kind of deduction
 //	   Cr net pay payable         net pay
 //
 // Tips already handed over in cash only bring deductions: their payout cleared
@@ -626,7 +733,14 @@ func (s *Service) FinalizeRun(ctx context.Context, tx platform.Tx, runID string)
 	if err != nil {
 		return Run{}, err
 	}
-	if err := validateMapping(ctx, tx, st, t.Tips.IsPositive(), t.NonTaxable.IsPositive()); err != nil {
+	if err := validateMapping(ctx, tx, st, uses{
+		tips: t.Tips.IsPositive(), reimbursements: t.NonTaxable.IsPositive(),
+		vacation:   !t.VacationAccrued.IsZero() || !t.VacationUsed.IsZero(),
+		deductions: t.Withheld.IsPositive(), advances: t.OtherDeductions.GreaterThan(t.Withheld)}); err != nil {
+		return Run{}, err
+	}
+	ds, err := s.deductions(ctx, tx, runID)
+	if err != nil {
 		return Run{}, err
 	}
 	var base string
@@ -640,11 +754,11 @@ func (s *Service) FinalizeRun(ctx context.Context, tx platform.Tx, runID string)
 
 	one := platform.NewMoneyFromInt(1)
 	var gl []glapi.Line
-	add := func(code string, debit bool, amt decimal.Decimal) {
+	add := func(code string, debit bool, amt decimal.Decimal, memo string) {
 		if amt.IsZero() {
 			return
 		}
-		l := glapi.Line{AccountCode: code, Currency: "CAD", Rate: one}
+		l := glapi.Line{AccountCode: code, Currency: "CAD", Rate: one, Memo: memo}
 		if debit {
 			l.Debit, l.BaseDebit = money(amt), money(amt)
 		} else {
@@ -652,12 +766,30 @@ func (s *Service) FinalizeRun(ctx context.Context, tx platform.Tx, runID string)
 		}
 		gl = append(gl, l)
 	}
-	add(st.WagesExpenseAccount, true, t.Gross.Sub(t.Tips).Sub(t.TipsPaid))
-	add(st.TipsPayableAccount, true, t.Tips)
-	add(st.ReimbursementAccount, true, t.NonTaxable)
-	add(st.EmployerExpenseAccount, true, t.EmployerCost)
-	add(st.RemittancePayableAccount, false, t.Remittance)
-	add(st.NetPayPayableAccount, false, t.Net)
+	add(st.WagesExpenseAccount, true, t.Gross.Sub(t.Tips).Sub(t.TipsPaid).Sub(t.VacationUsed), "")
+	add(st.VacationPayableAccount, true, t.VacationUsed, "Vacation pay paid")
+	add(st.TipsPayableAccount, true, t.Tips, "")
+	add(st.ReimbursementAccount, true, t.NonTaxable, "")
+	add(st.EmployerExpenseAccount, true, t.EmployerCost, "")
+	add(st.VacationExpenseAccount, true, t.VacationAccrued, "")
+	add(st.VacationPayableAccount, false, t.VacationAccrued, "Vacation pay earned")
+	add(st.RemittancePayableAccount, false, t.Remittance, "")
+	for _, dt := range DeductionTypes {
+		sum := decimal.Zero
+		for _, line := range ds {
+			for _, d := range line {
+				if d.Type == dt.Code {
+					sum = sum.Add(d.Amount)
+				}
+			}
+		}
+		code := st.DeductionsPayableAccount
+		if dt.Advance {
+			code = st.AdvancesAccount
+		}
+		add(code, false, sum, dt.name)
+	}
+	add(st.NetPayPayableAccount, false, t.Net, "")
 
 	var seq int
 	if err := tx.QueryRowContext(ctx, `SELECT post_seq + 1 FROM payroll.runs WHERE id = $1`, runID).Scan(&seq); err != nil {

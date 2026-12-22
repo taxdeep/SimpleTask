@@ -2,16 +2,17 @@ import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type Keyboar
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Check, Plus, Printer, X } from 'lucide-react';
 import {
-  addPayRunEmployee, deletePayRun, getPayRun, listEmployees, payRunAction, removePayLine, setPayEarnings, setPayments,
+  addPayRunEmployee, deletePayRun, getPayRun, listEmployees, payRunAction, removePayLine, setPayDays, setPayDeductions, setPayEarnings, setPayments,
 } from '../../lib/api';
 import { centsText, evalAmount, roundCents, toCents } from '../../lib/calc';
 import { useLang, type TKey } from '../../lib/i18n';
 import { useLeaveGuard } from '../../lib/leaveGuard';
 import { fmtUnits, toUnits } from '../../lib/money';
-import { chequeNumbers, isEmployee } from '../../lib/payroll';
-import type { Earning, EarningType, Employee, PayLine, PaymentMethod, PayRun } from '../../lib/types';
+import { chequeNumbers, isBad, isEmployee } from '../../lib/payroll';
+import type { DeductionType, Earning, EarningType, Employee, PayLine, PaymentMethod, PayRun } from '../../lib/types';
 import { confirm } from '../../ui';
 import PayStubs from './PayStubs';
+import { DaysGrid, DeductionsGrid, type DayRow, type DeductionRow } from './RunExtras';
 
 const fmt = (s: string | undefined) => fmtUnits(toUnits(s));
 const fmtCents = (c: number) => fmtUnits(BigInt(c) * 100n);
@@ -26,7 +27,6 @@ let nextKey = 1;
 const DECIMALS: Record<Field, number> = { hours: 5, rate: 4, amount: 2 };
 /** "21.66667", "0.00" → what an input shows: no trailing zeros for hours, blank for zero. */
 const show = (s: string, f: Field) => (Number(s) === 0 ? '' : f === 'hours' ? String(Number(s)) : f === 'amount' ? Number(s).toFixed(2) : s);
-const isBad = (s: string) => s.trim() !== '' && !((evalAmount(s) ?? -1) >= 0);
 const toRows = (es: Earning[] | undefined): Row[] =>
   (es ?? []).map((e) => ({ ...e, key: nextKey++, hours: show(e.hours, 'hours'), rate: show(e.rate, 'rate'), amount: show(e.amount, 'amount') }));
 /** With a rate the amount is hours × rate, as on the server. */
@@ -35,11 +35,17 @@ const rowCents = (r: Row) => {
   return rate > 0 ? roundCents((evalAmount(r.hours) ?? 0) * rate * 100) : toCents(r.amount);
 };
 
+/** What the first step shows: the earnings, hours by day, or the other deductions. */
+type View = 'earnings' | 'days' | 'deductions';
+
+const LINE_CLEAN = { earnings: new Set<string>(), days: new Set<string>(), deductions: new Set<string>() };
+
 interface Props {
   companyID: string;
   runID: string;
   runs: PayRun[];
   types: EarningType[];
+  deductionTypes: DeductionType[];
   step: Step | '';
   setStep: (s: Step) => void;
   onClose: () => void;
@@ -55,16 +61,23 @@ interface Props {
  * comes back from the server.
  */
 export default function RunWizard(p: Props) {
-  const { companyID, runID, runs, types, setStep, onError } = p;
+  const { companyID, runID, runs, types, deductionTypes, setStep, onError } = p;
   const { t } = useLang();
   const [run, setRun] = useState<PayRun | null>(null);
   const [rows, setRows] = useState<Record<string, Row[]>>({});
-  const [dirty, setDirty] = useState<Set<string>>(new Set());
+  const [days, setDays] = useState<Record<string, DayRow>>({});
+  const [deds, setDeds] = useState<Record<string, DeductionRow[]>>({});
+  // The lines changed since the last save, by what was changed.
+  const [dirty, setDirty] = useState<Record<View, Set<string>>>(LINE_CLEAN);
+  const [view, setView] = useState<View>('earnings');
   const [pays, setPays] = useState<Record<string, { method: PaymentMethod; ref: string }>>({});
   const [paysDirty, setPaysDirty] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const release = useLeaveGuard(dirty.size > 0 || paysDirty, (a, b) => {
+  const linesDirty = dirty.earnings.size + dirty.days.size + dirty.deductions.size > 0;
+  const touch = (what: View, ids: string[]) => setDirty((d) => ({ ...d, [what]: new Set([...d[what], ...ids]) }));
+
+  const release = useLeaveGuard(linesDirty || paysDirty, (a, b) => {
     const q = (l: { search: string }, k: string) => new URLSearchParams(l.search).get(k) ?? '';
     return a.pathname !== b.pathname || q(a, 'run') !== q(b, 'run') || q(a, 'tab') !== q(b, 'tab');
   });
@@ -72,8 +85,10 @@ export default function RunWizard(p: Props) {
   function load(r: PayRun) {
     setRun(r);
     setRows(Object.fromEntries((r.lines ?? []).map((l) => [l.id, toRows(l.earnings)])));
+    setDays(Object.fromEntries((r.lines ?? []).map((l) => [l.id, Object.fromEntries((l.days ?? []).map((d) => [d.date, String(Number(d.hours))]))])));
+    setDeds(Object.fromEntries((r.lines ?? []).map((l) => [l.id, (l.deductions ?? []).map((d) => ({ ...d, key: nextKey++, amount: Number(d.amount).toFixed(2) }))])));
     setPays(Object.fromEntries((r.lines ?? []).map((l) => [l.id, { method: l.payment_method, ref: l.payment_ref }])));
-    setDirty(new Set());
+    setDirty(LINE_CLEAN);
     setPaysDirty(false);
   }
 
@@ -95,23 +110,39 @@ export default function RunWizard(p: Props) {
 
   /** Save what was typed; false when it could not be. */
   async function save(): Promise<boolean> {
-    if (dirty.size === 0 && !paysDirty) return true;
-    for (const id of dirty) {
-      if (rows[id]?.some((r) => isBad(r.hours) || isBad(r.rate) || isBad(r.amount))) {
-        onError(new Error(t('payroll.badNumber')));
-        return false;
-      }
+    if (!linesDirty && !paysDirty) return true;
+    if ([...dirty.earnings].some((id) => rows[id]?.some((r) => isBad(r.hours) || isBad(r.rate) || isBad(r.amount)))
+      || [...dirty.days].some((id) => Object.values(days[id] ?? {}).some(isBad))
+      || [...dirty.deductions].some((id) => deds[id]?.some((r) => isBad(r.amount)))) {
+      onError(new Error(t('payroll.badNumber')));
+      return false;
     }
     try {
       let r: PayRun | null = null;
-      if (dirty.size > 0) {
-        r = await setPayEarnings(companyID, runID, [...dirty].map((id) => ({
+      if (dirty.earnings.size > 0) {
+        r = await setPayEarnings(companyID, runID, [...dirty.earnings].map((id) => ({
           line_id: id,
-          // A row left blank is dropped; blank regular pay stays, ready for its hours.
-          earnings: (rows[id] ?? []).filter((x) => x.type === 'regular' || rowCents(x) > 0 || (evalAmount(x.hours) ?? 0) > 0).map((x) => {
+          // A row left blank is dropped; blank regular pay stays, ready for its
+          // hours. Computed rows come back from the server.
+          earnings: (rows[id] ?? []).filter((x) => !x.source && (x.type === 'regular' || rowCents(x) > 0 || (evalAmount(x.hours) ?? 0) > 0)).map((x) => {
             const hourly = types.find((y) => y.code === x.type)?.hourly;
             const num = (f: Field) => String(Number((evalAmount(x[f]) ?? 0).toFixed(DECIMALS[f])));
-            return { type: x.type, hours: hourly ? num('hours') : '0', rate: hourly ? num('rate') : '0', amount: num('amount'), memo: x.memo };
+            return { type: x.type, hours: hourly ? num('hours') : '0', rate: hourly ? num('rate') : '0', amount: num('amount'), memo: x.memo, source: '' as const };
+          }),
+        })));
+      }
+      if (dirty.days.size > 0) {
+        r = await setPayDays(companyID, runID, [...dirty.days].map((id) => ({
+          line_id: id,
+          days: Object.entries(days[id] ?? {}).map(([date, h]) => ({ date, hours: String(Number((evalAmount(h) ?? 0).toFixed(2))) })).filter((d) => d.hours !== '0'),
+        })));
+      }
+      if (dirty.deductions.size > 0) {
+        r = await setPayDeductions(companyID, runID, [...dirty.deductions].map((id) => ({
+          line_id: id,
+          deductions: (deds[id] ?? []).filter((x) => x.auto || toCents(x.amount) > 0).map((x) => {
+            const amount = centsText(toCents(x.amount)) || '0';
+            return { type: x.type, amount, wanted: amount, memo: x.memo, recurring_id: x.recurring_id, auto: x.auto };
           }),
         })));
       }
@@ -145,6 +176,19 @@ export default function RunWizard(p: Props) {
       setBusy(false);
     }
   }
+  /** Pay out everything owed to an employee. The balance follows from what was typed, so save first. */
+  const payVacation = (id: string) => act(async () => {
+    const r = await getPayRun(companyID, runID);
+    const l = r.lines!.find((x) => x.id === id)!;
+    const typed = (l.earnings ?? []).filter((e) => !e.source);
+    const had = typed.filter((e) => e.type === 'vacation_pay').reduce((a, e) => a + toCents(e.amount), 0);
+    const owed = toCents(l.vacation_balance) + had;
+    if (owed <= 0) return r;
+    return setPayEarnings(companyID, runID, [{ line_id: id, earnings: [
+      ...typed.filter((e) => e.type !== 'vacation_pay'),
+      { type: 'vacation_pay', hours: '0', rate: '0', amount: centsText(owed), memo: '', source: '' },
+    ] }]);
+  });
   const go = async (s: Step) => { if (await act()) setStep(s); };
 
   async function remove() {
@@ -164,6 +208,8 @@ export default function RunWizard(p: Props) {
   }
 
   const at = STEPS.indexOf(step);
+  const views = (['earnings', 'days', 'deductions'] as const).filter((v) => v === 'earnings' || (lines.length > 0
+    && (v === 'days' ? lines.some((l) => (draft ? l.pay_type === 'hourly' : l.days)) : draft || lines.some((l) => l.deductions))));
   const freqKey = `payroll.freq.${run.pay_frequency}` as TKey;
   return (
     <section className="card list-card pay-run">
@@ -189,12 +235,33 @@ export default function RunWizard(p: Props) {
         ))}
       </ol>
 
-      {step === 'entry' && (
+      {step === 'entry' && views.length > 1 && (
+        <div className="pr-views" role="tablist">
+          {views.map((v) => (
+            <button key={v} type="button" role="tab" aria-selected={v === view} className={v === view ? 'active' : ''} disabled={busy}
+              onClick={async () => { if (v !== view && await act()) setView(v); }}>{t(`payroll.view.${v}` as TKey)}</button>
+          ))}
+        </div>
+      )}
+      {step === 'entry' && view === 'days' && (
+        <DaysGrid run={run} days={days} busy={busy} setDays={(x) => {
+          touch('days', Object.keys(x).filter((id) => x[id] !== days[id]));
+          setDays(x);
+        }} />
+      )}
+      {step === 'entry' && view === 'deductions' && (
+        <DeductionsGrid run={run} types={deductionTypes} rows={deds} busy={busy}
+          newRow={(type) => ({ key: nextKey++, type, amount: '', wanted: '0', memo: '', recurring_id: '', auto: false })}
+          setRows={(id, rs) => { setDeds((m) => ({ ...m, [id]: rs })); touch('deductions', [id]); }}
+          onReset={(ids) => act(() => setPayDeductions(companyID, runID, ids.map((id) => ({ line_id: id, reset: true }))))} />
+      )}
+      {step === 'entry' && view === 'earnings' && (
         <Entry
+          payVacation={payVacation}
           companyID={companyID} run={run} types={types} rows={rows} busy={busy} onError={onError}
           setRows={(id, rs) => {
             setRows((m) => ({ ...m, [id]: rs }));
-            setDirty((d) => new Set(d).add(id));
+            touch('earnings', [id]);
           }}
           addEmployees={(ids) => act(async () => {
             let r = run;
@@ -220,8 +287,8 @@ export default function RunWizard(p: Props) {
             }}>{t('payroll.reopen')}</button>
         )}
         <div className="grow" />
-        {dirty.size + (paysDirty ? 1 : 0) > 0 && <span className="muted small">{t('payroll.unsaved')}</span>}
-        {(dirty.size > 0 || paysDirty) && <button className="ghost primary" type="button" disabled={busy} onClick={() => act()}>{t('common.save')}</button>}
+        {(linesDirty || paysDirty) && <span className="muted small">{t('payroll.unsaved')}</span>}
+        {(linesDirty || paysDirty) && <button className="ghost primary" type="button" disabled={busy} onClick={() => act()}>{t('common.save')}</button>}
         {step === 'pay' && draft && (
           <button className="primary" type="button" disabled={busy}
             onClick={async () => {
@@ -239,7 +306,7 @@ export default function RunWizard(p: Props) {
 
 // ── 1. Enter earnings ───────────────────────────────────────────────────────
 
-function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, removeLine, onError }: {
+function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, removeLine, payVacation, onError }: {
   companyID: string;
   run: PayRun;
   types: EarningType[];
@@ -248,6 +315,7 @@ function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, remov
   setRows: (lineID: string, rows: Row[]) => void;
   addEmployees: (ids: string[]) => void;
   removeLine: (lineID: string) => void;
+  payVacation: (lineID: string) => void;
   onError: (e: unknown) => void;
 }) {
   const { t } = useLang();
@@ -284,7 +352,7 @@ function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, remov
   function blank(type: string, l: PayLine): Row {
     const ty = typeOf(type);
     const base = Number(l.hourly_rate);
-    return { key: nextKey++, type, hours: '', amount: '', memo: '',
+    return { key: nextKey++, type, hours: '', amount: '', memo: '', source: '',
       rate: ty?.hourly && base > 0 ? String(Number((base * Number(ty.multiplier)).toFixed(4))) : '' };
   }
   const patch = (l: PayLine, key: number, x: Partial<Row>) => setRows(l.id, (rows[l.id] ?? []).map((r) => (r.key === key ? { ...r, ...x } : r)));
@@ -298,7 +366,7 @@ function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, remov
     setRows(l.id, [...(rows[l.id] ?? []), row]);
   }
   function addToAll() {
-    for (const l of lines) if (!rows[l.id]?.some((r) => r.type === bulk)) setRows(l.id, [...(rows[l.id] ?? []), blank(bulk, l)]);
+    for (const l of lines) if (!rows[l.id]?.some((r) => r.type === bulk && !r.source)) setRows(l.id, [...(rows[l.id] ?? []), blank(bulk, l)]);
   }
   /** "7.5*5+4" becomes 41.5 when the field is left. */
   function settle(l: PayLine, r: Row, f: Field) {
@@ -333,7 +401,7 @@ function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, remov
     for (const [id, v] of sets) {
       const line = lines.find((x) => x.id === id)!;
       const cur = rows[id] ?? [];
-      const hit = id === l.id ? r : cur.find((x) => x.type === r.type);
+      const hit = id === l.id ? r : cur.find((x) => x.type === r.type && !x.source);
       setRows(id, hit ? cur.map((x) => (x.key === hit.key ? { ...x, [f]: v } : x)) : [...cur, { ...blank(r.type, line), [f]: v }]);
     }
     setNote(t('payroll.pasted').replace('{n}', String(sets.size)) + (missed ? ` ${t('payroll.pasteMissed').replace('{n}', String(missed))}` : ''));
@@ -405,8 +473,18 @@ function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, remov
               const list: (Row | null)[] = rs.length ? rs : [null];
               return list.map((r, i) => (
                 <tr key={r?.key ?? `${l.id}-none`} data-row={r?.key} className={i === 0 ? 'pr-first' : 'pr-more'}>
-                  <td>{i === 0 && <><b>{l.employee_name}</b> <span className="muted small">{l.employee_no} · {l.province}</span></>}</td>
-                  {r === null ? <td colSpan={5} className="muted">{t('payroll.noEarnings')}</td> : draft ? (
+                  <td>{i === 0 && <><b>{l.employee_name}</b> <span className="muted small">{l.employee_no} · {l.province}</span>
+                    {l.vacation_method === 'accrue' && (
+                      <div className="muted small" title={t('payroll.vacBalanceHint')}>{t('payroll.vacBalance')} {fmt(l.vacation_balance)}
+                        {draft && toUnits(l.vacation_balance) > 0n && <> <button className="link" type="button" disabled={busy} onClick={() => payVacation(l.id)}>{t('payroll.vacPayOut')}</button></>}</div>
+                    )}</>}</td>
+                  {r === null ? <td colSpan={5} className="muted">{t('payroll.noEarnings')}</td> : r.source ? (
+                    <>
+                      <td>{label(r.type)} <span className="badge-muted" title={t(`payroll.source.${r.source}Hint` as TKey)}>{t(`payroll.source.${r.source}` as TKey)}</span></td>
+                      <td className="num">{r.hours}</td><td className="num">{r.rate && Number(r.rate)}</td>
+                      <td className="num">{fmtCents(rowCents(r))}</td><td />
+                    </>
+                  ) : draft ? (
                     <>
                       <td>
                         <select value={r.type} disabled={busy} title={hint(r.type)} aria-label={`${l.employee_name} ${t('payroll.earningType')}`}
@@ -430,7 +508,7 @@ function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, remov
                   <td className="num">{i === 0 && <b>{fmtCents(lineCents(l.id))}</b>}</td>
                   {draft && (
                     <td className="pr-row-actions">
-                      {r && <button className="ghost" type="button" disabled={busy} title={t('payroll.removeEarning')} aria-label={`${l.employee_name} ${t('payroll.removeEarning')}`}
+                      {r && !r.source && <button className="ghost" type="button" disabled={busy} title={t('payroll.removeEarning')} aria-label={`${l.employee_name} ${t('payroll.removeEarning')}`}
                         onClick={() => setRows(l.id, rs.filter((x) => x.key !== r.key))}><X size={14} /></button>}
                       {i === list.length - 1 && <button className="ghost primary" type="button" disabled={busy} title={t('payroll.addEarning')} aria-label={`${l.employee_name} ${t('payroll.addEarning')}`}
                         onClick={() => add(l, offCycle ? 'bonus' : 'tips')}><Plus size={14} /></button>}
@@ -455,6 +533,8 @@ function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, remov
 
 // ── 2. Review ───────────────────────────────────────────────────────────────
 
+/** Everything that leaves the bank for a run: net pay, CRA, and what was withheld for others. */
+const cashOut = (r: PayRun) => toUnits(r.totals.net) + toUnits(r.totals.remittance) + toUnits(r.totals.withheld);
 const employerCost = (l: PayLine) => toUnits(l.employer_cpp) + toUnits(l.employer_cpp2) + toUnits(l.employer_ei);
 
 function Review({ run }: { run: PayRun }) {
@@ -462,6 +542,7 @@ function Review({ run }: { run: PayRun }) {
   const lines = run.lines ?? [];
   const has = (f: (l: PayLine) => string) => lines.some((l) => toUnits(f(l)) > 0n);
   const showCPP2 = has((l) => l.cpp2), showPaid = has((l) => l.tips_paid), showExtra = has((l) => l.non_taxable);
+  const showOther = has((l) => l.other_deductions);
   const showPrev = lines.some((l) => l.previous);
   const sum = (f: (l: PayLine) => string) => fmtUnits(lines.reduce((a, l) => a + toUnits(f(l)), 0n));
   /** Net changed by more than 20% from the previous pay. */
@@ -473,9 +554,16 @@ function Review({ run }: { run: PayRun }) {
   };
   const zero = lines.filter((l) => toUnits(l.gross) + toUnits(l.non_taxable) === 0n);
   const changed = lines.filter(jumped);
+  const names = (ls: PayLine[]) => ls.slice(0, 5).map((l) => l.employee_name).join(', ') + (ls.length > 5 ? '…' : '');
+  const cut = lines.filter((l) => l.deductions?.some((d) => toUnits(d.wanted) > toUnits(d.amount)));
+  const overdrawn = lines.filter((l) => toUnits(l.vacation_balance) < 0n);
+  const leaving = lines.filter((l) => l.termination_date && l.termination_date <= run.pay_date && toUnits(l.vacation_balance) > 0n);
   return (
     <>
-      {zero.length > 0 && <p className="je-warn">{t('payroll.warnZero').replace('{n}', String(zero.length))} {zero.slice(0, 5).map((l) => l.employee_name).join(', ')}{zero.length > 5 && '…'}</p>}
+      {zero.length > 0 && <p className="je-warn">{t('payroll.warnZero').replace('{n}', String(zero.length))} {names(zero)}</p>}
+      {leaving.length > 0 && <p className="je-warn">{t('payroll.warnLeaving')} {names(leaving)}</p>}
+      {overdrawn.length > 0 && <p className="je-warn">{t('payroll.warnOverdrawn')} {names(overdrawn)}</p>}
+      {cut.length > 0 && <p className="je-warn">{t('payroll.warnCut')} {names(cut)}</p>}
       {changed.length > 0 && <p className="je-warn">{t('payroll.warnChange').replace('{n}', String(changed.length))}</p>}
       <div className="pr-scroll">
         <table className="report">
@@ -484,6 +572,7 @@ function Review({ run }: { run: PayRun }) {
               <th>{t('payroll.employee')}</th><th className="num">{t('payroll.hours')}</th><th className="num">{t('payroll.gross')}</th>
               <th className="num">{t('payroll.cpp')}</th>{showCPP2 && <th className="num">{t('payroll.cpp2')}</th>}<th className="num">{t('payroll.ei')}</th>
               <th className="num">{t('payroll.fedTax')}</th><th className="num">{t('payroll.provTax')}</th>
+              {showOther && <th className="num">{t('payroll.otherDeductions')}</th>}
               {showPaid && <th className="num">{t('payroll.et.tips_paid')}</th>}{showExtra && <th className="num">{t('payroll.et.reimbursement')}</th>}
               <th className="num">{t('payroll.net')}</th>{showPrev && <th className="num">{t('payroll.previousNet')}</th>}
               <th className="num">{t('payroll.employerCost')}</th>
@@ -497,11 +586,14 @@ function Review({ run }: { run: PayRun }) {
                   <div className="muted small">
                     {(l.earnings ?? []).filter((e) => toUnits(e.amount) > 0n).map((e) => `${t(`payroll.et.${e.type}` as TKey)} ${fmt(e.amount)}`).join(' · ')}
                   </div>
+                  {!!l.deductions?.length && <div className="muted small">{l.deductions.filter((d) => toUnits(d.amount) > 0n).map((d) => `${t(`payroll.dt.${d.type}` as TKey)} −${fmt(d.amount)}`).join(' · ')}</div>}
+                  {l.vacation_method === 'accrue' && <div className="muted small">{t('payroll.vacEarned')} +{fmt(l.vacation_accrued)} · {t('payroll.vacBalance')} {fmt(l.vacation_balance)}</div>}
                 </td>
                 <td className="num">{Number(l.hours) || ''}</td>
                 <td className="num">{fmt(l.gross)}</td>
                 <td className="num">{fmt(l.cpp)}</td>{showCPP2 && <td className="num">{fmt(l.cpp2)}</td>}<td className="num">{fmt(l.ei)}</td>
                 <td className="num">{fmt(l.federal_tax)}</td><td className="num">{fmt(l.provincial_tax)}</td>
+                {showOther && <td className="num">{toUnits(l.other_deductions) > 0n && fmt(l.other_deductions)}</td>}
                 {showPaid && <td className="num">{toUnits(l.tips_paid) > 0n && `−${fmt(l.tips_paid)}`}</td>}
                 {showExtra && <td className="num">{toUnits(l.non_taxable) > 0n && fmt(l.non_taxable)}</td>}
                 <td className={`num${jumped(l) ? ' neg' : ''}`}><b>{fmt(l.net)}</b></td>
@@ -514,6 +606,7 @@ function Review({ run }: { run: PayRun }) {
               <td className="num">{fmt(run.totals.gross)}</td><td className="num">{sum((l) => l.cpp)}</td>
               {showCPP2 && <td className="num">{sum((l) => l.cpp2)}</td>}<td className="num">{sum((l) => l.ei)}</td>
               <td className="num">{sum((l) => l.federal_tax)}</td><td className="num">{sum((l) => l.provincial_tax)}</td>
+              {showOther && <td className="num">{fmt(run.totals.other_deductions)}</td>}
               {showPaid && <td className="num">−{fmt(run.totals.tips_paid)}</td>}{showExtra && <td className="num">{fmt(run.totals.non_taxable)}</td>}
               <td className="num">{fmt(run.totals.net)}</td>{showPrev && <td className="num">{sum((l) => l.previous?.net ?? '0')}</td>}
               <td className="num">{fmt(run.totals.employer_cost)}</td>
@@ -523,6 +616,7 @@ function Review({ run }: { run: PayRun }) {
       </div>
       <p className="muted small">
         {t('payroll.remittance')}: <b>{fmt(run.totals.remittance)}</b>
+        {toUnits(run.totals.vacation_accrued) > 0n && <> · {t('payroll.vacEarned')}: <b>{fmt(run.totals.vacation_accrued)}</b></>}
         {lines[0]?.edition && <> · {t('payroll.edition')}: {lines[0].edition}</>}
       </p>
     </>
@@ -543,9 +637,11 @@ function Payments({ run, pays, setPays }: {
   const numbers = chequeNumbers(start, cheques.length);
   const tot = run.totals;
   const facts: [TKey, string][] = [
-    ['payroll.gross', fmt(tot.gross)], ['payroll.deductions', fmt(tot.employee_deductions)], ['payroll.net', fmt(tot.net)],
+    ['payroll.gross', fmt(tot.gross)], ['payroll.deductions', fmt(tot.employee_deductions)],
+    ...(toUnits(tot.other_deductions) > 0n ? [['payroll.otherDeductions', fmt(tot.other_deductions)] as [TKey, string]] : []),
+    ['payroll.net', fmt(tot.net)],
     ['payroll.employerCost', fmt(tot.employer_cost)], ['payroll.remittance', fmt(tot.remittance)],
-    ['payroll.cashOut', fmtUnits(toUnits(tot.net) + toUnits(tot.remittance))],
+    ['payroll.cashOut', fmtUnits(cashOut(run))],
   ];
   return (
     <div className="pr-pay">
@@ -597,7 +693,6 @@ function Payments({ run, pays, setPays }: {
 
 function Done({ run, runs, companyID, onStubs }: { run: PayRun; runs: PayRun[]; companyID: string; onStubs: () => void }) {
   const { t } = useLang();
-  const cash = (r: PayRun) => toUnits(r.totals.net) + toUnits(r.totals.remittance);
   const before = runs
     .filter((r) => r.id !== run.id && r.status === 'finalized' && r.run_type === run.run_type && r.pay_frequency === run.pay_frequency
       && (r.pay_date < run.pay_date || (r.pay_date === run.pay_date && r.finalized_at < run.finalized_at)))
@@ -607,8 +702,8 @@ function Done({ run, runs, companyID, onStubs }: { run: PayRun; runs: PayRun[]; 
       <div className="pr-cards">
         <div><span>{t('payroll.net')}</span><b>{fmt(run.totals.net)}</b></div>
         <div><span>{t('payroll.remittance')}</span><b>{fmt(run.totals.remittance)}</b></div>
-        <div><span>{t('payroll.cashOut')}</span><b>{fmtUnits(cash(run))}</b>
-          {before && <small className="muted">{t('payroll.lastRun')} {before.pay_date}: {fmtUnits(cash(before))}</small>}</div>
+        <div><span>{t('payroll.cashOut')}</span><b>{fmtUnits(cashOut(run))}</b>
+          {before && <small className="muted">{t('payroll.lastRun')} {before.pay_date}: {fmtUnits(cashOut(before))}</small>}</div>
       </div>
       <div className="pr-tools">
         <button className="primary act" type="button" onClick={onStubs}><Printer size={14} /> {t('payroll.stubs')}</button>

@@ -1,11 +1,12 @@
 import { type FormEvent, useEffect, useState } from 'react';
+import { Plus, X } from 'lucide-react';
 import { createEmployee, getEmployee, getPayrollSettings, listEmployees, revealSIN, setYTDOpening, updateEmployee } from '../../lib/api';
 import { useCreateIntent } from '../../lib/createIntent';
 import { todayStr } from '../../lib/fiscalYear';
 import { useLang, type TKey } from '../../lib/i18n';
 import { fmtUnits, toUnits } from '../../lib/money';
-import { FREQUENCIES, missingForT4, PROVINCES } from '../../lib/payroll';
-import type { Employee, PaymentMethod, YTDOpening } from '../../lib/types';
+import { FREQUENCIES, missingForT4, PROVINCES, vacationRateLow } from '../../lib/payroll';
+import type { DeductionType, Employee, PaymentMethod, RecurringDeduction, VacationMethod, YTDOpening } from '../../lib/types';
 
 const fmt = (s: string | undefined) => fmtUnits(toUnits(s));
 
@@ -20,6 +21,7 @@ const blankEmployee = (): Partial<Employee> => ({
   provincial_claim: null, ontario_dependants: 0, cpp_exempt: false, ei_exempt: false,
   hire_date: todayStr(), termination_date: '', birth_date: '', job_title: '', address_line: '', city: '',
   address_region: '', postal_code: '', dental_code: null, payment_method: 'cheque', sin_last3: '', sin_expiry: '',
+  vacation_method: 'none', vacation_rate: '4', vacation_opening: '', auto_overtime: true, deductions: [],
 });
 
 export default function EmployeesTab({ companyID, say }: { companyID: string; say: Say }) {
@@ -27,6 +29,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
   const [list, setList] = useState<Employee[]>([]);
   const [form, setForm] = useState<Partial<Employee>>(blankEmployee);
   const [sinReady, setSinReady] = useState(true);
+  const [dedTypes, setDedTypes] = useState<DeductionType[]>([]);
   // "＋ New › Add employee": a blank form.
   useCreateIntent(['employee'], () => setForm(blankEmployee()));
   const [busy, setBusy] = useState(false);
@@ -40,7 +43,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
   }
   useEffect(() => {
     refresh();
-    getPayrollSettings(companyID).then((s) => setSinReady(s.sin_ready)).catch(say.error);
+    getPayrollSettings(companyID).then((s) => { setSinReady(s.sin_ready); setDedTypes(s.deduction_types); }).catch(say.error);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
 
@@ -55,6 +58,9 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
         annual_salary: form.annual_salary || '0',
         hourly_rate: form.hourly_rate || '0',
         default_hours: form.default_hours || '0',
+        vacation_rate: form.vacation_rate || '0',
+        vacation_opening: form.vacation_opening || '0',
+        deductions: (form.deductions ?? []).map((d) => ({ ...d, amount: d.amount || '0', percent: d.percent || '0', limit_total: d.limit_total || '0' })),
         federal_claim: form.federal_claim === '' ? null : form.federal_claim,
         provincial_claim: form.provincial_claim === '' ? null : form.provincial_claim,
       };
@@ -135,6 +141,30 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
             <label>{t('payroll.termDate')}<input type="date" value={form.termination_date ?? ''} onChange={(e) => set({ termination_date: e.target.value })} /></label>
           </div>
 
+          <h3 className="pr-group">{t('payroll.group.vacation')}</h3>
+          <div className="form-row">
+            <label title={t(`payroll.vac.${form.vacation_method}Hint` as TKey)}>
+              {t('payroll.vacMethod')}
+              <select value={form.vacation_method} onChange={(e) => set({ vacation_method: e.target.value as VacationMethod })}>
+                {(['none', 'each_pay', 'accrue'] as const).map((m) => <option key={m} value={m}>{t(`payroll.vac.${m}` as TKey)}</option>)}
+              </select>
+            </label>
+            {form.vacation_method !== 'none' && (
+              <label>{t('payroll.vacRate')}<input className="w-60 num" value={form.vacation_rate ?? ''} onChange={(e) => set({ vacation_rate: e.target.value })} required /></label>
+            )}
+            {(form.vacation_method === 'accrue' || Number(form.vacation_opening) !== 0) && (
+              <label title={t('payroll.vacOpeningHint')}>{t('payroll.vacOpening')}<input className="w-120 num" value={form.vacation_opening ?? ''} onChange={(e) => set({ vacation_opening: e.target.value })} /></label>
+            )}
+            {form.pay_type === 'hourly' && form.province === 'BC' && (
+              <label className="check" title={t('payroll.autoOvertimeHint')}><input type="checkbox" checked={!!form.auto_overtime} onChange={(e) => set({ auto_overtime: e.target.checked })} /> {t('payroll.autoOvertime')}</label>
+            )}
+          </div>
+          <p className="muted small">{t(`payroll.vac.${form.vacation_method}Hint` as TKey)}</p>
+          {vacationRateLow({ ...(form as Employee), status: 'active' }, todayStr()) && <p className="je-warn">{t('payroll.vacRateLow')}</p>}
+
+          <h3 className="pr-group">{t('payroll.group.deductions')}</h3>
+          <RecurringDeductions rows={form.deductions ?? []} types={dedTypes} set={(deductions) => set({ deductions })} />
+
           <h3 className="pr-group">{t('payroll.group.t4')}</h3>
           <div className="form-row">
             <SINField key={form.id ?? 'new'} companyID={companyID} form={form} set={set} ready={sinReady} say={say} />
@@ -204,7 +234,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
                   <td>{t(`payroll.freq.${e.pay_frequency}` as TKey)}</td>
                   <td>{e.pay_type === 'salary' ? t('payroll.salary') : t('payroll.hourly')}</td>
                   <td className="num">{e.pay_type === 'salary' ? fmt(e.annual_salary) : fmt(e.hourly_rate)}</td>
-                  <td>{e.hire_date}</td>
+                  <td>{e.hire_date}{vacationRateLow(e, todayStr()) && <> <span className="badge-warn" title={t('payroll.vacRateLow')}>{t('payroll.vacRateLowShort')}</span></>}</td>
                   <td>
                     {missing.map((m) => <span key={m} className="badge-warn">{t(`payroll.missing.${m}` as TKey)}</span>)}
                     {expired && <span className="badge-warn">{t('payroll.sinExpired')}</span>}
@@ -222,6 +252,50 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
         </table>
       </section>
     </>
+  );
+}
+
+/** What comes off every regular pay besides CPP, EI and tax. */
+function RecurringDeductions({ rows, types, set }: { rows: RecurringDeduction[]; types: DeductionType[]; set: (x: RecurringDeduction[]) => void }) {
+  const { t } = useLang();
+  const patch = (i: number, x: Partial<RecurringDeduction>) => set(rows.map((r, k) => (k === i ? { ...r, ...x } : r)));
+  const isPercent = (r: RecurringDeduction) => r.percent !== '' && Number(r.percent) !== 0 || r.amount === '';
+  const text = (s: string) => (s !== '' && Number(s) === 0 ? '' : s);
+  return (
+    <div className="pr-recurring">
+      {rows.length > 0 && (
+        <table className="report">
+          <thead><tr>
+            <th>{t('payroll.dedType')}</th><th>{t('payroll.dedBasis')}</th><th className="num">{t('payroll.dedPerPay')}</th>
+            <th className="num" title={t('payroll.dedLimitHint')}>{t('payroll.dedLimit')}</th><th className="num">{t('payroll.dedTaken')}</th><th>{t('payroll.memo')}</th><th />
+          </tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={r.id ?? `new${i}`}>
+                <td><select value={r.type} aria-label={t('payroll.dedType')} onChange={(e) => patch(i, { type: e.target.value })}>
+                  {types.map((x) => <option key={x.code} value={x.code}>{t(`payroll.dt.${x.code}` as TKey)}</option>)}
+                </select></td>
+                <td><select value={isPercent(r) ? 'percent' : 'amount'} aria-label={t('payroll.dedBasis')}
+                  onChange={(e) => patch(i, e.target.value === 'percent' ? { percent: '', amount: '' } : { percent: '0', amount: '0' })}>
+                  <option value="amount">{t('payroll.dedFixed')}</option><option value="percent">{t('payroll.dedPercent')}</option>
+                </select></td>
+                <td className="num"><input className="w-90 num" inputMode="decimal" required aria-label={t('payroll.dedPerPay')}
+                  value={isPercent(r) ? r.percent : text(r.amount)}
+                  onChange={(e) => patch(i, isPercent(r) ? { percent: e.target.value, amount: '' } : { amount: e.target.value || '0', percent: '0' })} />{isPercent(r) && ' %'}</td>
+                <td className="num"><input className="w-90 num" inputMode="decimal" aria-label={t('payroll.dedLimit')} placeholder={t('payroll.dedNoLimit')}
+                  value={text(r.limit_total)} onChange={(e) => patch(i, { limit_total: e.target.value })} /></td>
+                <td className="num muted">{fmt(r.taken ?? '0')}</td>
+                <td><input value={r.memo} maxLength={200} aria-label={t('payroll.memo')} onChange={(e) => patch(i, { memo: e.target.value })} /></td>
+                <td><button className="ghost" type="button" title={t('payroll.removeDed')} aria-label={t('payroll.removeDed')} onClick={() => set(rows.filter((_, k) => k !== i))}><X size={14} /></button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <button className="ghost act" type="button" disabled={!types.length}
+        onClick={() => set([...rows, { type: types[0].code, amount: '0', percent: '0', limit_total: '0', memo: '' }])}><Plus size={14} /> {t('payroll.addDed')}</button>
+      {rows.length > 0 && <p className="muted small">{t('payroll.dedRecurringHint')}</p>}
+    </div>
   );
 }
 

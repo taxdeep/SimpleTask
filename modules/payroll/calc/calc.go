@@ -35,8 +35,12 @@ type Input struct {
 	// earlier this year and the additional CPP deducted on them.
 	PriorBonus, PriorBonusF5 decimal.Decimal
 
-	RPP       decimal.Decimal // F: registered pension plan contribution per pay
-	UnionDues decimal.Decimal // U1 per pay
+	// RPP (F) and UnionDues (U1) are the pension plan or RRSP contributions and
+	// the union dues taken from the periodic pay; with UsualGross, the usual ones.
+	RPP, UnionDues decimal.Decimal
+	// BonusDeductions (F3) are the same deductions taken from the bonus, and
+	// PriorBonusDeductions (F4) those taken from the year's earlier bonuses.
+	BonusDeductions, PriorBonusDeductions decimal.Decimal
 
 	// Year-to-date amounts before this pay (D, D2, PIYTD, D1).
 	YTDCPP, YTDCPP2, YTDPensionable, YTDEI decimal.Decimal
@@ -204,11 +208,11 @@ func Calculate(in Input) (Result, error) {
 	// without it (step 2), both on top of the year's earlier bonuses.
 	if in.Bonus.IsPositive() {
 		r.BonusF5 = round2(f5b)
-		prior := floor0(in.PriorBonus.Sub(in.PriorBonusF5))
-		a1 := annual.Add(floor0(in.Bonus.Sub(f5b))).Add(prior)
+		prior := floor0(in.PriorBonus.Sub(in.PriorBonusF5).Sub(in.PriorBonusDeductions))
+		a1 := annual.Add(floor0(in.Bonus.Sub(f5b).Sub(in.BonusDeductions))).Add(prior)
 		var fed, provTax decimal.Decimal
 		if a1.LessThanOrEqual(lowIncomeLimit) {
-			fed = round2(in.Bonus.Mul(lowIncomeRate))
+			fed = round2(floor0(in.Bonus.Sub(in.BonusDeductions)).Mul(lowIncomeRate))
 		} else {
 			c1, e1 := t.credits(regC, regEI, in.YTDCPP.Add(c), in.YTDEI.Add(ei), in.PriorBonus.Add(in.Bonus))
 			c0, e0 := t.credits(regC, regEI, in.YTDCPP.Add(c), in.YTDEI.Add(ei), in.PriorBonus)

@@ -2,6 +2,8 @@ package payroll
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -39,11 +41,14 @@ type EarningType struct {
 	// AlreadyPaid amounts were handed over before the pay run (tips paid out in
 	// cash at the end of a shift): deductions apply, net pay excludes them.
 	AlreadyPaid bool `json:"already_paid"`
+	// Vacationable earnings are wages that vacation pay is a percentage of.
+	// Tips, reimbursements and purely discretionary bonuses are not.
+	Vacationable bool `json:"vacationable"`
 }
 
 func hourlyType(code, multiplier string) EarningType {
 	return EarningType{Code: code, Hourly: true, Multiplier: decimal.RequireFromString(multiplier),
-		Tax: taxPeriodic, Post: postWages}
+		Tax: taxPeriodic, Post: postWages, Vacationable: true}
 }
 
 // EarningTypes is the catalogue, in the order it is offered. Codes are stored
@@ -57,12 +62,13 @@ var EarningTypes = []EarningType{
 	hourlyType("vacation_taken", "1"),
 	{Code: "tips", Tax: taxPeriodic, Post: postTips},
 	{Code: "tips_paid", Tax: taxPeriodic, Post: postTips, AlreadyPaid: true},
-	{Code: "commission", Tax: taxPeriodic, Post: postWages},
-	{Code: "commission_irregular", Tax: taxBonus, Post: postWages},
+	{Code: "commission", Tax: taxPeriodic, Post: postWages, Vacationable: true},
+	{Code: "commission_irregular", Tax: taxBonus, Post: postWages, Vacationable: true},
 	{Code: "bonus", Tax: taxBonus, Post: postWages},
-	{Code: "retro", Tax: taxBonus, Post: postWages},
-	{Code: "vacation_pay", Tax: taxBonus, Post: postWages},
-	{Code: "other", Tax: taxPeriodic, Post: postWages},
+	{Code: "bonus_performance", Tax: taxBonus, Post: postWages, Vacationable: true},
+	{Code: "retro", Tax: taxBonus, Post: postWages, Vacationable: true},
+	{Code: "vacation_pay", Tax: taxBonus, Post: postWages, Vacationable: true},
+	{Code: "other", Tax: taxPeriodic, Post: postWages, Vacationable: true},
 	{Code: "reimbursement", Tax: taxNone, Post: postReimbursement},
 }
 
@@ -84,7 +90,15 @@ type Earning struct {
 	Rate   decimal.Decimal `json:"rate"`
 	Amount decimal.Decimal `json:"amount"`
 	Memo   string          `json:"memo"`
+	// Source is "" for an earning typed in; the others are computed with the
+	// run and cannot be edited.
+	Source string `json:"source"`
 }
+
+const (
+	sourceDays     = "days"     // from the daily hours
+	sourceVacation = "vacation" // vacation pay paid with every pay
+)
 
 // LineEarnings replaces every earning of one pay line.
 type LineEarnings struct {
@@ -122,8 +136,9 @@ func normalizeEarning(e *Earning) error {
 	return nil
 }
 
-// SetEarnings replaces the earnings of the given lines of a draft run and
-// recalculates it.
+// SetEarnings replaces the earnings typed in on the given lines of a draft run
+// and recalculates it. Computed ones (with a Source) are ignored in the input
+// and kept.
 func (s *Service) SetEarnings(ctx context.Context, tx platform.Tx, runID string, in []LineEarnings) (Run, error) {
 	if _, err := s.draft(ctx, tx, runID); err != nil {
 		return Run{}, err
@@ -132,23 +147,17 @@ func (s *Service) SetEarnings(ctx context.Context, tx platform.Tx, runID string,
 		if len(le.Earnings) > 50 {
 			return Run{}, fail("earning.too_many", "a pay line takes at most 50 earnings")
 		}
-		for i := range le.Earnings {
-			if err := normalizeEarning(&le.Earnings[i]); err != nil {
+		typed := manualEarnings(le.Earnings)
+		for i := range typed {
+			if err := normalizeEarning(&typed[i]); err != nil {
 				return Run{}, err
 			}
 		}
-		var exists bool
-		if isUUID(le.LineID) {
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM payroll.run_lines
-				WHERE company_id = $1 AND run_id = $2 AND id = $3)`,
-				string(tx.CompanyID()), runID, le.LineID).Scan(&exists); err != nil {
-				return Run{}, fmt.Errorf("payroll: find line: %w", err)
-			}
+		if _, err := s.lineEmployee(ctx, tx, runID, le.LineID); err != nil {
+			return Run{}, err
 		}
-		if !exists {
-			return Run{}, fail("line.not_found", "pay line not found")
-		}
-		if err := s.replaceEarnings(ctx, tx, le.LineID, le.Earnings); err != nil {
+		// calculate brings the computed rows back.
+		if err := s.replaceEarnings(ctx, tx, le.LineID, typed); err != nil {
 			return Run{}, err
 		}
 	}
@@ -158,6 +167,24 @@ func (s *Service) SetEarnings(ctx context.Context, tx platform.Tx, runID string,
 	return s.GetRun(ctx, tx, runID)
 }
 
+// lineEmployee returns the employee of a line of the run.
+func (s *Service) lineEmployee(ctx context.Context, tx platform.Tx, runID, lineID string) (string, error) {
+	var id string
+	err := sql.ErrNoRows
+	if isUUID(lineID) {
+		err = tx.QueryRowContext(ctx, `SELECT employee_id::text FROM payroll.run_lines
+			WHERE company_id = $1 AND run_id = $2 AND id = $3`,
+			string(tx.CompanyID()), runID, lineID).Scan(&id)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fail("line.not_found", "pay line not found")
+	}
+	if err != nil {
+		return "", fmt.Errorf("payroll: find line: %w", err)
+	}
+	return id, nil
+}
+
 func (s *Service) replaceEarnings(ctx context.Context, tx platform.Tx, lineID string, es []Earning) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM payroll.run_earnings WHERE company_id = $1 AND line_id = $2`,
 		string(tx.CompanyID()), lineID); err != nil {
@@ -165,10 +192,10 @@ func (s *Service) replaceEarnings(ctx context.Context, tx platform.Tx, lineID st
 	}
 	for i, e := range es {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO payroll.run_earnings (company_id, line_id, seq, type, hours, rate, amount, memo)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			INSERT INTO payroll.run_earnings (company_id, line_id, seq, type, hours, rate, amount, memo, source)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 			string(tx.CompanyID()), lineID, i+1, e.Type, e.Hours.String(), e.Rate.String(),
-			e.Amount.String(), e.Memo); err != nil {
+			e.Amount.String(), e.Memo, e.Source); err != nil {
 			return fmt.Errorf("payroll: save earning: %w", err)
 		}
 	}
@@ -178,7 +205,7 @@ func (s *Service) replaceEarnings(ctx context.Context, tx platform.Tx, lineID st
 // earnings returns the earnings of every line of a run, by line ID.
 func (s *Service) earnings(ctx context.Context, tx platform.Tx, runID string) (map[string][]Earning, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT x.line_id::text, x.type, x.hours, x.rate, x.amount, x.memo
+		SELECT x.line_id::text, x.type, x.hours, x.rate, x.amount, x.memo, x.source
 		FROM payroll.run_earnings x JOIN payroll.run_lines l ON l.id = x.line_id
 		WHERE x.company_id = $1 AND l.run_id = $2 ORDER BY x.line_id, x.seq`,
 		string(tx.CompanyID()), runID)
@@ -190,7 +217,7 @@ func (s *Service) earnings(ctx context.Context, tx platform.Tx, runID string) (m
 	for rows.Next() {
 		var id string
 		var e Earning
-		if err := rows.Scan(&id, &e.Type, &e.Hours, &e.Rate, &e.Amount, &e.Memo); err != nil {
+		if err := rows.Scan(&id, &e.Type, &e.Hours, &e.Rate, &e.Amount, &e.Memo, &e.Source); err != nil {
 			return nil, err
 		}
 		out[id] = append(out[id], e)
@@ -218,6 +245,9 @@ type lineSums struct {
 	tipsPaid   decimal.Decimal // part of gross, already in the employee's hands
 	nonTaxable decimal.Decimal // on top of gross
 }
+
+// withoutTips is the pay that a percentage deduction is taken of.
+func (x lineSums) withoutTips() decimal.Decimal { return x.gross.Sub(x.tips).Sub(x.tipsPaid) }
 
 func sumEarnings(es []Earning, offCycle bool) lineSums {
 	var x lineSums
