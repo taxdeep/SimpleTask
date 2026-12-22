@@ -11,6 +11,8 @@ import type {
   BankAccount,
   BankTransaction,
   RegisterLine,
+  BankSplitLine,
+  UndepositedItem,
   RecReport,
   Reconciliation,
   ReconciliationInput,
@@ -198,6 +200,16 @@ const BANK_ERRORS: Record<string, [string, string]> = {
   counter_required: ['请选择对方科目', 'Choose a counter account'],
   tx_not_posted: ['该交易已作废', 'The transaction is already void'],
   tx_not_found: ['交易不存在', 'Transaction not found'],
+  split_mismatch: ['拆分行合计与交易金额不一致', 'The split lines do not add up to the amount'],
+  counter_is_bank: ['对方科目不能是银行账户本身', 'The counter account cannot be the bank account itself'],
+  transfer_same_account: ['转出和转入账户不能相同', 'Choose two different accounts'],
+  transfer_amount_mismatch: ['两个账户币种相同，转出与转入金额必须相等', 'Both accounts use the same currency: the amounts must be equal'],
+  to_amount_required: ['跨币种转账请填写转入金额', 'Enter the amount received (the currencies differ)'],
+  deposit_empty: ['请勾选要存入的收款', 'Choose the receipts to deposit'],
+  deposit_item_unavailable: ['部分收款已被存入或作废，请刷新', 'Some receipts were already deposited or voided; reload'],
+  deposit_currency: ['收款币种与银行账户币种不同，不能存入', 'A receipt in another currency cannot be deposited to this account'],
+  no_undeposited_account: ['科目表中没有"未存入款项"科目', 'The chart has no undeposited funds account'],
+  duplicate: ['该交易已登记过（重复提交）', 'This transaction was already recorded'],
   entry_reconciled: ['该分录已在完成的对账中勾对；需先撤销那次对账，才能作废或冲销', 'This entry is reconciled on a completed statement; reopen that reconciliation before voiding or reversing it'],
 };
 
@@ -558,6 +570,8 @@ export async function postARReceipt(
     amount: string;
     /** Apply to this invoice, up to its open balance. */
     invoice_id?: string;
+    /** Account debited: a bank / cash account; omitted = undeposited funds (or the AR setting). */
+    account_code?: string;
     /** Apply to invoices with explicit amounts (overrides invoice_id). */
     allocations?: AllocationInput[];
     idempotency_key: string;
@@ -605,6 +619,8 @@ export async function postAPPayment(
     amount: string;
     /** Apply to this bill, up to its open balance. */
     bill_id?: string;
+    /** Account credited: a bank / cash account; omitted = the default cash account. */
+    account_code?: string;
     /** Apply to bills with explicit amounts (overrides bill_id). */
     allocations?: AllocationInput[];
     idempotency_key: string;
@@ -1060,6 +1076,31 @@ export async function bankRegister(companyID: string, accountID: string): Promis
   return (await request<RegisterLine[]>(`/c/${companyID}/bank/accounts/${accountID}/register`)) ?? [];
 }
 
+/** POST …/bank/transfers — move money between two bank accounts. */
+export async function postBankTransfer(companyID: string, input: {
+  from_account_id: string; to_account_id: string; date: string;
+  amount: string; to_amount?: string; description?: string; reference?: string; idempotency_key: string;
+}): Promise<BankTransaction> {
+  return request(`/c/${companyID}/bank/transfers`, json('POST', input));
+}
+
+/** GET …/bank/transfers — newest first. */
+export async function listBankTransfers(companyID: string): Promise<BankTransaction[]> {
+  return (await request<BankTransaction[]>(`/c/${companyID}/bank/transfers`)) ?? [];
+}
+
+/** GET …/bank/undeposited — receipts held in undeposited funds. */
+export async function listUndeposited(companyID: string): Promise<UndepositedItem[]> {
+  return (await request<UndepositedItem[]>(`/c/${companyID}/bank/undeposited`)) ?? [];
+}
+
+/** POST …/bank/deposits — deposit undeposited receipts to a bank account in one amount. */
+export async function postBankDeposit(companyID: string, input: {
+  account_id: string; date: string; line_ids: string[]; description?: string; reference?: string; idempotency_key: string;
+}): Promise<BankTransaction> {
+  return request(`/c/${companyID}/bank/deposits`, json('POST', input));
+}
+
 /** POST …/bank/transactions/{id}/void — reverses the entry on its own date. */
 export async function voidBankTransaction(companyID: string, txID: string): Promise<BankTransaction> {
   return request(`/c/${companyID}/bank/transactions/${txID}/void`, json('POST'));
@@ -1084,6 +1125,9 @@ export async function postBankTransaction(
     counter_account?: string;
     /** Tax code; the amount then includes the tax. */
     tax_code?: string;
+    /** Split over several counter accounts (amount then may be omitted). */
+    lines?: BankSplitLine[];
+    reference?: string;
     idempotency_key: string;
   },
 ): Promise<BankTransaction> {

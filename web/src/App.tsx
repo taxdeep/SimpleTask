@@ -15,6 +15,7 @@ import ApPage from './pages/ApPage';
 import AdminPage from './pages/AdminPage';
 import PartiesPage from './pages/PartiesPage';
 import BankPage from './pages/BankPage';
+import BankTransferPage from './pages/BankTransferPage';
 import ChartAccountPage from './pages/ChartAccountPage';
 import ReportsPage from './pages/ReportsPage';
 import PeriodsPage from './pages/PeriodsPage';
@@ -169,6 +170,14 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
             <BankPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/bank/transfer"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <BankTransferPage />
           </CompanyRoute>
         }
       />

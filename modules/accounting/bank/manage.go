@@ -38,7 +38,8 @@ func reconciledGuard(ctx context.Context, tx platform.Tx, entryID string) error 
 	}
 	var date, name string
 	err := tx.QueryRowContext(ctx, `
-		SELECT r.statement_date::text, ba.name
+		SELECT r.statement_date::text,
+		       COALESCE((SELECT g.name FROM gl.accounts g WHERE g.id = ba.gl_account_id), ba.name)
 		FROM bank.cleared_lines c
 		JOIN gl.journal_lines l ON l.id = c.journal_line_id
 		JOIN bank.reconciliations r ON r.id = c.reconciliation_id
@@ -57,7 +58,10 @@ func reconciledGuard(ctx context.Context, tx platform.Tx, entryID string) error 
 }
 
 const accountSelect = `
-		SELECT a.id::text, a.name, a.account_number, a.currency, a.is_active,
+		SELECT a.id::text,
+		       -- The GL account's name wins: the chart may rename it too.
+		       COALESCE((SELECT g.name FROM gl.accounts g WHERE g.id = a.gl_account_id), a.name),
+		       a.account_number, a.currency, a.is_active,
 		       a.opening_balance::text, a.gl_account_id::text,
 		       COALESCE((SELECT g.code FROM gl.accounts g WHERE g.id = a.gl_account_id), ''),
 		       COALESCE((
@@ -230,6 +234,8 @@ type RegisterLine struct {
 	// (posted, or void for both the original and its reversal).
 	TxID     string `json:"tx_id"`
 	TxStatus string `json:"tx_status"`
+	// TxKind: entry, transfer or deposit.
+	TxKind string `json:"tx_kind"`
 }
 
 // Register lists a bank account's ledger lines, newest first, with a running
@@ -248,7 +254,7 @@ func (s *Service) Register(ctx context.Context, tx platform.Tx, accountID string
 		       (sum(l.debit - l.credit) OVER (ORDER BY e.entry_date, e.entry_no, l.id
 		            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW))::text,
 		       CASE r.status WHEN 'completed' THEN 'R' WHEN 'draft' THEN 'C' ELSE '' END,
-		       COALESCE(bt.id::text, ''), COALESCE(bt.status, '')
+		       COALESCE(bt.id::text, ''), COALESCE(bt.status, ''), COALESCE(bt.kind, '')
 		FROM gl.journal_lines l
 		JOIN gl.journal_entries e ON e.id = l.entry_id AND e.status = 'posted'
 		LEFT JOIN parties.parties p ON p.id = l.contact_id
@@ -267,7 +273,7 @@ func (s *Service) Register(ctx context.Context, tx platform.Tx, accountID string
 		var dr, cr, bal string
 		if err := rows.Scan(&l.LineID, &l.EntryID, &l.EntryNo, &l.FiscalYear, &l.Date,
 			&l.Source, &l.SourceID, &l.EntryType, &l.Memo, &l.Party, &dr, &cr, &bal,
-			&l.Cleared, &l.TxID, &l.TxStatus); err != nil {
+			&l.Cleared, &l.TxID, &l.TxStatus, &l.TxKind); err != nil {
 			return nil, err
 		}
 		l.Deposit, _ = platform.NewMoneyFromString(dr)
@@ -287,11 +293,12 @@ func (s *Service) VoidTransaction(ctx context.Context, tx platform.Tx, id string
 	if !isUUID(id) {
 		return Transaction{}, refuse("tx_not_found", "bank transaction %s not found", id)
 	}
-	var accountID, status, entry, date, desc string
+	var accountID, toAccountID, kind, status, entry, date, desc string
 	err := tx.QueryRowContext(ctx, `
-		SELECT account_id::text, status, COALESCE(gl_entry_id::text, ''), tx_date::text, description
+		SELECT account_id::text, COALESCE(to_account_id::text, ''), kind, status,
+		       COALESCE(gl_entry_id::text, ''), tx_date::text, description
 		FROM bank.transactions WHERE id = $1::uuid FOR UPDATE`, id).
-		Scan(&accountID, &status, &entry, &date, &desc)
+		Scan(&accountID, &toAccountID, &kind, &status, &entry, &date, &desc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Transaction{}, refuse("tx_not_found", "bank transaction %s not found", id)
 	}
@@ -301,8 +308,12 @@ func (s *Service) VoidTransaction(ctx context.Context, tx platform.Tx, id string
 	if status != "posted" || entry == "" {
 		return Transaction{}, refuse("tx_not_posted", "this transaction is already void")
 	}
-	// Same lock order as reconciliation: the account first.
-	if _, err := lockAccount(ctx, tx, accountID); err != nil {
+	// Same lock order as reconciliation: the account(s) first.
+	locks := []string{accountID}
+	if toAccountID != "" {
+		locks = append(locks, toAccountID)
+	}
+	if err := lockAccounts(ctx, tx, locks...); err != nil {
 		return Transaction{}, err
 	}
 	if err := reconciledGuard(ctx, tx, entry); err != nil {
@@ -319,26 +330,28 @@ func (s *Service) VoidTransaction(ctx context.Context, tx platform.Tx, id string
 		IdempotencyKey: "bank:void:" + id,
 		EntryID:        entry,
 		ReverseDate:    platform.Date(date),
-		Reason:         "Void bank transaction " + desc,
+		Reason:         "Void bank " + kind + " " + desc,
 		Source:         glapi.SourceRef{Module: "bank", ID: accountID},
 	})
 	if err != nil {
 		return Transaction{}, err
 	}
-	var t Transaction
-	var amount string
-	err = tx.QueryRowContext(ctx, `
+	// A voided deposit gives its receipts back to undeposited funds.
+	if kind == "deposit" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE bank.deposit_items SET released = TRUE WHERE transaction_id = $1::uuid`, id); err != nil {
+			return Transaction{}, fmt.Errorf("bank: release deposit items: %w", err)
+		}
+	}
+	t, err := scanTx(tx.QueryRowContext(ctx, `
 		UPDATE bank.transactions
 		SET status = 'void', void_entry_id = $2::uuid, voided_at = now(),
 		    voided_by = NULLIF($3, '')::uuid, version = version + 1
 		WHERE id = $1::uuid
-		RETURNING id::text, account_id::text, tx_date::text, description, amount::text,
-		          status, COALESCE(gl_entry_id::text, ''), tax_code`,
-		id, rev.EntryID, string(tx.UserID())).
-		Scan(&t.ID, &t.AccountID, &t.Date, &t.Description, &amount, &t.Status, &t.GLEntryID, &t.TaxCode)
+		RETURNING `+txColumns,
+		id, rev.EntryID, string(tx.UserID())))
 	if err != nil {
 		return Transaction{}, fmt.Errorf("bank: mark void: %w", err)
 	}
-	t.Amount, _ = platform.NewMoneyFromString(amount)
 	return t, nil
 }

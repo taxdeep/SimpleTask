@@ -140,6 +140,7 @@ func setup(t *testing.T) *env {
 			INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable, control_module) VALUES
 			  ($1, '1000', 'Cash', 'asset', 'CAD', TRUE, ''),
 			  ($1, '1010', 'Bank', 'asset', 'CAD', TRUE, ''),
+			  ($1, '1050', 'Undeposited Funds', 'asset', 'CAD', TRUE, ''),
 			  ($1, '1200', 'Accounts Receivable', 'asset', 'CAD', TRUE, 'ar'),
 			  ($1, '1300', 'Input tax', 'asset', 'CAD', TRUE, ''),
 			  ($1, '2100', 'Accounts Payable', 'liability', 'CAD', TRUE, 'ap'),
@@ -455,7 +456,7 @@ func TestDetails(t *testing.T) {
 	items, _ := e.list("/ar/receipts?limit=10")
 	rid := items[0].(map[string]any)["id"].(string)
 	r := e.ok(200, "GET", "/ar/receipts/"+rid, nil)
-	if r["payment_no"] != "D-R1" || r["account_code"] != "1000" || r["account_name"] != "Cash" {
+	if r["payment_no"] != "D-R1" || r["account_code"] != "1050" || r["account_name"] != "Undeposited Funds" {
 		t.Fatalf("receipt detail: %v", r)
 	}
 	num(t, "receipt allocated", r["allocated"], "100")
@@ -595,9 +596,10 @@ func TestPaymentAccount(t *testing.T) {
 		}
 		return amt
 	}
-	// No account_code: still 1000, as before.
+	// No account_code: undeposited funds 1050 (bank plan v0.15).
 	e.receipt("P-1", cust, "CAD", "2026-07-01", "25", nil, nil)
-	num(t, "P-1 debit 1000", glDebit("P-1", "1000"), "25")
+	num(t, "P-1 debit 1050", glDebit("P-1", "1050"), "25")
+	num(t, "P-1 debit 1000", glDebit("P-1", "1000"), "0")
 	e.receipt("P-2", cust, "CAD", "2026-07-01", "30", nil, map[string]any{"account_code": "1010", "method": "transfer"})
 	num(t, "P-2 debit 1010", glDebit("P-2", "1010"), "30")
 	num(t, "P-2 debit 1000", glDebit("P-2", "1000"), "0")

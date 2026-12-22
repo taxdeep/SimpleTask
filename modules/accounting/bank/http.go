@@ -5,6 +5,7 @@ package bank
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -38,6 +39,10 @@ func (s *Server) Register(r chi.Router) {
 		r.Get("/accounts/{accountID}/transactions", s.listTransactions)
 		r.Post("/transactions", s.postTransaction)
 		r.Post("/transactions/{txID}/void", s.voidTransaction)
+		r.Get("/transfers", s.listTransfers)
+		r.Post("/transfers", s.postTransfer)
+		r.Get("/undeposited", s.listUndeposited)
+		r.Post("/deposits", s.postDeposit)
 
 		// Reconciliation (银行对账).
 		r.Get("/accounts/{accountID}/reconciliations", s.listReconciliations)
@@ -319,6 +324,26 @@ type txJSON struct {
 	CounterAccount string `json:"counter_account"` // optional GL code for other side
 	TaxCode        string `json:"tax_code"`        // optional; the amount includes the tax
 	IdemKey        string `json:"idempotency_key"`
+	Reference      string `json:"reference"`
+	// Lines split the transaction (B10); amounts signed like Amount.
+	Lines []struct {
+		Account string `json:"account"`
+		Amount  string `json:"amount"`
+		TaxCode string `json:"tax_code"`
+		Memo    string `json:"memo"`
+	} `json:"lines"`
+}
+
+// money parses an optional wire amount: "" is zero.
+func money(s string) (platform.Money, bool) {
+	if strings.TrimSpace(s) == "" {
+		return platform.ZeroMoney(), true
+	}
+	return platform.NewMoneyFromString(strings.TrimSpace(s))
+}
+
+func badRequest(w http.ResponseWriter, msg string) {
+	writeJSON(w, http.StatusBadRequest, map[string]string{"code": "bad_request", "message": msg})
 }
 
 func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
@@ -330,12 +355,19 @@ func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
 		})
 		return
 	}
-	amt, ok := platform.NewMoneyFromString(body.Amount)
+	amt, ok := money(body.Amount)
 	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"code": "bad_request", "message": "invalid amount",
-		})
+		badRequest(w, "invalid amount")
 		return
+	}
+	var lines []SplitLine
+	for i, l := range body.Lines {
+		a, ok := money(l.Amount)
+		if !ok {
+			badRequest(w, fmt.Sprintf("line %d: invalid amount", i+1))
+			return
+		}
+		lines = append(lines, SplitLine{Account: l.Account, Amount: a, TaxCode: l.TaxCode, Memo: l.Memo})
 	}
 	var out Transaction
 	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
@@ -344,6 +376,7 @@ func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
 			AccountID: body.AccountID, Date: platform.Date(body.Date),
 			Description: body.Description, Amount: amt,
 			CounterAccount: body.CounterAccount, TaxCode: body.TaxCode, IdemKey: body.IdemKey,
+			Lines: lines, Reference: body.Reference,
 		})
 		return e
 	})
@@ -352,6 +385,69 @@ func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, out)
+}
+
+func (s *Server) postTransfer(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		FromAccountID string `json:"from_account_id"`
+		ToAccountID   string `json:"to_account_id"`
+		Date          string `json:"date"`
+		Amount        string `json:"amount"`
+		ToAmount      string `json:"to_amount"`
+		Description   string `json:"description"`
+		Reference     string `json:"reference"`
+		IdemKey       string `json:"idempotency_key"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	amt, ok1 := money(body.Amount)
+	toAmt, ok2 := money(body.ToAmount)
+	if !ok1 || !ok2 {
+		badRequest(w, "invalid amount")
+		return
+	}
+	s.recTx(w, req, http.StatusCreated, func(tx platform.Tx) (any, error) {
+		return s.svc.Transfer(req.Context(), tx, TransferInput{
+			FromAccountID: body.FromAccountID, ToAccountID: body.ToAccountID,
+			Date: platform.Date(body.Date), Amount: amt, ToAmount: toAmt,
+			Description: body.Description, Reference: body.Reference, IdemKey: body.IdemKey,
+		})
+	})
+}
+
+func (s *Server) listTransfers(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.ListTransfers(req.Context(), tx)
+	})
+}
+
+func (s *Server) listUndeposited(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.Undeposited(req.Context(), tx)
+	})
+}
+
+func (s *Server) postDeposit(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		AccountID   string   `json:"account_id"`
+		Date        string   `json:"date"`
+		LineIDs     []string `json:"line_ids"`
+		Description string   `json:"description"`
+		Reference   string   `json:"reference"`
+		IdemKey     string   `json:"idempotency_key"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	s.recTx(w, req, http.StatusCreated, func(tx platform.Tx) (any, error) {
+		return s.svc.Deposit(req.Context(), tx, DepositInput{
+			AccountID: body.AccountID, Date: platform.Date(body.Date), LineIDs: body.LineIDs,
+			Description: body.Description, Reference: body.Reference, IdemKey: body.IdemKey,
+		})
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

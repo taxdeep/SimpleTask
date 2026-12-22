@@ -4,6 +4,10 @@ import { useLang } from '../lib/i18n';
 import { logout } from '../lib/api';
 import type { Company } from '../lib/types';
 import GlobalSearch from './GlobalSearch';
+import {
+  BarChart3, Banknote, BookOpen, Building2, ChevronDown, ChevronRight, FileText, Landmark,
+  LayoutDashboard, Library, Receipt, Settings, type LucideIcon,
+} from 'lucide-react';
 
 /**
  * AppShell — the two-column layout:
@@ -32,25 +36,66 @@ export default function AppShell({
   // Payroll is confidential: the server only serves it to admins and up.
   const seesPayroll = ['owner', 'admin', 'sysadmin'].includes(company?.Role ?? '');
 
+  type NavItem = { to: string; key: string; icon?: LucideIcon; show?: boolean };
+  type NavGroup = { id: string; key: string; icon: LucideIcon; items: NavItem[]; open?: boolean };
+  // The rail (docs/ui-design 03 §2, BL-00 §3): single links and collapsible
+  // groups. Bank is a group of its own (accounts, reconcile, transfers).
+  const tree: (NavItem | NavGroup)[] = companyID ? [
+    { to: base, key: 'nav.home', icon: LayoutDashboard },
+    { id: 'ar', key: 'nav.group.ar', icon: FileText, items: [
+      { to: `${base}/ar`, key: 'nav.ar' },
+      { to: `${base}/customers`, key: 'nav.customers' },
+    ] },
+    { id: 'ap', key: 'nav.group.ap', icon: Receipt, items: [
+      { to: `${base}/ap`, key: 'nav.ap' },
+      { to: `${base}/vendors`, key: 'nav.vendors' },
+    ] },
+    { id: 'bank', key: 'nav.bank', icon: Landmark, items: [
+      { to: `${base}/bank`, key: 'nav.bankAccounts' },
+      { to: `${base}/reconcile`, key: 'nav.reconcile' },
+      { to: `${base}/bank/transfer`, key: 'nav.transfer' },
+    ] },
+    { id: 'accounting', key: 'nav.group.accounting', icon: BookOpen, open: true, items: [
+      { to: `${base}/entries`, key: 'nav.entries' },
+      { to: `${base}/chart`, key: 'nav.chart' },
+      { to: `${base}/periods`, key: 'nav.periods' },
+      { to: `${base}/tax`, key: 'nav.tax' },
+    ] },
+    { to: `${base}/reports`, key: 'nav.reports', icon: BarChart3 },
+    { to: `${base}/payroll`, key: 'nav.payroll', icon: Banknote, show: seesPayroll },
+    { id: 'settings', key: 'nav.group.settings', icon: Building2, items: [
+      { to: `${base}/profile`, key: 'nav.profile' },
+      { to: `${base}/members`, key: 'nav.members' },
+    ] },
+  ] : [
+    { to: '/', key: 'nav.root', icon: LayoutDashboard },
+  ];
+  const isGroup = (n: NavItem | NavGroup): n is NavGroup => 'items' in n;
+  const visible = (n: NavItem) => n.show !== false;
+  const shown = tree
+    .map((n) => (isGroup(n) ? { ...n, items: n.items.filter(visible) } : n))
+    .filter((n) => (isGroup(n) ? n.items.length > 0 : visible(n)));
+  // The flat page list, for the global search.
   const nav = [
-    { to: '/', key: 'nav.root', icon: '🏠', show: !companyID },
-    { to: base, key: 'nav.home', icon: '🏠', show: !!companyID },
-    { to: `${base}/entries`, key: 'nav.entries', icon: '📒', show: !!companyID },
-    { to: `${base}/ar`, key: 'nav.ar', icon: '🧾', show: !!companyID },
-    { to: `${base}/ap`, key: 'nav.ap', icon: '📄', show: !!companyID },
-    { to: `${base}/customers`, key: 'nav.customers', icon: '🤝', show: !!companyID },
-    { to: `${base}/vendors`, key: 'nav.vendors', icon: '🏭', show: !!companyID },
-    { to: `${base}/bank`, key: 'nav.bank', icon: '🏦', show: !!companyID },
-    { to: `${base}/reconcile`, key: 'nav.reconcile', icon: '✅', show: !!companyID },
-    { to: `${base}/payroll`, key: 'nav.payroll', icon: '💵', show: !!companyID && seesPayroll },
-    { to: `${base}/chart`, key: 'nav.chart', icon: '📊', show: !!companyID },
-    { to: `${base}/reports`, key: 'nav.reports', icon: '📈', show: !!companyID },
-    { to: `${base}/periods`, key: 'nav.periods', icon: '🗓️', show: !!companyID },
-    { to: `${base}/tax`, key: 'nav.tax', icon: '🧮', show: !!companyID },
-    { to: `${base}/members`, key: 'nav.members', icon: '👥', show: !!companyID },
-    { to: `${base}/profile`, key: 'nav.profile', icon: '🏢', show: !!companyID },
-    { to: '/admin', key: 'nav.admin', icon: '⚙️', show: !!isSysadmin },
-  ].filter((n) => n.show);
+    ...shown.flatMap((n) => (isGroup(n) ? n.items : [n])),
+    ...(isSysadmin ? [{ to: '/admin', key: 'nav.admin' }] : []),
+  ].map((n) => ({ to: n.to, key: n.key, icon: '' }));
+
+  // Group expansion, remembered (UI-BL-013: localStorage
+  // 'citus.ui.rail.groups', { "ar": true, … }); the current page's group is
+  // always open.
+  const [groups, setGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('citus.ui.rail.groups') ?? '{}') as Record<string, boolean>;
+    } catch {
+      return {};
+    }
+  });
+  const toggle = (id: string, now: boolean) => setGroups((g) => {
+    const n = { ...g, [id]: !now };
+    localStorage.setItem('citus.ui.rail.groups', JSON.stringify(n));
+    return n;
+  });
 
   // Every nav item is an exact route, so highlight it only on an exact match.
   // (Home is /c/:id, which must NOT light up on /c/:id/ar.)
@@ -70,22 +115,61 @@ export default function AppShell({
       {/* ── Left: vertical icon rail ─────────────────────────────────────── */}
       <nav className="shell-rail">
         <div className="shell-rail-logo" title={company?.Name || 'Citus'}>C</div>
-        {nav.map((n) => (
-          <Link
-            key={n.to}
-            to={n.to}
-            className={`shell-rail-item ${active(n.to) ? 'active' : ''}`}
-            title={t(n.key as any)}
-          >
-            <span className="shell-rail-icon">{n.icon}</span>
-            <span className="shell-rail-label">{t(n.key as any)}</span>
-          </Link>
-        ))}
+        <div className="shell-rail-nav">
+        {shown.map((n) => {
+          if (!isGroup(n)) {
+            const Icon = n.icon!;
+            return (
+              <Link key={n.to} to={n.to} className={`shell-rail-item ${active(n.to) ? 'active' : ''}`} title={t(n.key as any)}>
+                <Icon className="shell-rail-icon" size={16} strokeWidth={1.5} aria-hidden />
+                <span className="shell-rail-label">{t(n.key as any)}</span>
+              </Link>
+            );
+          }
+          const Icon = n.icon;
+          const here = n.items.some((c) => active(c.to));
+          const expanded = here || (groups[n.id] ?? !!n.open);
+          return (
+            <div key={n.id} className={`shell-rail-group ${here ? 'here' : ''}`}>
+              <button
+                type="button"
+                className="shell-rail-item shell-rail-head"
+                aria-expanded={expanded}
+                disabled={here}
+                onClick={() => toggle(n.id, expanded)}
+                onKeyDown={(e) => {
+                  if (here) return;
+                  if (e.key === 'ArrowRight' && !expanded) toggle(n.id, false);
+                  if (e.key === 'ArrowLeft' && expanded) toggle(n.id, true);
+                }}
+                title={t(n.key as any)}
+              >
+                <Icon className="shell-rail-icon" size={16} strokeWidth={1.5} aria-hidden />
+                <span className="shell-rail-label">{t(n.key as any)}</span>
+                {!here && (expanded
+                  ? <ChevronDown className="shell-rail-caret" size={12} aria-hidden />
+                  : <ChevronRight className="shell-rail-caret" size={12} aria-hidden />)}
+              </button>
+              {expanded && n.items.map((c) => (
+                <Link key={c.to} to={c.to} className={`shell-rail-item sub ${active(c.to) ? 'active' : ''}`} title={t(c.key as any)}>
+                  <span className="shell-rail-label">{t(c.key as any)}</span>
+                </Link>
+              ))}
+            </div>
+          );
+        })}
+        </div>
         <div className="shell-rail-spacer" />
-        <Link to="/companies" className="shell-rail-item" title={t('nav.companies')}>
-          <span className="shell-rail-icon">📚</span>
+        <Link to="/companies" className={`shell-rail-item ${active('/companies') ? 'active' : ''}`} title={t('nav.companies')}>
+          <Library className="shell-rail-icon" size={16} strokeWidth={1.5} aria-hidden />
           <span className="shell-rail-label">{t('nav.companies')}</span>
         </Link>
+        {isSysadmin && (
+          <Link to="/admin" className={`shell-rail-item ${active('/admin') ? 'active' : ''}`} title={t('nav.admin')}>
+            <Settings className="shell-rail-icon" size={16} strokeWidth={1.5} aria-hidden />
+            <span className="shell-rail-label">{t('nav.admin')}</span>
+          </Link>
+        )}
         {version && (
           <div className="shell-rail-version" title={`Citus ${t('shell.version')} ${version}`}>v{version}</div>
         )}

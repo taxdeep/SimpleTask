@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 
-	"citus/core/contracts"
 	"citus/core/engineapi"
 	glapi "citus/core/gl/api"
 	gl_domain "citus/core/gl/domain"
@@ -131,6 +130,17 @@ type Transaction struct {
 	Status      string         `json:"status"`
 	GLEntryID   string         `json:"gl_entry_id"`
 	TaxCode     string         `json:"tax_code"`
+	// Kind: entry (deposit / withdrawal), transfer or deposit (a bank
+	// deposit of undeposited receipts).
+	Kind      string `json:"kind"`
+	Reference string `json:"reference"`
+	// Transfers: the receiving account, its amount (in its currency) and the
+	// base-currency exchange difference (+ gain, - loss).
+	ToAccountID string          `json:"to_account_id,omitempty"`
+	ToAmount    *platform.Money `json:"to_amount,omitempty"`
+	FXAmount    platform.Money  `json:"fx_amount"`
+	// Lines are an entry's counter lines (split transactions).
+	Lines []SplitLine `json:"lines,omitempty"`
 }
 
 // TransactionInput is the wire input for a bank transaction.
@@ -145,6 +155,12 @@ type TransactionInput struct {
 	// the net, each tax component its account (or, a non-recoverable tax on
 	// a withdrawal, the counter account as cost).
 	TaxCode string
+	// Lines split the transaction over several counter accounts (B10); each
+	// is signed like Amount and includes its own tax. With Lines,
+	// CounterAccount / TaxCode are ignored and Amount, when set, must equal
+	// their sum.
+	Lines     []SplitLine
+	Reference string
 }
 
 // CreateAccount creates a bank account together with its own GL asset account.
@@ -249,23 +265,21 @@ func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountI
 func (s *Service) nextBankAccountCode(ctx context.Context, tx platform.Tx) (string, error) {
 	var n int
 	// Serialise allocations per company: two bank accounts created at once
-	// would otherwise both take MAX+1 and collide on the unique code.
+	// would otherwise both take the same free code and collide.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('bank.code:' || $1))`,
 		string(tx.CompanyID())); err != nil {
 		return "", fmt.Errorf("bank: lock code block: %w", err)
 	}
-	// MAX over the numeric codes in the 10xx block; 1009 is the base so the
-	// first allocation is 1010. Codes that are not purely numeric are excluded
-	// by the regex before the cast.
+	// The lowest free code from 1010 up: a code taken by another account
+	// (1050 undeposited funds, a cash account) is skipped, not taken as the
+	// high-water mark.
 	if err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(MAX(code::int), $2) + 1
-		FROM gl.accounts
-		WHERE company_id = $1 AND code ~ '^10[0-9]{2}$'`,
-		string(tx.CompanyID()), BankAccountCodeBase-1).Scan(&n); err != nil {
+		SELECT COALESCE(MIN(c), 1100)
+		FROM generate_series($2::int, 1099) AS c
+		WHERE NOT EXISTS (SELECT 1 FROM gl.accounts
+		                  WHERE company_id = $1 AND code = c::text)`,
+		string(tx.CompanyID()), BankAccountCodeBase).Scan(&n); err != nil {
 		return "", fmt.Errorf("bank: next account code: %w", err)
-	}
-	if n < BankAccountCodeBase {
-		n = BankAccountCodeBase
 	}
 	if n > 1099 {
 		return "", gl_domain.Refuse("bank.code_block_full",
@@ -365,13 +379,13 @@ func (s *Service) ListAccounts(ctx context.Context, tx platform.Tx, companyID pl
 	return out, rows.Err()
 }
 
-// ListTransactions returns a bank account's transactions.
+// ListTransactions returns a bank account's transactions, transfers in and
+// out included.
 func (s *Service) ListTransactions(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, accountID string) ([]Transaction, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id::text, account_id::text, tx_date::text, description, amount::text,
-		       status, COALESCE(gl_entry_id::text,''), tax_code
+		SELECT `+txColumns+`
 		FROM bank.transactions
-		WHERE company_id = $1 AND account_id = $2::uuid
+		WHERE company_id = $1 AND (account_id = $2::uuid OR to_account_id = $2::uuid)
 		ORDER BY tx_date DESC, created_at DESC`, string(companyID), accountID)
 	if err != nil {
 		return nil, err
@@ -379,13 +393,10 @@ func (s *Service) ListTransactions(ctx context.Context, tx platform.Tx, companyI
 	defer rows.Close()
 	out := make([]Transaction, 0)
 	for rows.Next() {
-		var t Transaction
-		var amount string
-		if err := rows.Scan(&t.ID, &t.AccountID, &t.Date, &t.Description,
-			&amount, &t.Status, &t.GLEntryID, &t.TaxCode); err != nil {
+		t, err := scanTx(rows)
+		if err != nil {
 			return nil, err
 		}
-		t.Amount, _ = platform.NewMoneyFromString(amount)
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -400,7 +411,7 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 	if in.AccountID == "" {
 		return Transaction{}, refuse("account_required", "choose a bank account")
 	}
-	if in.Amount.IsZero() {
+	if in.Amount.IsZero() && len(in.Lines) == 0 {
 		return Transaction{}, refuse("amount_required", "enter a deposit or a withdrawal")
 	}
 	if in.Date == "" {
@@ -409,12 +420,14 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 	if in.IdemKey == "" {
 		return Transaction{}, refuse("idempotency_required", "idempotency_key required")
 	}
-	// The counter account must be named explicitly: the correct side of a bank
-	// movement depends on the business event (sale, expense, transfer), so we
-	// never guess a default that may not exist in the chart of accounts.
-	if in.CounterAccount == "" {
-		return Transaction{}, refuse("counter_required", "choose the counter account")
+	// Every line names its counter account explicitly: the correct side of a
+	// bank movement depends on the business event (sale, expense, transfer),
+	// so we never guess a default that may not exist in the chart.
+	split, total, err := splitLines(in)
+	if err != nil {
+		return Transaction{}, err
 	}
+	in.Amount = total
 
 	// Resolve the bank account's GL asset code and currency.
 	if !isUUID(in.AccountID) {
@@ -422,7 +435,7 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 	}
 	var bankCode, currency string
 	var active bool
-	err := tx.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		SELECT acc.code, acc.currency, ba.is_active FROM gl.accounts acc
 		JOIN bank.accounts ba ON ba.gl_account_id = acc.id
 		WHERE ba.id = $1::uuid AND ba.company_id = $2`,
@@ -436,65 +449,25 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 	if !active {
 		return Transaction{}, refuse("account_inactive", "this bank account is inactive; reactivate it first")
 	}
-
-	positive := in.Amount.Cmp(platform.ZeroMoney()) >= 0
-	abs := in.Amount
-	if !positive {
-		abs = platform.ZeroMoney().Sub(in.Amount)
-	}
 	// A foreign-currency account posts at the day's rate, like AR / AP.
 	rate, err := s.rate(ctx, tx, currency, in.Date)
 	if err != nil {
 		return Transaction{}, err
 	}
 
-	// The counter side: the whole amount, or with a tax code its net and the
-	// tax components. A deposit credits it (and the output tax), a
-	// withdrawal debits it (and the recoverable input tax).
-	deposit := positive
 	var lines []glapi.Line
-	in.TaxCode = strings.TrimSpace(in.TaxCode)
-	if in.TaxCode == "" {
-		lines = append(lines, fxLine(in.CounterAccount, abs, rate, !deposit, currency, ""))
-	} else {
-		calc, err := s.eng.Tax()
-		if err != nil {
-			return Transaction{}, fmt.Errorf("bank: tax code %s but no tax calculator: %w", in.TaxCode, err)
+	for _, sl := range split {
+		if sl.Account == bankCode {
+			return Transaction{}, refuse("counter_is_bank", "the counter account cannot be the bank account itself")
 		}
-		res, err := calc.Calculate(ctx, tx, contracts.TaxRequest{Amount: abs, TaxCodeID: in.TaxCode, Date: in.Date, Inclusive: true})
+		cl, err := s.counterLines(ctx, tx, sl, rate, currency, in.Date)
 		if err != nil {
 			return Transaction{}, err
 		}
-		lines = append(lines, fxLine(in.CounterAccount, res.Net, rate, !deposit, currency, in.TaxCode))
-		for _, tl := range res.Lines {
-			if tl.Amount.IsZero() {
-				continue
-			}
-			if deposit {
-				acct := tl.SalesAccount
-				if acct == "" {
-					if acct, err = glapi.RoleCode(ctx, tx, glapi.RoleSalesTax); err != nil {
-						return Transaction{}, err
-					}
-				}
-				lines = append(lines, fxLine(acct, tl.Amount, rate, false, currency, tl.Code))
-				continue
-			}
-			if !tl.RecoverableAmount.IsZero() {
-				acct := tl.PurchaseAccount
-				if acct == "" {
-					if acct, err = glapi.RoleCode(ctx, tx, glapi.RolePurchaseTax); err != nil {
-						return Transaction{}, err
-					}
-				}
-				lines = append(lines, fxLine(acct, tl.RecoverableAmount, rate, true, currency, tl.Code))
-			}
-			if !tl.NonRecoverableAmount.IsZero() {
-				lines = append(lines, fxLine(in.CounterAccount, tl.NonRecoverableAmount, rate, true, currency, tl.Code))
-			}
-		}
+		lines = append(lines, cl...)
 	}
-	lines = append(lines, fxLine(bankCode, abs, rate, deposit, currency, ""))
+	deposit := total.Cmp(platform.ZeroMoney()) > 0
+	lines = append(lines, fxLine(bankCode, absMoney(total), rate, deposit, currency, ""))
 	lines = balanced(lines)
 
 	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
@@ -509,22 +482,27 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 		return Transaction{}, fmt.Errorf("bank: post to gl: %w", err)
 	}
 
-	var t Transaction
-	var amount string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO bank.transactions (company_id, account_id, tx_date, description,
-			amount, status, gl_entry_id, idempotency_key, created_by, tax_code)
-		VALUES ($1, $2::uuid, $3, $4, $5, 'posted', $6, NULLIF($7,''), NULLIF($8,'')::uuid, $9)
-		RETURNING id::text, account_id::text, tx_date::text, description, amount::text,
-		        status, COALESCE(gl_entry_id::text,''), tax_code`,
-		string(tx.CompanyID()), in.AccountID, string(in.Date), in.Description,
-		in.Amount.String(), post.EntryID, in.IdemKey, string(tx.UserID()), in.TaxCode).
-		Scan(&t.ID, &t.AccountID, &t.Date, &t.Description, &amount,
-			&t.Status, &t.GLEntryID, &t.TaxCode)
-	if err != nil {
-		return Transaction{}, fmt.Errorf("bank: insert transaction: %w", err)
+	// The transaction's own tax code: the one code of an unsplit entry.
+	taxCode := ""
+	if len(split) == 1 {
+		taxCode = split[0].TaxCode
 	}
-	t.Amount, _ = platform.NewMoneyFromString(amount)
+	t, err := insertTx(ctx, tx, txRow{
+		kind: "entry", accountID: in.AccountID, date: in.Date, desc: in.Description,
+		amount: total, entryID: post.EntryID, idemKey: in.IdemKey, taxCode: taxCode, reference: in.Reference,
+	})
+	if err != nil {
+		return Transaction{}, err
+	}
+	for i, sl := range split {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO bank.transaction_lines (company_id, transaction_id, line_no, account_code, amount, tax_code, memo)
+			VALUES ($1, $2::uuid, $3, $4, $5, $6, $7)`,
+			string(tx.CompanyID()), t.ID, i+1, sl.Account, sl.Amount.String(), sl.TaxCode, sl.Memo); err != nil {
+			return Transaction{}, fmt.Errorf("bank: insert line: %w", err)
+		}
+	}
+	t.Lines = split
 	return t, nil
 }
 

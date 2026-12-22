@@ -139,8 +139,9 @@ func PutSettings(ctx context.Context, tx platform.Tx, s SettingsSpec, body map[s
 				}
 				switch f.Check {
 				case "cash_account":
+					// "" keeps the module's default (a role account).
 					if str == "" {
-						return nil, invalid(f.Name, "required")
+						break
 					}
 					if err := CheckCashAccount(ctx, tx, str, ""); err != nil {
 						return nil, invalid(f.Name, "%s", err.Error())

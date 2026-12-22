@@ -197,8 +197,14 @@ table.lines input { padding: 4px 6px; }
 
 /* 左侧：窄图标栏 + 文字导航 */
 .shell-rail {
-  width: 168px;
-  flex: 0 0 168px;
+  width: 176px;
+  flex: 0 0 176px;
+  /* UI-LAYOUT-010: the rail stays put; only its middle part scrolls, so the
+     bottom items (companies, admin, version) are always visible. */
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow: hidden;
   background: #0f172a;
   color: #cbd5e1;
   display: flex;
@@ -228,6 +234,17 @@ table.lines input { padding: 4px 6px; }
 .shell-rail-item:hover { background: #1e293b; color: #fff; }
 .shell-rail-item.active { background: #1e293b; color: #fff; border-left-color: var(--accent); }
 .shell-rail-icon { font-size: 16px; width: 20px; text-align: center; }
+/* Two-level menu (UI-BL-011/012): a group head toggles its pages; a page
+   sits without icon, its text aligned with the head's text. */
+.shell-rail-nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; flex: 0 1 auto; scrollbar-width: thin; }
+.shell-rail-head { width: 100%; background: none; border-top: 0; border-right: 0; border-bottom: 0; cursor: pointer; text-align: left; font: inherit; font-size: 13px; }
+.shell-rail-head:disabled { cursor: default; }
+.shell-rail-group.here > .shell-rail-head { color: #fff; background: none; }
+.shell-rail-caret { margin-left: auto; opacity: .7; flex: none; }
+.shell-rail-item.sub { padding-left: 47px; }
+.shell-rail-item .shell-rail-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-rail-item.active { font-weight: 600; }
+svg.shell-rail-icon { width: 16px; height: 16px; flex: none; }
 .shell-rail-spacer { flex: 1; }
 .shell-rail-version { font-size: 10px; color: var(--muted, #8a94a6); text-align: center; padding: 6px 0 10px; letter-spacing: .02em; }
 .chart-cur-hint { align-self: center; }
@@ -386,6 +403,12 @@ td.nowrap { white-space: nowrap; }
 .bank-actions .report-tabs { margin: 0; }
 .bank-acct-btns { display: flex; gap: 6px; }
 .bank-register-wrap { overflow-x: auto; }
+.bank-add-mode { margin: 0 0 10px; }
+.deposit-form, .transfer-form .form-row { align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+.deposit-form label, .transfer-form label { display: flex; flex-direction: column; gap: 4px; }
+.deposit-form .totals { margin-left: auto; }
+.transfer-rate { align-self: center; }
+.bank-register th.check, .bank-register td.check { width: 28px; text-align: center; }
 .bank-register td.cleared-cell { text-align: center; font-weight: 600; }
 .bank-register tr.voided td { color: var(--muted); text-decoration: line-through; }
 .bank-register tr.voided td .badge-muted { text-decoration: none; }

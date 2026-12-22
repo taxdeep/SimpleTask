@@ -22,7 +22,7 @@ const emptyForm: ChartInput = {
 
 /** The label key of a system role; an unknown role shows as itself. */
 const ROLE_KEYS = new Set<string>(['ar_control', 'ap_control', 'current_earnings', 'retained_earnings',
-  'opening_equity', 'fx_gain_loss', 'default_cash', 'sales_tax', 'purchase_tax']);
+  'opening_equity', 'fx_gain_loss', 'default_cash', 'undeposited_funds', 'sales_tax', 'purchase_tax']);
 
 const typeLabel: Record<ChartInput['type'], string> = {
   asset: 'asset', liability: 'liability', equity: 'equity',

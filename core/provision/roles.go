@@ -60,9 +60,10 @@ func roleAccount(ctx context.Context, tx Execer, companyID, base string, spec gl
 	for c := start; c < start+10; c++ {
 		code := strconv.Itoa(c)
 		var id, typ, name string
+		var bankAcct bool
 		err := tx.QueryRowContext(ctx, `
-			SELECT id::text, type::text, name FROM gl.accounts
-			WHERE company_id = $1 AND code = $2`, companyID, code).Scan(&id, &typ, &name)
+			SELECT id::text, type::text, name, COALESCE(control_module, '') = 'bank' FROM gl.accounts
+			WHERE company_id = $1 AND code = $2`, companyID, code).Scan(&id, &typ, &name, &bankAcct)
 		if errors.Is(err, sql.ErrNoRows) {
 			if !spec.Create {
 				return "", nil
@@ -78,7 +79,9 @@ func roleAccount(ctx context.Context, tx Execer, companyID, base string, spec gl
 		if err != nil {
 			return "", err
 		}
-		if typ == string(spec.Type) && (c == start || name == spec.DefaultName) {
+		// A bank account (auto-coded 1010–1099) is never a role's plain
+		// account: the code is taken, try the next.
+		if !bankAcct && typ == string(spec.Type) && (c == start || name == spec.DefaultName) {
 			return id, nil
 		}
 		if !spec.Create {

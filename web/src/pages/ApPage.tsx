@@ -8,7 +8,7 @@ import type { TaxCode } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import { partyOptions, taxOptions } from '../lib/partyLabel';
 import { useCompanyCurrencies } from '../lib/currencies';
-import { postableOptions, useChartAccounts } from '../lib/accounts';
+import { cashAccounts, postableOptions, roleAccount, useChartAccounts } from '../lib/accounts';
 import { rank } from '../lib/search';
 import Combobox from '../components/Combobox';
 import ListFilter, { useListFilter } from '../components/ListFilter';
@@ -61,6 +61,8 @@ export default function ApPage(_props: { userId?: string }) {
   const [payVendorId, setPayVendorId] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [payDate, setPayDate] = useState(() => todayStr());
+  // The account the money goes through; '' = the role default.
+  const [payAccount, setPayAccount] = useState('');
   const [error, setError] = useState('');
   const [okMsg, setOkMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -221,6 +223,7 @@ export default function ApPage(_props: { userId?: string }) {
         // Apply straight to the bill just posted (the server caps it at its
         // balance); anything left is offered in the allocation panel.
         bill_id: applyToLast ? lastBillID : undefined,
+        account_code: (payAccount || roleAccount(chart.accounts, 'default_cash')) || undefined,
         idempotency_key: `ap:pay:${payNo}`,
       });
       const left = toUnits(res.Amount) - toUnits(res.Allocated);
@@ -352,6 +355,13 @@ export default function ApPage(_props: { userId?: string }) {
             </label>
             <label>{t('ap.paymentDate')}<input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} /></label>
             <label>{t('doc.amount')}<input value={payAmount} onChange={(e) => setPayAmount(e.target.value)} placeholder="0.00" /></label>
+            <label>{t('ap.payFrom')}
+              <select value={payAccount || roleAccount(chart.accounts, 'default_cash')} onChange={(e) => setPayAccount(e.target.value)}>
+                {cashAccounts(chart.accounts, currency, cur.base).map((a) => (
+                  <option key={a.code} value={a.code}>{a.code} · {a.name}{a.currency !== cur.base ? ` (${a.currency})` : ''}</option>
+                ))}
+              </select>
+            </label>
           </div>
           {applyToLast && <p className="muted">{t('alloc.applyTo').replace('{doc}', lastBill!.bill_no)}</p>}
           <div className="form-row">

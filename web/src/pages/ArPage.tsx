@@ -8,7 +8,7 @@ import type { TaxCode } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import { partyOptions, taxOptions } from '../lib/partyLabel';
 import { useCompanyCurrencies } from '../lib/currencies';
-import { postableOptions, useChartAccounts } from '../lib/accounts';
+import { cashAccounts, postableOptions, roleAccount, useChartAccounts } from '../lib/accounts';
 import { rank } from '../lib/search';
 import Combobox from '../components/Combobox';
 import ListFilter, { useListFilter } from '../components/ListFilter';
@@ -59,6 +59,8 @@ export default function ArPage(_props: { userId?: string }) {
   const [rcptContactId, setRcptContactId] = useState('');
   const [rcptAmount, setRcptAmount] = useState('');
   const [rcptDate, setRcptDate] = useState(() => todayStr());
+  // The account the money goes through; '' = the role default.
+  const [rcptAccount, setRcptAccount] = useState('');
   const [error, setError] = useState('');
   const [okMsg, setOkMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -216,6 +218,7 @@ export default function ArPage(_props: { userId?: string }) {
         // Apply straight to the invoice just posted (the server caps it at its
         // balance); anything left is offered in the allocation panel.
         invoice_id: applyToLast ? lastInvoiceID : undefined,
+        account_code: (rcptAccount || roleAccount(chart.accounts, 'undeposited_funds')) || undefined,
         idempotency_key: `ar:rcpt:${rcptNo}`,
       });
       const left = toUnits(res.Amount) - toUnits(res.Allocated);
@@ -347,6 +350,13 @@ export default function ArPage(_props: { userId?: string }) {
             </label>
             <label>{t('ar.receiptDate')}<input type="date" value={rcptDate} onChange={(e) => setRcptDate(e.target.value)} /></label>
             <label>{t('doc.amount')}<input value={rcptAmount} onChange={(e) => setRcptAmount(e.target.value)} placeholder="0.00" /></label>
+            <label>{t('ar.depositTo')}
+              <select value={rcptAccount || roleAccount(chart.accounts, 'undeposited_funds')} onChange={(e) => setRcptAccount(e.target.value)}>
+                {cashAccounts(chart.accounts, currency, cur.base).map((a) => (
+                  <option key={a.code} value={a.code}>{a.code} · {a.name}{a.currency !== cur.base ? ` (${a.currency})` : ''}</option>
+                ))}
+              </select>
+            </label>
           </div>
           {applyToLast && <p className="muted">{t('alloc.applyTo').replace('{doc}', lastInvoice!.invoice_no)}</p>}
           <div className="form-row">

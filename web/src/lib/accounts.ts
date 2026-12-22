@@ -60,3 +60,21 @@ export function postableOptions(accounts: ChartAccount[], f: AccountFilter = {})
     keywords: a.type,
   }));
 }
+
+/**
+ * Cash and bank accounts a receipt or payment may go through (bank plan
+ * B8): bank accounts, the default cash and undeposited funds accounts, and
+ * other plain asset accounts in the cash block 1000–1099, in a currency the
+ * amounts can go to.
+ */
+export function cashAccounts(accounts: ChartAccount[], currency: string, base: string): ChartAccount[] {
+  return postableAccounts(accounts, { types: ['asset'], currency, base }).filter((a) =>
+    a.control_module === 'bank'
+    || (a.roles ?? []).some((r) => r === 'default_cash' || r === 'undeposited_funds')
+    || /^10\d\d$/.test(a.code));
+}
+
+/** The account playing a system role, by code ('' when none is loaded). */
+export function roleAccount(accounts: ChartAccount[], role: string): string {
+  return accounts.find((a) => (a.roles ?? []).includes(role))?.code ?? '';
+}

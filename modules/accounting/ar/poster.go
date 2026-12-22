@@ -115,7 +115,7 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 		return Payment{}, err
 	}
 	if pay.AccountCode == "" {
-		cash, err := glapi.RoleCode(ctx, tx, glapi.RoleDefaultCash)
+		cash, err := glapi.RoleCode(ctx, tx, glapi.RoleUndepositedFunds)
 		if err != nil {
 			return Payment{}, err
 		}

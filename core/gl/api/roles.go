@@ -24,6 +24,10 @@ const (
 	RoleOpeningEquity    Role = "opening_equity"
 	RoleFXGainLoss       Role = "fx_gain_loss"
 	RoleDefaultCash      Role = "default_cash"
+	// RoleUndepositedFunds holds receipts until they are deposited to a bank
+	// account in one batch (bank deposit), so a deposit slip of several
+	// cheques is one line on the bank statement and in the books.
+	RoleUndepositedFunds Role = "undeposited_funds"
 	RoleSalesTax         Role = "sales_tax"
 	RolePurchaseTax      Role = "purchase_tax"
 )
@@ -54,6 +58,7 @@ var Roles = []RoleSpec{
 	{RoleOpeningEquity, "3900", "Opening Balance Equity", AccountEquity, true, true},
 	{RoleFXGainLoss, "7900", "Exchange Gain or Loss", AccountExpense, true, true},
 	{RoleDefaultCash, "1000", "Cash", AccountAsset, false, true},
+	{RoleUndepositedFunds, "1050", "Undeposited Funds", AccountAsset, true, true},
 	{RoleSalesTax, "2200", "GST/HST Collected", AccountLiability, false, true},
 	{RolePurchaseTax, "1300", "GST/HST Input Tax Credit", AccountAsset, false, true},
 }

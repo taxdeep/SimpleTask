@@ -295,7 +295,7 @@ func TestVoid(t *testing.T) {
 func TestSettings(t *testing.T) {
 	e := setup(t)
 	s := e.ok(200, "GET", "/ar/settings", nil)
-	if s["saved"] != false || s["default_bank_account"] != "1000" || s["default_account"] != "4000" ||
+	if s["saved"] != false || s["default_bank_account"] != "" || s["default_account"] != "4000" ||
 		s["statement_note"] != "" {
 		t.Fatalf("defaults: %v", s)
 	}

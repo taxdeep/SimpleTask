@@ -3,6 +3,8 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   bankRegister,
   createBankAccount,
+  listUndeposited,
+  postBankDeposit,
   deactivateBankAccount,
   listBankAccounts,
   postBankTransaction,
@@ -13,7 +15,7 @@ import {
 } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
-import type { BankAccount, RegisterLine } from '../lib/types';
+import type { BankAccount, RegisterLine, UndepositedItem } from '../lib/types';
 import LineGrid, { parseAmount } from '../components/LineGrid';
 import Combobox from '../components/Combobox';
 import { MODULE_LABEL } from '../components/JournalList';
@@ -39,6 +41,19 @@ function mkTx(date: string): DraftTx {
   return { id: nextTxId++, date, desc: '', dir: 'in', amount: '', counter: '', tax: '' };
 }
 
+/** One counter line of a split transaction. */
+interface SplitDraft {
+  id: number;
+  account: string;
+  memo: string;
+  dir: 'in' | 'out';
+  amount: string;
+  tax: string;
+}
+function mkSplit(): SplitDraft {
+  return { id: nextTxId++, account: '', memo: '', dir: 'out', amount: '', tax: '' };
+}
+
 const money = (s: string) => fmtUnits(toUnits(s));
 
 /**
@@ -54,7 +69,8 @@ export default function BankPage() {
   const [params] = useSearchParams();
   const wantedId = params.get('account') ?? '';
   const [selectedId, setSelectedId] = useState(wantedId);
-  const [tab, setTab] = useState<'register' | 'add'>('register');
+  const [tab, setTab] = useState<'register' | 'add' | 'deposit'>('register');
+  const [addMode, setAddMode] = useState<'batch' | 'split'>('batch');
   const [register, setRegister] = useState<RegisterLine[]>([]);
   const [regLoading, setRegLoading] = useState(false);
   // Chart of accounts, for the counter-account picker.
@@ -79,6 +95,19 @@ export default function BankPage() {
   // new transaction batch grid
   const [txDate] = useState(() => todayStr());
   const [txLines, setTxLines] = useState<DraftTx[]>(() => [mkTx(todayStr())]);
+
+  // split transaction: one bank line, several counter lines
+  const [spDate, setSpDate] = useState(() => todayStr());
+  const [spDesc, setSpDesc] = useState('');
+  const [spRef, setSpRef] = useState('');
+  const [spLines, setSpLines] = useState<SplitDraft[]>(() => [mkSplit(), mkSplit()]);
+
+  // bank deposit of undeposited receipts
+  const [undeposited, setUndeposited] = useState<UndepositedItem[]>([]);
+  const [depPick, setDepPick] = useState<Set<string>>(new Set());
+  const [depDate, setDepDate] = useState(() => todayStr());
+  const [depDesc, setDepDesc] = useState('');
+  const [depRef, setDepRef] = useState('');
 
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
@@ -123,6 +152,20 @@ export default function BankPage() {
   useEffect(() => {
     if (wantedId) setSelectedId(wantedId);
   }, [wantedId]);
+
+  async function loadUndeposited() {
+    try {
+      setUndeposited(await listUndeposited(companyID));
+      setDepPick(new Set());
+    } catch (e) {
+      fail(e, t('common.loadFailed'));
+    }
+  }
+
+  useEffect(() => {
+    if (tab === 'deposit') loadUndeposited();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, selectedId]);
 
   useEffect(() => {
     setEditing(false);
@@ -314,6 +357,75 @@ export default function BankPage() {
     }
   }
 
+  /** Post a split transaction: one bank line for the signed total. */
+  async function handlePostSplit(e: FormEvent) {
+    e.preventDefault();
+    setError(''); setOk('');
+    const valid = spLines.filter((l) => l.account && parseAmount(l.amount) !== 0);
+    if (valid.length === 0) {
+      setError(t('bank.errEmpty'));
+      return;
+    }
+    setBusy(true);
+    try {
+      await postBankTransaction(companyID, {
+        account_id: selectedId,
+        date: spDate,
+        description: spDesc,
+        amount: '',
+        reference: spRef || undefined,
+        lines: valid.map((l) => {
+          const n = parseAmount(l.amount);
+          return { account: l.account, memo: l.memo, tax_code: l.tax || undefined, amount: (l.dir === 'in' ? n : -n).toFixed(2) };
+        }),
+        idempotency_key: `bank:split:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+      });
+      setSpLines([mkSplit(), mkSplit()]); setSpDesc(''); setSpRef('');
+      setOk(t('bank.splitPosted'));
+      setTab('register');
+      await Promise.all([refresh(), loadRegister(selectedId)]);
+    } catch (err) {
+      fail(err, t('common.actionFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const spTotal = spLines.reduce((sum, l) => {
+    const n = parseAmount(l.amount);
+    return sum + (l.dir === 'in' ? n : -n);
+  }, 0);
+
+  /** Deposit the ticked receipts in one amount. */
+  async function handleDeposit(e: FormEvent) {
+    e.preventDefault();
+    setError(''); setOk('');
+    if (depPick.size === 0) {
+      setError(t('deposit.pickSome'));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await postBankDeposit(companyID, {
+        account_id: selectedId, date: depDate, line_ids: [...depPick],
+        description: depDesc || t('deposit.defaultDesc').replace('{n}', String(depPick.size)), reference: depRef || undefined,
+        idempotency_key: `bank:deposit:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+      });
+      setOk(t('deposit.done').replace('{amt}', money(res.amount)).replace('{n}', String(depPick.size)));
+      setDepDesc(''); setDepRef('');
+      setTab('register');
+      await Promise.all([refresh(), loadRegister(selectedId)]);
+    } catch (err) {
+      fail(err, t('common.actionFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const depItems = undeposited.filter((it) => it.currency === selected?.currency);
+  const depOther = undeposited.length - depItems.length;
+  const depTotal = depItems.filter((it) => depPick.has(it.line_id)).reduce((sum, it) => sum + toUnits(it.amount), 0n);
+
   // The counter account takes the bank account's currency: a base account,
   // or a foreign one in the same currency; never the bank account itself.
   const counterOptions = useMemo(() => postableOptions(
@@ -322,6 +434,8 @@ export default function BankPage() {
   ), [chart.accounts, selected?.gl_code, selected?.currency, cur.base]);
 
   function sourceLabel(l: RegisterLine): string {
+    if (l.tx_kind === 'transfer') return t('bank.kind.transfer');
+    if (l.tx_kind === 'deposit') return t('bank.kind.deposit');
     if (l.source === 'gl' || l.source === '') {
       if (l.entry_type === 'reversal') return t('journal.src.reversal');
       return t('journal.src.manual');
@@ -447,6 +561,16 @@ export default function BankPage() {
                       {t('bank.addTx')}
                     </button>
                   )}
+                  {selected.is_active && (
+                    <button type="button" className={`pill ${tab === 'deposit' ? 'active' : ''}`} onClick={() => setTab('deposit')}>
+                      {t('deposit.tab')}
+                    </button>
+                  )}
+                  {selected.is_active && (
+                    <Link to={`/c/${companyID}/bank/transfer?from=${encodeURIComponent(selected.id)}`} className="pill">
+                      {t('nav.transfer')} »
+                    </Link>
+                  )}
                   <Link to={`/c/${companyID}/reconcile?account=${encodeURIComponent(selected.id)}`} className="pill">
                     {t('nav.reconcile')} »
                   </Link>
@@ -468,7 +592,139 @@ export default function BankPage() {
                 {ok && <div className="ok">{ok}</div>}
               </div>
 
-              {tab === 'add' && selected.is_active ? (
+              {tab === 'deposit' && selected.is_active ? (
+                <form onSubmit={handleDeposit}>
+                  <p className="muted small">{t('deposit.hint')}</p>
+                  <div className="bank-register-wrap">
+                    <table className="report bank-register">
+                      <thead>
+                        <tr>
+                          <th className="check">
+                            <input type="checkbox" aria-label={t('deposit.all')}
+                              checked={depItems.length > 0 && depItems.every((it) => depPick.has(it.line_id))}
+                              onChange={(e) => setDepPick(e.target.checked ? new Set(depItems.map((it) => it.line_id)) : new Set())} />
+                          </th>
+                          <th>{t('bank.date')}</th>
+                          <th>{t('bank.entryNo')}</th>
+                          <th>{t('journal.source')}</th>
+                          <th>{t('bank.party')}</th>
+                          <th>{t('bank.desc')}</th>
+                          <th className="num">{t('bank.amount')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {depItems.length === 0 && <tr><td colSpan={7} className="muted">{t('deposit.none')}</td></tr>}
+                        {depItems.map((it) => (
+                          <tr key={it.line_id} className={depPick.has(it.line_id) ? 'row-active' : ''}>
+                            <td className="check">
+                              <input type="checkbox" checked={depPick.has(it.line_id)} onChange={(e) => setDepPick((p) => {
+                                const n = new Set(p);
+                                if (e.target.checked) n.add(it.line_id); else n.delete(it.line_id);
+                                return n;
+                              })} />
+                            </td>
+                            <td className="nowrap">{it.date}</td>
+                            <td className="nowrap">{it.fiscal_year}-{it.entry_no}</td>
+                            <td>{MODULE_LABEL[it.source] ? t(MODULE_LABEL[it.source]) : t('journal.src.manual')}</td>
+                            <td>{it.party}</td>
+                            <td>{it.memo}</td>
+                            <td className="num">{money(it.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {depOther > 0 && <p className="muted small">{t('deposit.otherCurrency').replace('{n}', String(depOther))}</p>}
+                  <div className="form-row deposit-form">
+                    <label>
+                      {t('bank.date')}
+                      <input type="date" value={depDate} onChange={(e) => setDepDate(e.target.value)} required />
+                    </label>
+                    <label className="grow">
+                      {t('bank.desc')}
+                      <input value={depDesc} onChange={(e) => setDepDesc(e.target.value)} placeholder={t('deposit.descPh')} />
+                    </label>
+                    <label>
+                      {t('transfer.reference')}
+                      <input value={depRef} onChange={(e) => setDepRef(e.target.value)} />
+                    </label>
+                    <div className="totals">
+                      <span className="lbl">{t('deposit.total').replace('{n}', String(depPick.size))}</span>
+                      <b>{fmtUnits(depTotal)} {selected.currency}</b>
+                    </div>
+                    <button className="primary" type="submit" disabled={busy || depPick.size === 0}>{t('deposit.submit')}</button>
+                  </div>
+                </form>
+              ) : tab === 'add' && selected.is_active ? (
+                <>
+                <div className="report-tabs bank-add-mode">
+                  <button type="button" className={`pill ${addMode === 'batch' ? 'active' : ''}`} onClick={() => setAddMode('batch')}>{t('bank.modeBatch')}</button>
+                  <button type="button" className={`pill ${addMode === 'split' ? 'active' : ''}`} onClick={() => setAddMode('split')}>{t('bank.modeSplit')}</button>
+                </div>
+                {addMode === 'split' ? (
+                <form onSubmit={handlePostSplit}>
+                  <div className="form-row">
+                    <label>
+                      {t('bank.date')}
+                      <input type="date" value={spDate} onChange={(e) => setSpDate(e.target.value)} required />
+                    </label>
+                    <label className="grow">
+                      {t('bank.desc')}
+                      <input value={spDesc} onChange={(e) => setSpDesc(e.target.value)} />
+                    </label>
+                    <label>
+                      {t('transfer.reference')}
+                      <input value={spRef} onChange={(e) => setSpRef(e.target.value)} />
+                    </label>
+                  </div>
+                  <LineGrid
+                    rows={spLines}
+                    keyOf={(l) => String(l.id)}
+                    onRemove={(idx) => setSpLines((ls) => (ls.length > 1 ? ls.filter((x) => x.id !== spLines[idx].id) : ls))}
+                    onEnterNewLine={() => setSpLines((ls) => [...ls, mkSplit()])}
+                    cols={[
+                      {
+                        title: t('bank.counter'), width: 240,
+                        get: (l) => l.account,
+                        render: (l) => (
+                          <Combobox className="cell" arrowOpens={false} value={l.account} onChange={(v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, account: v } : x)))} options={counterOptions} noMatchText={t('search.noMatch')} placeholder={t('search.typeAcct')} />
+                        ),
+                      },
+                      { title: t('bank.lineMemo'), className: 'grow', get: (l) => l.memo, set: (l, v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, memo: v } : x))), kind: 'text' },
+                      {
+                        title: t('bank.deposit'), className: 'num', width: 120,
+                        get: (l) => (l.dir === 'in' ? l.amount : ''),
+                        set: (l, v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, dir: 'in', amount: v } : x))),
+                        kind: 'amount', placeholder: '0.00',
+                      },
+                      {
+                        title: t('bank.withdraw'), className: 'num', width: 120,
+                        get: (l) => (l.dir === 'out' ? l.amount : ''),
+                        set: (l, v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, dir: 'out', amount: v } : x))),
+                        kind: 'amount', placeholder: '0.00',
+                      },
+                      {
+                        title: t('bank.taxCode'), width: 160,
+                        get: (l) => l.tax,
+                        render: (l) => (
+                          <Combobox className="cell" arrowOpens={false} value={l.tax} onChange={(v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, tax: v } : x)))} options={taxOpts} noMatchText={t('search.noMatch')} emptyLabel={t('doc.noTax')} placeholder={t('doc.noTax')} />
+                        ),
+                      },
+                    ]}
+                  />
+                  <div className="entry-actions">
+                    <button className="ghost" type="button" onClick={() => setSpLines((ls) => [...ls, mkSplit()])}>+ {t('doc.addLine')}</button>
+                    <span className="muted small">{t('bank.splitHint')}</span>
+                    <div className="totals">
+                      <span className="lbl">{spTotal >= 0 ? t('bank.splitIn') : t('bank.splitOut')}</span>
+                      <b>{Math.abs(spTotal).toFixed(2)} {selected.currency}</b>
+                    </div>
+                    <button className="primary" type="submit" disabled={busy || spTotal === 0}>
+                      {busy ? t('ledger.posting') : t('bank.post')}
+                    </button>
+                  </div>
+                </form>
+                ) : (
                 <form onSubmit={handlePostTx}>
                   <LineGrid
                     rows={txLines}
@@ -522,6 +778,8 @@ export default function BankPage() {
                     </button>
                   </div>
                 </form>
+                )}
+                </>
               ) : (
                 <>
                   <p className="muted small">{t('bank.registerHint')}</p>

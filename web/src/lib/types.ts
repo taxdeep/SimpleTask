@@ -365,6 +365,37 @@ export interface BankTransaction {
   status: string;
   gl_entry_id: string;
   tax_code?: string;
+  /** entry (deposit / withdrawal), transfer, or deposit (a bank deposit of undeposited receipts). */
+  kind?: 'entry' | 'transfer' | 'deposit';
+  reference?: string;
+  /** Transfers: the receiving account and amount; fx_amount is the base exchange difference (+ gain). */
+  to_account_id?: string;
+  to_amount?: string;
+  fx_amount?: string;
+  lines?: BankSplitLine[];
+}
+
+/** One counter line of a split bank transaction: amount signed (+ in, - out), tax included. */
+export interface BankSplitLine {
+  account: string;
+  amount: string;
+  tax_code?: string;
+  memo?: string;
+}
+
+/** A receipt waiting in undeposited funds. */
+export interface UndepositedItem {
+  line_id: string;
+  entry_id: string;
+  entry_no: number;
+  fiscal_year: number;
+  date: string;
+  source: string;
+  memo: string;
+  party: string;
+  currency: string;
+  amount: string;
+  base_amount: string;
 }
 
 /** One line of a bank account's register: any ledger line on its GL account. */
@@ -389,6 +420,7 @@ export interface RegisterLine {
   /** The bank transaction behind the line, if any. */
   tx_id: string;
   tx_status: string;
+  tx_kind: '' | 'entry' | 'transfer' | 'deposit';
 }
 
 // ── Chart of accounts ──────────────────────────────────────────────────────────

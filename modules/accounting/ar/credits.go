@@ -227,7 +227,7 @@ var Settings = bizdoc.SettingsSpec{
 		{Name: "default_terms_days", Int: true, Min: 0, Max: 365, Default: 30},
 		{Name: "default_account", MaxLen: 40, Default: "4000", Check: "account"},
 		{Name: "default_tax_code", MaxLen: 80, Default: ""},
-		{Name: "default_bank_account", MaxLen: 40, Default: DefaultCashAccount, Check: "cash_account"},
+		{Name: "default_bank_account", MaxLen: 40, Default: "", Check: "cash_account"}, // "" = undeposited funds
 		{Name: "quote_valid_days", Int: true, Min: 1, Max: 365, Default: 30},
 		{Name: "statement_note", MaxLen: 500, Default: ""},
 	},

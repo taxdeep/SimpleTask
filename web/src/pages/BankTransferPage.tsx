@@ -1,0 +1,218 @@
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { listBankAccounts, listBankTransfers, postBankTransfer, voidBankTransaction } from '../lib/api';
+import { todayStr } from '../lib/fiscalYear';
+import { useLang } from '../lib/i18n';
+import { fmtUnits, toUnits } from '../lib/money';
+import type { BankAccount, BankTransaction } from '../lib/types';
+
+const money = (s: string | undefined) => fmtUnits(toUnits(s ?? '0'));
+
+/**
+ * Transfers between bank accounts (bank plan B6). Between two currencies
+ * the amount received is entered as the bank reports it; each foreign side
+ * is valued at the day's rate and the difference posts to exchange gain /
+ * loss.
+ */
+export default function BankTransferPage() {
+  const { companyID = '' } = useParams();
+  const { t } = useLang();
+  const [params] = useSearchParams();
+  const [accounts, setAccounts] = useState<BankAccount[]>([]);
+  const [transfers, setTransfers] = useState<BankTransaction[]>([]);
+  const [from, setFrom] = useState(params.get('from') ?? '');
+  const [to, setTo] = useState('');
+  const [date, setDate] = useState(() => todayStr());
+  const [amount, setAmount] = useState('');
+  const [toAmount, setToAmount] = useState('');
+  const [desc, setDesc] = useState('');
+  const [ref, setRef] = useState('');
+  const [error, setError] = useState('');
+  const [ok, setOk] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    try {
+      const [accs, trs] = await Promise.all([listBankAccounts(companyID, true), listBankTransfers(companyID)]);
+      setAccounts(accs);
+      setTransfers(trs);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
+    }
+  }
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyID]);
+
+  const active = accounts.filter((a) => a.is_active);
+  const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
+  const fromAcc = byId.get(from);
+  const toAcc = byId.get(to);
+  const cross = !!fromAcc && !!toAcc && fromAcc.currency !== toAcc.currency;
+  // The rate the bank applied, for a cross-currency transfer.
+  const implied = useMemo(() => {
+    const a = toUnits(amount), b = toUnits(toAmount);
+    if (!cross || a <= 0n || b <= 0n) return '';
+    return (Number(a) / Number(b)).toFixed(6);
+  }, [cross, amount, toAmount]);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError(''); setOk('');
+    setBusy(true);
+    try {
+      const res = await postBankTransfer(companyID, {
+        from_account_id: from, to_account_id: to, date, amount,
+        to_amount: cross ? toAmount : undefined,
+        description: desc || t('transfer.defaultDesc').replace('{from}', fromAcc?.name ?? '').replace('{to}', toAcc?.name ?? ''), reference: ref || undefined,
+        idempotency_key: `bank:transfer:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+      });
+      const fx = toUnits(res.fx_amount);
+      setOk(t('transfer.done') + (fx !== 0n ? ` · ${fx > 0n ? t('transfer.fxGain') : t('transfer.fxLoss')} ${fmtUnits(fx < 0n ? -fx : fx)}` : ''));
+      setAmount(''); setToAmount(''); setDesc(''); setRef('');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('common.actionFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function voidTransfer(tr: BankTransaction) {
+    if (!window.confirm(t('transfer.voidConfirm'))) return;
+    setError(''); setOk('');
+    setBusy(true);
+    try {
+      await voidBankTransaction(companyID, tr.id);
+      setOk(t('bank.voided'));
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('common.actionFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const label = (a: BankAccount) => `${a.name} · ${a.gl_code} · ${a.currency} (${money(a.balance)})`;
+  const name = (id?: string) => (id ? byId.get(id)?.name ?? id : '');
+
+  return (
+    <div className="page">
+      <main className="content">
+        <section className="card">
+          <div className="list-head">
+            <h2>{t('nav.transfer')}</h2>
+            <Link to={`/c/${companyID}/bank`} className="pill">« {t('nav.bank')}</Link>
+          </div>
+          {active.length < 2 && <p className="muted">{t('transfer.needTwo')}</p>}
+          <form onSubmit={submit} className="transfer-form">
+            <div className="form-row">
+              <label className="grow">
+                {t('transfer.from')}
+                <select value={from} onChange={(e) => setFrom(e.target.value)} required>
+                  <option value="">{t('bank.select')}</option>
+                  {active.map((a) => <option key={a.id} value={a.id}>{label(a)}</option>)}
+                </select>
+              </label>
+              <label className="grow">
+                {t('transfer.to')}
+                <select value={to} onChange={(e) => setTo(e.target.value)} required>
+                  <option value="">{t('bank.select')}</option>
+                  {active.filter((a) => a.id !== from).map((a) => <option key={a.id} value={a.id}>{label(a)}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="form-row">
+              <label>
+                {t('bank.date')}
+                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+              </label>
+              <label>
+                {cross ? `${t('transfer.amountOut')} (${fromAcc!.currency})` : `${t('bank.amount')}${fromAcc ? ` (${fromAcc.currency})` : ''}`}
+                <input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" required />
+              </label>
+              {cross && (
+                <label>
+                  {`${t('transfer.amountIn')} (${toAcc!.currency})`}
+                  <input value={toAmount} onChange={(e) => setToAmount(e.target.value)} placeholder="0.00" required />
+                </label>
+              )}
+              {implied && (
+                <span className="muted small transfer-rate">
+                  {t('transfer.rate')}: 1 {toAcc!.currency} = {implied} {fromAcc!.currency}
+                </span>
+              )}
+            </div>
+            <div className="form-row">
+              <label className="grow">
+                {t('bank.desc')}
+                <input value={desc} onChange={(e) => setDesc(e.target.value)} />
+              </label>
+              <label>
+                {t('transfer.reference')}
+                <input value={ref} onChange={(e) => setRef(e.target.value)} />
+              </label>
+              <button className="primary" type="submit" disabled={busy || !from || !to}>
+                {busy ? t('ledger.posting') : t('transfer.submit')}
+              </button>
+            </div>
+            {cross && <p className="muted small">{t('transfer.fxHint')}</p>}
+          </form>
+          <div className="admin-msgs">
+            {error && <div className="error">{error}</div>}
+            {ok && <div className="ok">{ok}</div>}
+          </div>
+        </section>
+
+        <section className="card">
+          <h2>{t('transfer.history')}</h2>
+          <div className="bank-register-wrap">
+            <table className="report bank-register">
+              <thead>
+                <tr>
+                  <th>{t('bank.date')}</th>
+                  <th>{t('transfer.from')}</th>
+                  <th>{t('transfer.to')}</th>
+                  <th className="num">{t('transfer.amountOut')}</th>
+                  <th className="num">{t('transfer.amountIn')}</th>
+                  <th className="num">{t('transfer.fx')}</th>
+                  <th>{t('bank.desc')}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {transfers.length === 0 && <tr><td colSpan={8} className="muted">{t('bank.noTx')}</td></tr>}
+                {transfers.map((tr) => {
+                  const isVoid = tr.status === 'void';
+                  const out = toUnits(tr.amount);
+                  const fx = toUnits(tr.fx_amount);
+                  return (
+                    <tr key={tr.id} className={isVoid ? 'voided' : ''}>
+                      <td className="nowrap">{tr.date}</td>
+                      <td>{name(tr.account_id)}</td>
+                      <td>{name(tr.to_account_id)}</td>
+                      <td className="num">{fmtUnits(out < 0n ? -out : out)} {byId.get(tr.account_id)?.currency}</td>
+                      <td className="num">{money(tr.to_amount)} {byId.get(tr.to_account_id ?? '')?.currency}</td>
+                      <td className={`num ${fx < 0n ? 'neg' : fx > 0n ? 'pos' : ''}`}>{fx !== 0n ? fmtUnits(fx) : ''}</td>
+                      <td>
+                        {tr.description}
+                        {tr.reference && <span className="muted"> #{tr.reference}</span>}
+                        {isVoid && <span className="badge-muted"> {t('bank.void')}</span>}
+                      </td>
+                      <td className="nowrap">
+                        {!isVoid && (
+                          <button className="link" type="button" disabled={busy} onClick={() => voidTransfer(tr)}>{t('bank.voidAction')}</button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

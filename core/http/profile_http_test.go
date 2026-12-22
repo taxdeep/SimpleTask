@@ -167,12 +167,12 @@ func TestCompanyProfileCurrencyInUse(t *testing.T) {
 		t.Fatalf("enable USD: %d %v", code, obj)
 	}
 	e.exec(`INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable)
-		VALUES ($1, '1050', 'US cash', 'asset', 'USD', TRUE)`, string(e.cid))
+		VALUES ($1, '1060', 'US cash', 'asset', 'USD', TRUE)`, string(e.cid))
 	code, obj := e.patch(e.owner, p, `{"name":"Profile Books","allowed_currencies":[]}`)
-	if code != http.StatusConflict || obj["code"] != "company.currency_in_use" || !strings.Contains(field(obj, "message"), "1050") {
-		t.Fatalf("remove a used currency: %d %v, want 409 company.currency_in_use naming 1050", code, obj)
+	if code != http.StatusConflict || obj["code"] != "company.currency_in_use" || !strings.Contains(field(obj, "message"), "1060") {
+		t.Fatalf("remove a used currency: %d %v, want 409 company.currency_in_use naming 1060", code, obj)
 	}
-	e.exec(`UPDATE gl.accounts SET is_active = FALSE WHERE code = '1050'`)
+	e.exec(`UPDATE gl.accounts SET is_active = FALSE WHERE code = '1060'`)
 	if code, obj := e.patch(e.owner, p, `{"name":"Profile Books","allowed_currencies":[]}`); code != 200 {
 		t.Fatalf("remove an unused currency: %d %v", code, obj)
 	}

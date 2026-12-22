@@ -86,6 +86,7 @@ func setup(t *testing.T) (*platform.DB, *ar.Service) {
 			INSERT INTO gl.accounts (company_id, code, name, type, currency, is_postable, control_module)
 			VALUES
 			  ($1, '1000', 'Cash', 'asset', 'CAD', TRUE, ''),
+			  ($1, '1050', 'Undeposited Funds', 'asset', 'CAD', TRUE, ''),
 			  ($1, '1200', 'Accounts Receivable', 'asset', 'CAD', TRUE, 'ar'),
 			  ($1, '4000', 'Sales', 'income', 'CAD', TRUE, '')`, string(companyID))
 		return err

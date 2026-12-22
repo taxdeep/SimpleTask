@@ -55,8 +55,8 @@ func (arModule) Register(reg engineapi.Registrar) error {
 	_ = reg
 	// The chart asks before deactivating or retyping an account AR uses.
 	glapi.RegisterReferenceCheck("ar", func(ctx context.Context, tx platform.Tx, code string) ([]string, error) {
-		// Without a settings row the default cash account is the role's.
-		cash, err := glapi.RoleCode(ctx, tx, glapi.RoleDefaultCash)
+		// Without a setting, receipts go to the undeposited funds account.
+		cash, err := glapi.RoleCode(ctx, tx, glapi.RoleUndepositedFunds)
 		if err != nil {
 			return nil, err
 		}
@@ -152,8 +152,9 @@ type PaymentInput struct {
 	// Allocations applies the receipt to invoices with explicit amounts.
 	Allocations []settle.Item
 	IdemKey     string
-	// AccountCode is the bank / cash account debited; empty means
-	// DefaultCashAccount (1000), as before.
+	// AccountCode is the bank / cash account debited; empty means the AR
+	// setting default_bank_account, else the undeposited funds account
+	// (deposited to a bank later in a bank deposit).
 	AccountCode string
 	Reference   string // cheque or transfer number
 	Method      string // cash | cheque | transfer | card | other, or empty
