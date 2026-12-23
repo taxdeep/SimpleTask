@@ -132,7 +132,7 @@ func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostReques
 			if !same {
 				return glapi.PostedEntry{}, idemConflict(req.IdempotencyKey)
 			}
-			return glapi.PostedEntry{EntryID: prev.id, EntryNo: strconv.Itoa(prev.EntryNo)}, nil
+			return glapi.PostedEntry{EntryID: prev.id, EntryNo: strconv.Itoa(prev.EntryNo), FiscalYear: prev.FiscalYear}, nil
 		}
 	}
 
@@ -249,7 +249,7 @@ func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostReques
 		return glapi.PostedEntry{}, err
 	}
 
-	return glapi.PostedEntry{EntryID: entryID, EntryNo: strconv.Itoa(entryNo)}, nil
+	return glapi.PostedEntry{EntryID: entryID, EntryNo: strconv.Itoa(entryNo), FiscalYear: period.FiscalYear}, nil
 }
 
 // postableIn applies the period rule (ADR 2.2), as the DB trigger does: an
@@ -410,7 +410,7 @@ func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.Reverse
 			if prev.ReversesID != req.EntryID || prev.EntryDate != req.ReverseDate {
 				return glapi.PostedEntry{}, idemConflict(req.IdempotencyKey)
 			}
-			return glapi.PostedEntry{EntryID: prev.id, EntryNo: strconv.Itoa(prev.EntryNo)}, nil
+			return glapi.PostedEntry{EntryID: prev.id, EntryNo: strconv.Itoa(prev.EntryNo), FiscalYear: prev.FiscalYear}, nil
 		}
 	}
 
@@ -526,7 +526,7 @@ func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.Reverse
 		return glapi.PostedEntry{}, err
 	}
 
-	return glapi.PostedEntry{EntryID: entryID, EntryNo: strconv.Itoa(entryNo)}, nil
+	return glapi.PostedEntry{EntryID: entryID, EntryNo: strconv.Itoa(entryNo), FiscalYear: period.FiscalYear}, nil
 }
 
 // ReverseManual reverses an entry at a user's request (POST

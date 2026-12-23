@@ -74,6 +74,7 @@ export interface AccountDetail {
 export interface PostedEntry {
   entry_id: string;
   entry_no: string;
+  fiscal_year: number;
 }
 
 /** One journal entry line as sent to the API. Amounts are strings. */

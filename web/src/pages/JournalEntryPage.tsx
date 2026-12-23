@@ -215,7 +215,7 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     let live = true;
     nextEntryNo(companyID, date)
-      .then((n) => live && setNext(n.entry_no ? `${n.fiscal_year}-${n.entry_no + (correctID ? 1 : 0)}` : ''))
+      .then((n) => live && setNext(n.entry_no ? entryNo({ ...n, entry_no: n.entry_no + (correctID ? 1 : 0) }) : ''))
       .catch(() => live && setNext(''));
     return () => {
       live = false;
@@ -449,11 +449,11 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
         ? await correctEntry(companyID, correctID, {
             ...body,
             reverse_date: revDate,
-            reason: reason.trim() || t('je.correctReason').replace('{no}', String(source?.entry_no ?? '')),
+            reason: reason.trim() || t('je.correctReason').replace('{no}', source ? entryNo(source) : ''),
           })
         : await postEntry(companyID, body);
       release();
-      if (andNew) onPostedNew({ id: res.entry_id, no: String(res.entry_no), date });
+      if (andNew) onPostedNew({ id: res.entry_id, no: entryNo(res), date });
       else navigate(`${listPath}/${res.entry_id}`, { replace: true });
     } catch (e) {
       // The key stays: a refused entry never used it, and if only the reply
@@ -509,7 +509,7 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
                   <div className="fld grow">
                     <span>{t('je.reason')}</span>
                     <input value={reason} onChange={(e) => setReason(e.target.value)}
-                      placeholder={t('je.correctReason').replace('{no}', String(source.entry_no))} />
+                      placeholder={t('je.correctReason').replace('{no}', entryNo(source))} />
                   </div>
                 </div>
                 {revNote && <p className="je-warn">{revNote}</p>}

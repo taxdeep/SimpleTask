@@ -25,14 +25,16 @@ var CreditSettle = settle.Spec{
 // CreditInput is the wire input for a credit note (BL-01 §2.6).
 type CreditInput struct {
 	// CreditNo may be empty: the next number of the credit sequence is used.
-	CreditNo  string
-	ContactID string
-	Currency  string
-	IssueDate platform.Date
-	IdemKey   string
-	Lines     []InvoiceLineInput
-	Reference string
-	Memo      string
+	CreditNo string
+	// ContinueNumbering makes the sequence go on from a hand-typed number.
+	ContinueNumbering bool
+	ContactID         string
+	Currency          string
+	IssueDate         platform.Date
+	IdemKey           string
+	Lines             []InvoiceLineInput
+	Reference         string
+	Memo              string
 	// SourceID is the invoice the credit is issued against: the credit is
 	// allocated to it at once, up to its open balance. Customer and currency
 	// default to the invoice's and must match it.
@@ -81,7 +83,8 @@ func (s *Service) PostCredit(ctx context.Context, tx platform.Tx, in CreditInput
 				Msg: "a credit note must have the customer and currency of its source invoice"}
 		}
 	}
-	no, err := Numbers.Consume(ctx, tx, "credit", in.CreditNo)
+	no, err := Numbers.Consume(ctx, tx, "credit",
+		bizdoc.Use{Number: in.CreditNo, Date: in.IssueDate, Continue: in.ContinueNumbering})
 	if err != nil {
 		return Credit{}, err
 	}

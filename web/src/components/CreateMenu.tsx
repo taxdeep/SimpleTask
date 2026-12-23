@@ -12,7 +12,7 @@ type Item = { key: TKey; to: string };
 type Column = { key: TKey; items: Item[] };
 
 /**
- * CreateMenu — the toolbar's "＋ New" button (QuickBooks' Create): a panel of
+ * CreateMenu — the "＋ New" button above the menu (QuickBooks' Create): a panel of
  * everything that can be created, in four columns. Each item opens its page
  * with ?new=<form>, which scrolls to and focuses that form (lib/createIntent).
  * Alt+N opens it; arrow keys move, Enter opens, Esc closes.
@@ -155,7 +155,7 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
         title={`${t('create.button')} (Alt+N)`}
         onClick={() => setOpen((o) => !o)}
       >
-        <Plus size={16} strokeWidth={2} aria-hidden />
+        <Plus size={16} strokeWidth={2.25} aria-hidden />
         <span>{t('create.button')}</span>
       </button>
       {open && (

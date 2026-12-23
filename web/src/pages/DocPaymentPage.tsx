@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { listParties } from '../lib/api';
-import { COLL, CREATE, nextNumber, openDocs, postPayment, useDocText, type DocRow, type Mod } from '../lib/docs';
+import { COLL, CREATE, openDocs, postPayment, useDocText, type DocRow, type Mod } from '../lib/docs';
 import { cashAccounts, payFromAccounts, roleAccount, useChartAccounts } from '../lib/accounts';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { todayStr } from '../lib/fiscalYear';
@@ -14,6 +14,7 @@ import { usePageTitle } from '../lib/pageTitle';
 import { partyOptions } from '../lib/partyLabel';
 import type { Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
+import { DocNumberField } from '../components/DocNumberField';
 import { Combobox, DatePicker, Select, toast } from '../ui';
 
 const METHODS = ['', 'cash', 'cheque', 'transfer', 'card', 'other'] as const;
@@ -48,10 +49,9 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
   const cur = useCompanyCurrencies(companyID);
   const [customers, setCustomers] = useState<Party[]>([]);
   const [open, setOpen] = useState<DocRow[] | null>(null);
-  const [suggested, setSuggested] = useState('');
 
   const [contact, setContact] = useState('');
-  const [no, setNo] = useState('');
+  const [number, setNumber] = useState({ no: '', goOn: false });
   const [date, setDate] = useState(todayStr);
   const [currencyPick, setCurrency] = useState('');
   const [accountPick, setAccount] = useState('');
@@ -71,7 +71,6 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
     let live = true;
     const fail = (e: unknown) => live && setError(e instanceof Error ? e.message : t('common.loadFailed'));
     listParties(companyID, mod === 'ar' ? 'customer' : 'vendor').then((x) => live && setCustomers(x ?? [])).catch(fail);
-    nextNumber(companyID, mod, 'payments').then((n) => live && setSuggested(n)).catch(() => {});
     openDocs(companyID, mod).then((list) => {
       if (!live) return;
       setOpen(list);
@@ -165,7 +164,8 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
       const allocations = docs.filter((d) => toUnits(applied[d.id]) > 0n)
         .map((d) => ({ doc_id: d.id, amount: plainUnits(toUnits(applied[d.id]), 4) }));
       const res = await postPayment(companyID, mod, {
-        no: no.trim(),
+        no: number.no.trim(),
+        goOn: number.goOn,
         party_id: contact,
         currency,
         date,
@@ -211,10 +211,8 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
           <Combobox value={contact} onChange={pickCustomer} options={customerOpts} emptyLabel={m('noParty')}
             placeholder={t('search.typeParty')} ariaLabel={t(mod === 'ar' ? 'party.customer' : 'party.vendor')} />
         </div>
-        <div className="fld ar-f">
-          <span>{m('no.payments')}</span>
-          <input value={no} onChange={text(setNo)} placeholder={suggested || m('autoNo')} aria-label={m('no.payments')} autoComplete="off" {...NO_AUTOFILL} />
-        </div>
+        <DocNumberField companyID={companyID} mod={mod} kind="payments" date={date} value={number}
+          onChange={(v) => { setNumber(v); setTouched(true); }} />
         <div className="fld ar-f">
           <span>{m('payDate')}</span>
           <DatePicker value={date} onChange={setDate} ariaLabel={m('payDate')} />

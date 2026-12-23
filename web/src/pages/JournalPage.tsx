@@ -5,7 +5,7 @@ import { listJournal, type JournalEntry } from '../lib/api';
 import { useChartAccounts } from '../lib/accounts';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
-import { entryNo, entrySource } from '../lib/journal';
+import { entryNo, entrySource, linkedNo } from '../lib/journal';
 import { fmtUnits, toUnits } from '../lib/money';
 import { PRESETS, presetRange, type Preset } from '../lib/reportPeriods';
 import { useCompany } from '../lib/useCompany';
@@ -86,10 +86,10 @@ export default function JournalPage() {
   const canPost = !!company && company.Role !== 'viewer';
 
   function status(e: JournalEntry) {
-    if (e.corrected_by_id) return `${t('journal.correctedBy')} #${e.corrected_by_no}`;
-    if (e.reversed_by_id) return `${t('journal.reversedBy')} #${e.reversed_by_no}`;
-    if (e.corrects_id) return `${t('journal.corrects')} #${e.corrects_no}`;
-    if (e.reverses_id) return `${t('journal.reverses')} #${e.reverses_no}`;
+    if (e.corrected_by_id) return `${t('journal.correctedBy')} ${linkedNo(e, 'corrected_by')}`;
+    if (e.reversed_by_id) return `${t('journal.reversedBy')} ${linkedNo(e, 'reversed_by')}`;
+    if (e.corrects_id) return `${t('journal.corrects')} ${linkedNo(e, 'corrects')}`;
+    if (e.reverses_id) return `${t('journal.reverses')} ${linkedNo(e, 'reverses')}`;
     return '';
   }
 

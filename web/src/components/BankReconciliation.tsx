@@ -11,6 +11,7 @@ import {
 } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
+import { entryNo } from '../lib/journal';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { BankAccount, RecLine, RecReport, Reconciliation } from '../lib/types';
 
@@ -235,7 +236,7 @@ export default function BankReconciliation(props: {
                       </td>
                     )}
                     <td>{l.date}</td>
-                    <td>{l.fiscal_year}-{l.entry_no}</td>
+                    <td>{entryNo(l)}</td>
                     <td>{l.memo}</td>
                     <td className="num">{amt > 0n ? fmtUnits(amt) : ''}</td>
                     <td className="num">{amt < 0n ? fmtUnits(-amt) : ''}</td>
@@ -263,7 +264,7 @@ export default function BankReconciliation(props: {
                     return (
                       <tr key={l.line_id}>
                         <td>{l.date}</td>
-                        <td>{l.fiscal_year}-{l.entry_no}</td>
+                        <td>{entryNo(l)}</td>
                         <td>{l.memo}</td>
                         <td className="num">{amt > 0n ? fmtUnits(amt) : ''}</td>
                         <td className="num">{amt < 0n ? fmtUnits(-amt) : ''}</td>

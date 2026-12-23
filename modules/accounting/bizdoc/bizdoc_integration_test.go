@@ -27,6 +27,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"citus/core/audit"
 	"citus/core/contracts"
 	currencyapi "citus/core/currency/api"
 	"citus/core/engine"
@@ -40,6 +41,7 @@ import (
 	apmig "citus/modules/accounting/ap/migrations"
 	"citus/modules/accounting/ar"
 	armig "citus/modules/accounting/ar/migrations"
+	"citus/modules/accounting/bizdoc"
 )
 
 const cid = "00000000-0000-0000-0000-0000000000cc"
@@ -81,6 +83,7 @@ type env struct {
 	t      *testing.T
 	db     *sql.DB
 	router http.Handler
+	audit  *auditLog
 }
 
 func setup(t *testing.T) *env {
@@ -162,7 +165,11 @@ func setup(t *testing.T) *env {
 	ar.NewServer(ar.NewService(eng), pdb).Register(r)
 	ap.NewServer(ap.NewService(eng), pdb).Register(r)
 	parties.NewServer(parties.NewService(), pdb).Register(r)
-	return &env{t: t, db: db, router: r}
+	log := &auditLog{}
+	bizdoc.NewNumberingServer(pdb, audit.NewService(log),
+		bizdoc.NumberGroup{Module: "ar", Seq: ar.Numbers},
+		bizdoc.NumberGroup{Module: "ap", Seq: ap.Numbers}).Register(r)
+	return &env{t: t, db: db, router: r, audit: log}
 }
 
 // call sends a request to /api/c/{cid}{path} and decodes the JSON answer.

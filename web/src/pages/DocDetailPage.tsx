@@ -7,6 +7,7 @@ import {
 } from '../lib/docs';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
+import { entryNo } from '../lib/journal';
 import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
 import { useCompany } from '../lib/useCompany';
@@ -246,7 +247,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
             {entries.map((e) => (
               <div key={e.entry_id} className="ar-entry">
                 <p>
-                  {t(`ar.entry.${e.kind}` as TKey)} · <Link to={`/c/${companyID}/entries/${e.entry_id}`}>{e.fiscal_year}-{e.entry_no}</Link>
+                  {t(`ar.entry.${e.kind}` as TKey)} · <Link to={`/c/${companyID}/entries/${e.entry_id}`}>{entryNo(e)}</Link>
                   <span className="muted"> · {e.date}</span>
                 </p>
                 <table className="report">

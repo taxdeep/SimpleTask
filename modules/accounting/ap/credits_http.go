@@ -111,15 +111,16 @@ func creditFields(out map[string]any) {
 }
 
 type creditJSON struct {
-	CreditNo  string         `json:"credit_no"`
-	VendorID  string         `json:"vendor_id"`
-	Currency  string         `json:"currency"`
-	IssueDate string         `json:"issue_date"`
-	IdemKey   string         `json:"idempotency_key"`
-	VendorRef string         `json:"vendor_ref"`
-	Memo      string         `json:"memo"`
-	SourceID  string         `json:"source_id"`
-	Lines     []billLineJSON `json:"lines"`
+	CreditNo          string         `json:"credit_no"`
+	ContinueNumbering bool           `json:"continue_numbering"`
+	VendorID          string         `json:"vendor_id"`
+	Currency          string         `json:"currency"`
+	IssueDate         string         `json:"issue_date"`
+	IdemKey           string         `json:"idempotency_key"`
+	VendorRef         string         `json:"vendor_ref"`
+	Memo              string         `json:"memo"`
+	SourceID          string         `json:"source_id"`
+	Lines             []billLineJSON `json:"lines"`
 	// TaxOverrides: the credit note's tax per component, where it differs.
 	TaxOverrides []taxOverrideJSON `json:"tax_overrides"`
 }
@@ -147,7 +148,7 @@ func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
 		var e error
 		out, e = s.svc.PostCredit(req.Context(), tx, CreditInput{
 			TaxOverrides: ovr,
-			CreditNo:     body.CreditNo, VendorID: body.VendorID, Currency: body.Currency,
+			CreditNo:     body.CreditNo, ContinueNumbering: body.ContinueNumbering, VendorID: body.VendorID, Currency: body.Currency,
 			IssueDate: platform.Date(body.IssueDate), IdemKey: body.IdemKey, Lines: lines,
 			VendorRef: body.VendorRef, Memo: body.Memo, SourceID: body.SourceID,
 		})

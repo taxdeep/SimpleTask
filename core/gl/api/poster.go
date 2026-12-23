@@ -67,8 +67,9 @@ type PostRequest struct {
 
 // PostedEntry is the result of a successful post.
 type PostedEntry struct {
-	EntryID string
-	EntryNo string
+	EntryID    string
+	EntryNo    string
+	FiscalYear int // the year EntryNo belongs to
 }
 
 // ReverseRequest asks the engine to reverse a posted entry (ADR 2.1). The

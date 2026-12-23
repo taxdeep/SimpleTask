@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	glapi "citus/core/gl/api"
@@ -26,10 +27,10 @@ const entryColumns = `
 	          ORDER BY l.line_no LIMIT 1), ''), e.source_module, e.source_id,
 	COALESCE((SELECT SUM(l.base_debit) FROM gl.journal_lines l
 	          WHERE l.company_id = e.company_id AND l.entry_id = e.id), 0)::text,
-	COALESCE(o.id::text, ''), COALESCE(o.entry_no, 0),
-	COALESCE(r.id::text, ''), COALESCE(r.entry_no, 0),
-	COALESCE(c.id::text, ''), COALESCE(c.entry_no, 0),
-	COALESCE(k.id::text, ''), COALESCE(k.entry_no, 0)`
+	COALESCE(o.id::text, ''), COALESCE(o.entry_no, 0), COALESCE(o.fiscal_year, 0),
+	COALESCE(r.id::text, ''), COALESCE(r.entry_no, 0), COALESCE(r.fiscal_year, 0),
+	COALESCE(c.id::text, ''), COALESCE(c.entry_no, 0), COALESCE(c.fiscal_year, 0),
+	COALESCE(k.id::text, ''), COALESCE(k.entry_no, 0), COALESCE(k.fiscal_year, 0)`
 
 const entryJoins = `
 	FROM gl.journal_entries e
@@ -51,8 +52,8 @@ func scanEntry(row scanner, extra ...any) (glapi.JournalEntry, error) {
 	var typ, total string
 	dest := append([]any{&e.ID, &e.EntryNo, &e.FiscalYear, &e.EntryDate, &typ,
 		&e.Memo, &e.LineMemo, &e.SourceModule, &e.SourceID, &total,
-		&e.ReversesID, &e.ReversesNo, &e.ReversedByID, &e.ReversedByNo,
-		&e.CorrectsID, &e.CorrectsNo, &e.CorrectedByID, &e.CorrectedByNo}, extra...)
+		&e.ReversesID, &e.ReversesNo, &e.ReversesYear, &e.ReversedByID, &e.ReversedByNo, &e.ReversedByYear,
+		&e.CorrectsID, &e.CorrectsNo, &e.CorrectsYear, &e.CorrectedByID, &e.CorrectedByNo, &e.CorrectedByYear}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return e, err
 	}
@@ -61,6 +62,20 @@ func scanEntry(row scanner, extra ...any) (glapi.JournalEntry, error) {
 	e.Reversible = e.ReversedByID == "" &&
 		gl_domain.ManuallyReversible(e.SourceModule, gl_domain.EntryType(e.EntryType)) == nil
 	return e, nil
+}
+
+var entryNumberRe = regexp.MustCompile(`^(?i:JE-)?(?:([0-9]{4})-)?([0-9]{1,9})$`)
+
+// entryNumber reads an entry number as people write it: "JE-2026-00012",
+// "2026-12" or just "12" (year 0 = any). no is -1 when q is not one.
+func entryNumber(q string) (year, no int) {
+	m := entryNumberRe.FindStringSubmatch(q)
+	if m == nil {
+		return 0, -1
+	}
+	year, _ = strconv.Atoi(m[1])
+	no, _ = strconv.Atoi(m[2])
+	return year, no
 }
 
 // ListEntries returns posted entries, newest first.
@@ -72,6 +87,7 @@ func (s *Store) ListEntries(ctx context.Context, tx platform.Tx, f glapi.Journal
 		f.Offset = 0
 	}
 	q := strings.TrimSpace(f.Query)
+	year, no := entryNumber(q)
 	rows, err := tx.QueryContext(ctx, `
 		SELECT`+entryColumns+`, count(*) OVER ()`+entryJoins+`
 		WHERE e.company_id = $1 AND e.status = 'posted'
@@ -81,7 +97,7 @@ func (s *Store) ListEntries(ctx context.Context, tx platform.Tx, f glapi.Journal
 		  AND ($5::text = '' OR EXISTS (
 		        SELECT 1 FROM gl.journal_lines l JOIN gl.accounts a ON a.id = l.account_id
 		        WHERE l.company_id = e.company_id AND l.entry_id = e.id AND a.code = $5::text))
-		  AND ($6::text = '' OR e.entry_no::text = $6::text
+		  AND ($6::text = '' OR (e.entry_no = $11::bigint AND $12::int IN (0, e.fiscal_year))
 		       OR e.memo ILIKE '%' || $6::text || '%' OR e.source_id ILIKE '%' || $6::text || '%'
 		       OR EXISTS (SELECT 1 FROM gl.journal_lines l WHERE l.company_id = e.company_id
 		                  AND l.entry_id = e.id AND l.memo ILIKE '%' || $6::text || '%'))
@@ -93,7 +109,7 @@ func (s *Store) ListEntries(ctx context.Context, tx platform.Tx, f glapi.Journal
 		ORDER BY e.entry_date DESC, e.fiscal_year DESC, e.entry_no DESC
 		LIMIT $7 OFFSET $8`,
 		string(tx.CompanyID()), f.FiscalYear, f.From, f.To, strings.TrimSpace(f.Account), q, f.Limit, f.Offset,
-		string(f.Type), f.Source)
+		string(f.Type), f.Source, no, year)
 	if err != nil {
 		return glapi.JournalPage{}, fmt.Errorf("gl: list entries: %w", err)
 	}

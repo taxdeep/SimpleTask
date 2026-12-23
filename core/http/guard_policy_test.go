@@ -25,6 +25,10 @@ func TestRequiredRank(t *testing.T) {
 
 		{http.MethodPatch, "fiscal-year-start", rankAdmin},
 		{http.MethodPatch, "profile", rankAdmin},
+		{http.MethodGet, "numbering", rankViewer},
+		{http.MethodPut, "numbering", rankAdmin},
+		{http.MethodPut, "ar/settings", rankAdmin},
+		{http.MethodPut, "ap/settings", rankAdmin},
 		{http.MethodPost, "members", rankAdmin},
 		{http.MethodDelete, "members/u", rankAdmin},
 		{http.MethodPut, "gl/periods/p/status", rankAdmin},

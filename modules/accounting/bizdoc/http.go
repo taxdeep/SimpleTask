@@ -110,21 +110,23 @@ func ServeList[T any](w http.ResponseWriter, req *http.Request, db *platform.DB,
 	WriteJSON(w, http.StatusOK, page)
 }
 
-// ServeNextNumber previews the next number: GET /next-number?type=.
+// ServeNextNumber previews the next number: GET /next-number?type=&date=
+// (the document date; it matters to types numbered by year).
 func ServeNextNumber(w http.ResponseWriter, req *http.Request, db *platform.DB, module string,
 	alloc settle.Spec, seq Sequences) {
 	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
-	var n string
+	q := req.URL.Query()
+	var n NextNumber
 	err := db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var e error
-		n, e = seq.Preview(req.Context(), tx, req.URL.Query().Get("type"))
+		n, e = seq.Preview(req.Context(), tx, q.Get("type"), platform.Date(q.Get("date")))
 		return e
 	})
 	if err != nil {
 		Fail(w, module, alloc, err, module+".number_failed")
 		return
 	}
-	WriteJSON(w, http.StatusOK, map[string]string{"number": n})
+	WriteJSON(w, http.StatusOK, n)
 }
 
 // ServeParties serves the line's party list with balances.

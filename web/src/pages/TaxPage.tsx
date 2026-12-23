@@ -9,6 +9,7 @@ import type { ChartAccount } from '../lib/types';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { postableOptions } from '../lib/accounts';
 import { useLang } from '../lib/i18n';
+import { entryNo } from '../lib/journal';
 import { todayStr } from '../lib/fiscalYear';
 import { fmtUnits, toUnits } from '../lib/money';
 import Combobox, { type ComboOption } from '../components/Combobox';
@@ -241,7 +242,7 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
               <tbody>
                 {preview.lines.map((l) => (
                   <tr key={l.line_id} className={l.prior ? 'row-active' : ''}>
-                    <td>{l.entry_date}{l.prior ? ` · ${t('tax.prior')}` : ''}</td><td>{l.entry_no}</td><td>{l.memo || l.source}</td>
+                    <td>{l.entry_date}{l.prior ? ` · ${t('tax.prior')}` : ''}</td><td className="nowrap">{entryNo(l)}</td><td>{l.memo || l.source}</td>
                     <td>{l.tax_code}</td><td>{l.account_code}</td><td className="num">{fmt(l.output)}</td><td className="num">{fmt(l.input)}</td>
                   </tr>
                 ))}

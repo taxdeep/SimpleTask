@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { listParties, listTaxCodes, type TaxCode } from '../lib/api';
-import { COLL, CREATE, getDoc, nextNumber, pageDocs, postDoc, useDocText, type Doc, type Mod } from '../lib/docs';
+import { COLL, CREATE, getDoc, pageDocs, postDoc, useDocText, type Doc, type Mod } from '../lib/docs';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { addMonths, todayStr } from '../lib/fiscalYear';
@@ -16,6 +16,7 @@ import { addDays } from '../lib/reportPeriods';
 import type { Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
 import Combobox from '../components/Combobox';
+import { DocNumberField } from '../components/DocNumberField';
 import DocTax, { lineAmount, type TaxOverrides } from '../components/DocTax';
 import LineGrid from '../components/LineGrid';
 import { Combobox as PartyBox, confirm, DatePicker, Select, toast } from '../ui';
@@ -106,9 +107,8 @@ function Form({ mod, kind, companyID, from, list, onAnother }: {
   const cur = useCompanyCurrencies(companyID);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const [customers, setCustomers] = useState<Party[]>([]);
-  const [suggested, setSuggested] = useState('');
 
-  const [no, setNo] = useState('');
+  const [number, setNumber] = useState({ no: '', goOn: false });
   const [contact, setContact] = useState(from?.party_id ?? '');
   const [date, setDate] = useState(todayStr);
   /** null: follows the date and the party's terms. */
@@ -139,7 +139,6 @@ function Form({ mod, kind, companyID, from, list, onAnother }: {
     const fail = (e: unknown) => live && setError(e instanceof Error ? e.message : t('common.loadFailed'));
     listTaxCodes(companyID).then((x) => live && setTaxCodes(x ?? [])).catch(fail);
     listParties(companyID, mod === 'ar' ? 'customer' : 'vendor').then((x) => live && setCustomers(x ?? [])).catch(fail);
-    nextNumber(companyID, mod, kind).then((n) => live && setSuggested(n)).catch(() => {});
     return () => {
       live = false;
     };
@@ -252,7 +251,8 @@ function Form({ mod, kind, companyID, from, list, onAnother }: {
       // An untouched number is left to the server, so two people entering
       // documents at once each get their own.
       const res = await postDoc(companyID, mod, kind, {
-        no: no.trim(),
+        no: number.no.trim(),
+        goOn: number.goOn,
         party_id: contact,
         currency,
         date,
@@ -304,11 +304,8 @@ function Form({ mod, kind, companyID, from, list, onAnother }: {
           <PartyBox value={contact} onChange={pickCustomer} options={customerOpts} emptyLabel={m('noParty')}
             placeholder={t('search.typeParty')} ariaLabel={t(mod === 'ar' ? 'party.customer' : 'party.vendor')} disabled={!!against} />
         </div>
-        <div className="fld ar-f">
-          <span>{m(`no.${kind}`)}</span>
-          <input value={no} onChange={(e) => { setNo(e.target.value); setTouched(true); }} placeholder={suggested || m('autoNo')}
-            aria-label={m(`no.${kind}`)} autoComplete="off" {...NO_AUTOFILL} />
-        </div>
+        <DocNumberField companyID={companyID} mod={mod} kind={kind} date={date} value={number}
+          onChange={(v) => { setNumber(v); setTouched(true); }} />
         <div className="fld ar-f">
           <span>{t('doc.date')}</span>
           <DatePicker value={date} onChange={setDate} ariaLabel={t('doc.date')} />

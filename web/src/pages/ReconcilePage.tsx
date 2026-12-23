@@ -15,6 +15,7 @@ import {
 import { postableAccounts } from '../lib/accounts';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import { useLang } from '../lib/i18n';
+import { entryNo } from '../lib/journal';
 import { todayStr } from '../lib/fiscalYear';
 import type { ComboOption } from '../components/Combobox';
 import type { BankAccount, ChartAccount, RecLine, RecReport, Reconciliation } from '../lib/types';
@@ -510,7 +511,7 @@ function ReconColumn({
             <tr key={l.line_id} className={l.cleared && editing ? 'row-active' : ''}>
               {editing && <td className="check"><input type="checkbox" checked={l.cleared} disabled={busy} onChange={(e) => onTick([l.line_id], e.target.checked)} /></td>}
               <td>{l.date}</td>
-              <td>{l.fiscal_year}-{l.entry_no}</td>
+              <td>{entryNo(l)}</td>
               <td>{l.memo}</td>
               <td className="num">{amountOf(l)}</td>
             </tr>

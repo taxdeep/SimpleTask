@@ -33,21 +33,25 @@ type JournalEntry struct {
 	EntryType  EntryType `json:"entry_type"`
 	Memo       string    `json:"memo"`
 	// LineMemo is the first line memo, shown when the entry has none of its own.
-	LineMemo     string         `json:"line_memo"`
-	SourceModule string         `json:"source_module"`
-	SourceID     string         `json:"source_id"`
-	Total        platform.Money `json:"total"`
-	ReversesID   string         `json:"reverses_id"`
-	ReversesNo   int            `json:"reverses_no"`
-	ReversedByID string         `json:"reversed_by_id"`
-	ReversedByNo int            `json:"reversed_by_no"`
+	LineMemo       string         `json:"line_memo"`
+	SourceModule   string         `json:"source_module"`
+	SourceID       string         `json:"source_id"`
+	Total          platform.Money `json:"total"`
+	ReversesID     string         `json:"reverses_id"`
+	ReversesNo     int            `json:"reverses_no"`
+	ReversesYear   int            `json:"reverses_year"`
+	ReversedByID   string         `json:"reversed_by_id"`
+	ReversedByNo   int            `json:"reversed_by_no"`
+	ReversedByYear int            `json:"reversed_by_year"`
 	// CorrectsID is the reversed entry this one replaces; CorrectedByID the
 	// entry that replaced this one.
-	CorrectsID    string `json:"corrects_id"`
-	CorrectsNo    int    `json:"corrects_no"`
-	CorrectedByID string `json:"corrected_by_id"`
-	CorrectedByNo int    `json:"corrected_by_no"`
-	Reversible    bool   `json:"reversible"`
+	CorrectsID      string `json:"corrects_id"`
+	CorrectsNo      int    `json:"corrects_no"`
+	CorrectsYear    int    `json:"corrects_year"`
+	CorrectedByID   string `json:"corrected_by_id"`
+	CorrectedByNo   int    `json:"corrected_by_no"`
+	CorrectedByYear int    `json:"corrected_by_year"`
+	Reversible      bool   `json:"reversible"`
 }
 
 // JournalLine is one line of an entry, with its account.

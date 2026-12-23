@@ -135,7 +135,17 @@ function friendlyError(body: Partial<ApiError>): string {
       return zh ? '单据日期所在期间已锁定或结账，不能作废；可改开贷项通知单' : 'The document’s period is locked or closed, so it cannot be voided; issue a credit note instead';
     case 'ar.number_taken':
     case 'ap.number_taken':
+    case 'numbering.number_taken':
       return zh ? '这个单据号已被使用，请换一个' : 'That number is already in use; choose another';
+    case 'numbering.bad_prefix':
+      return zh
+        ? '前缀只能用字母、数字和 - / _ .，最多 20 个字符，并且不能以数字结尾'
+        : 'A prefix has letters, digits and - / _ . only, at most 20 characters, and cannot end in a digit';
+    case 'numbering.bad_next':
+      return zh ? '下一个号必须是大于 0 的整数' : 'The next number must be a whole number above 0';
+    case 'ar.bad_date':
+    case 'ap.bad_date':
+      return zh ? '日期无效' : 'The date is not valid';
     case 'ar.not_found':
       return zh ? '找不到这张单据' : 'Document not found';
     case 'ar.void_reason_required':
@@ -545,13 +555,17 @@ export interface JournalEntry {
   total: string;
   reverses_id: string;
   reverses_no: number;
+  reverses_year: number;
   reversed_by_id: string;
   reversed_by_no: number;
+  reversed_by_year: number;
   /** The reversed entry this one replaces / the entry that replaced this one. */
   corrects_id: string;
   corrects_no: number;
+  corrects_year: number;
   corrected_by_id: string;
   corrected_by_no: number;
+  corrected_by_year: number;
   /** Whether a user may reverse it by hand now. */
   reversible: boolean;
 }
@@ -848,6 +862,7 @@ export interface TaxReturnLine {
   line_id: string;
   entry_id: string;
   entry_no: number;
+  fiscal_year: number;
   entry_date: string;
   memo: string;
   source: string;
@@ -1380,7 +1395,7 @@ export async function openFiscalYear(
 export async function monthEndClose(
   companyID: string,
   periodID: string,
-): Promise<{ period_id: string; entry_id: string; entry_no: string }> {
+): Promise<{ period_id: string; entry_id: string; entry_no: string; fiscal_year: number }> {
   return request(`/c/${companyID}/gl/periods/${periodID}/month-end-close`, { method: 'POST' });
 }
 

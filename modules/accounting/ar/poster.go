@@ -29,7 +29,8 @@ func (s *Service) postInvoice(ctx context.Context, tx platform.Tx, inv InvoiceIn
 	if len(inv.Lines) == 0 {
 		return Invoice{}, fmt.Errorf("ar: invoice has no lines")
 	}
-	no, err := Numbers.Consume(ctx, tx, "invoice", inv.InvoiceNo)
+	no, err := Numbers.Consume(ctx, tx, "invoice",
+		bizdoc.Use{Number: inv.InvoiceNo, Date: inv.IssueDate, Continue: inv.ContinueNumbering})
 	if err != nil {
 		return Invoice{}, err
 	}
@@ -128,7 +129,8 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 	if err := bizdoc.CheckCashAccount(ctx, tx, pay.AccountCode, pay.Currency); err != nil {
 		return Payment{}, err
 	}
-	no, err := Numbers.Consume(ctx, tx, "receipt", pay.PaymentNo)
+	no, err := Numbers.Consume(ctx, tx, "receipt",
+		bizdoc.Use{Number: pay.PaymentNo, Date: pay.PaymentDate, Continue: pay.ContinueNumbering})
 	if err != nil {
 		return Payment{}, err
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	glapi "citus/core/gl/api"
@@ -32,11 +33,12 @@ type SettingsSpec struct {
 	Numbers Sequences
 }
 
-// Numbering is one sequence as the settings page shows it.
+// Numbering is one sequence as the settings show it.
 type Numbering struct {
 	Type   string `json:"type"`
 	Prefix string `json:"prefix"`
 	Digits int    `json:"digits"`
+	Yearly bool   `json:"yearly"`
 	Next   int64  `json:"next"`
 }
 
@@ -80,11 +82,11 @@ func GetSettings(ctx context.Context, tx platform.Tx, s SettingsSpec) (map[strin
 	}
 	nums := make([]Numbering, 0, len(s.Numbers.Order))
 	for _, t := range s.Numbers.Order {
-		r, _, err := s.Numbers.load(ctx, tx, t, false)
+		r, _, err := s.Numbers.load(ctx, tx, t, time.Now().Year(), false)
 		if err != nil {
 			return nil, err
 		}
-		nums = append(nums, Numbering{Type: t, Prefix: r.prefix, Digits: r.digits, Next: r.next})
+		nums = append(nums, Numbering{Type: t, Prefix: r.prefix, Digits: r.digits, Yearly: r.yearly, Next: r.next})
 	}
 	out["numbering"] = nums
 	return out, nil
@@ -96,11 +98,15 @@ func invalid(field, format string, a ...any) error {
 
 // PutSettings saves the settings. Fields missing from body keep their
 // current value; a "version" that is not the stored one is a 409
-// (someone else saved first). Numbering entries replace the sequences.
+// (someone else saved first). Numbering is read here but written only by
+// PutNumbering, which records who changed it.
 func PutSettings(ctx context.Context, tx platform.Tx, s SettingsSpec, body map[string]json.RawMessage) (map[string]any, error) {
 	cur, err := GetSettings(ctx, tx, s)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := body["numbering"]; ok {
+		return nil, invalid("numbering", "is changed on the numbering page (PUT /numbering)")
 	}
 	if raw, ok := body["version"]; ok {
 		var v int64
@@ -174,31 +180,6 @@ func PutSettings(ctx context.Context, tx platform.Tx, s SettingsSpec, body map[s
 		s.Table, strings.Join(cols, ", "), strings.Join(ph, ", "), len(vals), strings.Join(sets, ", ")),
 		vals...); err != nil {
 		return nil, fmt.Errorf("bizdoc: save settings: %w", err)
-	}
-
-	if raw, ok := body["numbering"]; ok {
-		var nums []Numbering
-		if err := json.Unmarshal(raw, &nums); err != nil {
-			return nil, invalid("numbering", "must be a list of {type, prefix, digits, next}")
-		}
-		for _, n := range nums {
-			if _, ok := s.Numbers.Types[n.Type]; !ok {
-				return nil, invalid("numbering", "unknown type %q", n.Type)
-			}
-			n.Prefix = strings.TrimSpace(n.Prefix)
-			if utf8.RuneCountInString(n.Prefix) > 20 {
-				return nil, invalid("numbering", "%s prefix longer than 20 characters", n.Type)
-			}
-			if n.Digits < 1 || n.Digits > 18 {
-				return nil, invalid("numbering", "%s digits must be 1-18", n.Type)
-			}
-			if n.Next < 1 {
-				return nil, invalid("numbering", "%s next must be at least 1", n.Type)
-			}
-			if err := s.Numbers.set(ctx, tx, n); err != nil {
-				return nil, err
-			}
-		}
 	}
 	return GetSettings(ctx, tx, s)
 }

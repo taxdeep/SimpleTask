@@ -142,10 +142,17 @@ export async function getDoc(companyID: string, mod: Mod, kind: DocKind, id: str
   return fromWire(await request<Doc>(`${at(companyID, mod, kind)}/${id}`));
 }
 
-/** The number the next document will get; nothing is reserved. */
-export async function nextNumber(companyID: string, mod: Mod, kind: DocKind): Promise<string> {
-  return (await request<{ number: string }>(`/c/${companyID}/${mod}/next-number?type=${SEQUENCE[mod][kind]}`)).number;
+/** The number the next document will get, and its parts; nothing is reserved. */
+export interface NextNumber {
+  number: string;
+  /** Everything before the running number, the year included. */
+  lead: string;
+  next: number;
+  digits: number;
 }
+/** date: the document's; it matters where a type is numbered by year. */
+export const nextNumber = (companyID: string, mod: Mod, kind: DocKind, date: string): Promise<NextNumber> =>
+  request(`/c/${companyID}/${mod}/next-number?type=${SEQUENCE[mod][kind]}&date=${date}`);
 
 /** A document's journal entry, and its reversal once voided. */
 export interface DocEntry {
@@ -179,6 +186,8 @@ function posted(r: Wire): Posted {
 interface NewBase {
   /** Empty: the next number of the sequence. */
   no: string;
+  /** With a typed number: the sequence goes on from there. */
+  goOn: boolean;
   party_id: string;
   currency: string;
   date: string;
@@ -190,6 +199,7 @@ interface NewBase {
 const base = (mod: Mod, b: NewBase) => ({
   [mod === 'ar' ? 'contact_id' : 'vendor_id']: b.party_id || undefined,
   currency: b.currency,
+  continue_numbering: (b.no !== '' && b.goOn) || undefined,
   memo: b.memo || undefined,
   idempotency_key: b.idempotency_key,
 });

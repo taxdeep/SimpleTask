@@ -49,6 +49,7 @@ type ReturnLine struct {
 	LineID      string         `json:"line_id"`
 	EntryID     string         `json:"entry_id"`
 	EntryNo     int            `json:"entry_no"`
+	FiscalYear  int            `json:"fiscal_year"`
 	EntryDate   string         `json:"entry_date"`
 	Memo        string         `json:"memo"`
 	Source      string         `json:"source"`
@@ -223,7 +224,7 @@ func (s *Service) Preview(ctx context.Context, tx platform.Tx, sp ReturnSpec) (R
 		list = append(list, c)
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT l.id::text, e.id::text, e.entry_no, e.entry_date::text, e.memo, e.source_module,
+		SELECT l.id::text, e.id::text, e.entry_no, e.fiscal_year, e.entry_date::text, e.memo, e.source_module,
 		       l.tax_code, a.code, a.type::text, l.base_debit::text, l.base_credit::text
 		FROM gl.journal_lines l
 		JOIN gl.journal_entries e ON e.id = l.entry_id
@@ -244,7 +245,7 @@ func (s *Service) Preview(ctx context.Context, tx platform.Tx, sp ReturnSpec) (R
 	for rows.Next() {
 		var l ReturnLine
 		var typ, debit, credit string
-		if err := rows.Scan(&l.LineID, &l.EntryID, &l.EntryNo, &l.EntryDate, &l.Memo, &l.Source,
+		if err := rows.Scan(&l.LineID, &l.EntryID, &l.EntryNo, &l.FiscalYear, &l.EntryDate, &l.Memo, &l.Source,
 			&l.TaxCode, &l.AccountCode, &typ, &debit, &credit); err != nil {
 			return Return{}, err
 		}

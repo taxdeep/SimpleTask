@@ -34,5 +34,9 @@ export function isEditableContent(d: JournalEntryDetail): boolean {
     && new Set(d.lines.map((l) => `${l.currency}|${l.rate}`)).size === 1;
 }
 
-/** "2026-128": entry numbers restart every fiscal year. */
-export const entryNo = (e: { fiscal_year: number; entry_no: number }) => `${e.fiscal_year}-${e.entry_no}`;
+/** "JE-2026-00128": entry numbers restart every fiscal year. */
+export const entryNo = (e: { fiscal_year: number; entry_no: number | string }) => `JE-${e.fiscal_year}-${String(e.entry_no).padStart(5, '0')}`;
+
+/** An entry that reverses, corrects or replaces another, as a number. */
+export const linkedNo = (e: JournalEntry, link: 'reverses' | 'reversed_by' | 'corrects' | 'corrected_by') =>
+  entryNo({ fiscal_year: e[`${link}_year`], entry_no: e[`${link}_no`] });

@@ -18,7 +18,7 @@ import { useLang } from '../lib/i18n';
 import type { BankAccount, RegisterLine, UndepositedItem } from '../lib/types';
 import LineGrid, { parseAmount } from '../components/LineGrid';
 import Combobox from '../components/Combobox';
-import { MODULE_LABEL } from '../lib/journal';
+import { entryNo, MODULE_LABEL } from '../lib/journal';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { taxOptions } from '../lib/partyLabel';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
@@ -716,7 +716,7 @@ export default function BankPage() {
                               })} />
                             </td>
                             <td className="nowrap">{it.date}</td>
-                            <td className="nowrap">{it.fiscal_year}-{it.entry_no}</td>
+                            <td className="nowrap">{entryNo(it)}</td>
                             <td>{MODULE_LABEL[it.source] ? t(MODULE_LABEL[it.source]) : t('journal.src.manual')}</td>
                             <td>{it.party}</td>
                             <td>{it.memo}</td>
@@ -905,7 +905,7 @@ export default function BankPage() {
                           return (
                             <tr key={l.line_id} className={isVoid ? 'voided' : ''}>
                               <td className="nowrap">{l.date}</td>
-                              <td className="nowrap">{l.fiscal_year}-{l.entry_no}</td>
+                              <td className="nowrap">{entryNo(l)}</td>
                               <td className="nowrap">
                                 {sourceLabel(l)}
                                 {l.source_id && l.source !== 'bank' && l.source !== 'gl' && <span className="muted"> {l.source_id}</span>}

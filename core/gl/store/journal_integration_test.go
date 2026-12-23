@@ -224,6 +224,11 @@ func TestJournalListAndDetail(t *testing.T) {
 	if ids := list(glapi.JournalFilter{FiscalYear: 2025}); len(ids) != 0 {
 		t.Fatalf("year filter: %v", ids)
 	}
+	for q, want := range map[string]int{"JE-2026-00001": 1, "je-2026-1": 1, "2026-01": 1, "0001": 1, "JE-2025-00001": 0, "JE-1x": 0} {
+		if ids := list(glapi.JournalFilter{Query: q}); len(ids) != want {
+			t.Errorf("search %q: %d entries, want %d", q, len(ids), want)
+		}
+	}
 	if ids := list(glapi.JournalFilter{Query: "1"}); len(ids) != 1 || ids[0] != a.EntryID {
 		t.Fatalf("entry number search: %v", ids)
 	}

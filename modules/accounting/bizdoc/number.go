@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -23,10 +24,12 @@ type SeqType struct {
 	NumberCol string // its number column, e.g. invoice_no
 }
 
-// Sequences is a module's number sequences, stored in Table with columns
-// (company_id, doc_type, prefix, digits, next_no).
+// Sequences is a module's number sequences. Table has the columns
+// (company_id, doc_type, prefix, digits, next_no, yearly); a yearly type
+// counts in Years (company_id, doc_type, year, next_no) instead of next_no.
 type Sequences struct {
 	Table string
+	Years string
 	Types map[string]SeqType
 	Order []string // the types in settings-page order
 }
@@ -34,75 +37,140 @@ type Sequences struct {
 // ErrUnknownType is returned for a document type the module does not number.
 var ErrUnknownType = errors.New("bizdoc: unknown document type")
 
+// maxNumber is the largest running number a sequence can hold: 15 digits,
+// which a browser still handles exactly.
+const maxNumber = 999_999_999_999_999
+
+// seqRow is a sequence as it numbers the documents of one year; next is that
+// year's counter when the type is numbered by year.
 type seqRow struct {
 	prefix string
 	digits int
+	yearly bool
+	year   int
 	next   int64
 }
 
-func (r seqRow) format(n int64) string {
-	s := strconv.FormatInt(n, 10)
-	if len(s) < r.digits {
-		s = strings.Repeat("0", r.digits-len(s)) + s
+// lead is everything before the running number.
+func (r seqRow) lead() string {
+	if r.yearly {
+		return fmt.Sprintf("%s%04d-", r.prefix, r.year)
 	}
-	return r.prefix + s
+	return r.prefix
 }
 
-// initial is the row a type starts with: the default prefix and width, and
-// the next number after the largest "prefix + digits" number already used
-// (so turning numbering on for a company with history does not collide).
-func (s Sequences) initial(ctx context.Context, tx platform.Tx, t SeqType) (seqRow, error) {
-	r := seqRow{prefix: t.Prefix, digits: DefaultDigits, next: 1}
+func (r seqRow) format(n int64) string {
+	return fmt.Sprintf("%s%0*d", r.lead(), r.digits, n)
+}
+
+// running is the running number in a hand-typed number of this sequence
+// ("INV-0120" and "INV-120" both give 120); ok is false for any other text.
+func (r seqRow) running(number string) (n int64, ok bool) {
+	rest, ok := strings.CutPrefix(number, r.lead())
+	if !ok || rest == "" || strings.Trim(rest, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(rest, 10, 64)
+	return n, err == nil && n < maxNumber
+}
+
+// yearOf is the calendar year of a document date (YYYY-MM-DD).
+func yearOf(date platform.Date) (int, error) {
+	d, err := time.Parse("2006-01-02", string(date))
+	if err != nil || d.Year() < 1000 {
+		return 0, &InputError{Code: "bad_date", Msg: fmt.Sprintf("%q is not a date", string(date))}
+	}
+	return d.Year(), nil
+}
+
+// after is the number following the largest "lead + digits" number already
+// used, so a sequence that starts on a company with history does not collide.
+func (s Sequences) after(ctx context.Context, tx platform.Tx, t SeqType, lead string) (int64, error) {
 	var maxNo sql.NullInt64
 	err := tx.QueryRowContext(ctx, fmt.Sprintf(`
 		SELECT max(substr(%[1]s, length($2) + 1)::bigint)
 		FROM %[2]s
 		WHERE company_id = $1::uuid AND left(%[1]s, length($2)) = $2
 		  AND substr(%[1]s, length($2) + 1) ~ '^[0-9]{1,18}$'`, t.NumberCol, t.Docs),
-		string(tx.CompanyID()), t.Prefix).Scan(&maxNo)
+		string(tx.CompanyID()), lead).Scan(&maxNo)
 	if err != nil {
-		return seqRow{}, fmt.Errorf("bizdoc: initial number: %w", err)
+		return 0, fmt.Errorf("bizdoc: initial number: %w", err)
 	}
-	if maxNo.Valid {
-		r.next = maxNo.Int64 + 1
-	}
-	return r, nil
+	return maxNo.Int64 + 1, nil
 }
 
-// load reads the stored row. Without lock a missing row reads as the
-// initial one; with lock (posting) the missing row is created first and the
-// row stays locked until the transaction ends.
-func (s Sequences) load(ctx context.Context, tx platform.Tx, docType string, lock bool) (seqRow, SeqType, error) {
+// load reads a type's sequence for the documents of a year. Without lock a
+// missing row reads as the one it would start with; with lock (posting,
+// settings) it is created first, and the type stays locked until the
+// transaction ends, all its years included.
+func (s Sequences) load(ctx context.Context, tx platform.Tx, docType string, year int, lock bool) (seqRow, SeqType, error) {
 	t, ok := s.Types[docType]
 	if !ok {
 		return seqRow{}, SeqType{}, ErrUnknownType
 	}
-	q := fmt.Sprintf(`SELECT prefix, digits, next_no FROM %s WHERE company_id = $1::uuid AND doc_type = $2`, s.Table)
+	fail := func(err error) (seqRow, SeqType, error) {
+		return seqRow{}, t, fmt.Errorf("bizdoc: read sequence: %w", err)
+	}
+	co := string(tx.CompanyID())
+	q := fmt.Sprintf(`SELECT prefix, digits, yearly, next_no FROM %s WHERE company_id = $1::uuid AND doc_type = $2`, s.Table)
 	if lock {
 		q += " FOR UPDATE"
 	}
 	read := func() (seqRow, error) {
-		var r seqRow
-		err := tx.QueryRowContext(ctx, q, string(tx.CompanyID()), docType).Scan(&r.prefix, &r.digits, &r.next)
+		r := seqRow{year: year}
+		err := tx.QueryRowContext(ctx, q, co, docType).Scan(&r.prefix, &r.digits, &r.yearly, &r.next)
 		return r, err
 	}
 	r, err := read()
 	if errors.Is(err, sql.ErrNoRows) {
-		if r, err = s.initial(ctx, tx, t); err != nil || !lock {
+		r = seqRow{prefix: t.Prefix, digits: DefaultDigits, year: year}
+		if r.next, err = s.after(ctx, tx, t, r.lead()); err != nil || !lock {
 			return r, t, err
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
 			INSERT INTO %s (company_id, doc_type, prefix, digits, next_no)
 			VALUES ($1::uuid, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, s.Table),
-			string(tx.CompanyID()), docType, r.prefix, r.digits, r.next); err != nil {
+			co, docType, r.prefix, r.digits, r.next); err != nil {
 			return seqRow{}, t, fmt.Errorf("bizdoc: create sequence: %w", err)
 		}
 		r, err = read()
 	}
 	if err != nil {
-		return seqRow{}, t, fmt.Errorf("bizdoc: read sequence: %w", err)
+		return fail(err)
+	}
+	if r.yearly {
+		if r.next, err = s.yearNext(ctx, tx, docType, t, r); err != nil {
+			return fail(err)
+		}
 	}
 	return r, t, nil
+}
+
+// yearNext is the counter of r's year, or where that year would start.
+func (s Sequences) yearNext(ctx context.Context, tx platform.Tx, docType string, t SeqType, r seqRow) (int64, error) {
+	var n int64
+	err := tx.QueryRowContext(ctx, fmt.Sprintf(
+		`SELECT next_no FROM %s WHERE company_id = $1::uuid AND doc_type = $2 AND year = $3`, s.Years),
+		string(tx.CompanyID()), docType, r.year).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.after(ctx, tx, t, r.lead())
+	}
+	return n, err
+}
+
+// setNext stores the counter r counts in: its year's, or the type's.
+func (s Sequences) setNext(ctx context.Context, tx platform.Tx, docType string, r seqRow, next int64) error {
+	q := fmt.Sprintf(`UPDATE %s SET next_no = $3 WHERE company_id = $1::uuid AND doc_type = $2`, s.Table)
+	args := []any{string(tx.CompanyID()), docType, next}
+	if r.yearly {
+		q = fmt.Sprintf(`INSERT INTO %s (company_id, doc_type, next_no, year) VALUES ($1::uuid, $2, $3, $4)
+			ON CONFLICT (company_id, doc_type, year) DO UPDATE SET next_no = EXCLUDED.next_no`, s.Years)
+		args = append(args, r.year)
+	}
+	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+		return fmt.Errorf("bizdoc: advance sequence: %w", err)
+	}
+	return nil
 }
 
 // firstFree is the first number >= r.next not already used by a document
@@ -110,11 +178,9 @@ func (s Sequences) load(ctx context.Context, tx platform.Tx, docType string, loc
 func (s Sequences) firstFree(ctx context.Context, tx platform.Tx, r seqRow, t SeqType) (int64, error) {
 	n := r.next
 	for i := 0; i < 1000; i++ {
-		var used bool
-		if err := tx.QueryRowContext(ctx, fmt.Sprintf(
-			`SELECT EXISTS (SELECT 1 FROM %s WHERE company_id = $1::uuid AND %s = $2)`, t.Docs, t.NumberCol),
-			string(tx.CompanyID()), r.format(n)).Scan(&used); err != nil {
-			return 0, fmt.Errorf("bizdoc: check number: %w", err)
+		used, err := s.used(ctx, tx, t, r.format(n))
+		if err != nil {
+			return 0, err
 		}
 		if !used {
 			return n, nil
@@ -124,46 +190,84 @@ func (s Sequences) firstFree(ctx context.Context, tx platform.Tx, r seqRow, t Se
 	return n, nil
 }
 
-// Preview returns the number the next document of the type will get. It
-// reserves nothing: two users may see the same preview, and the second to
-// post it gets the documents table's unique-constraint error.
-func (s Sequences) Preview(ctx context.Context, tx platform.Tx, docType string) (string, error) {
-	r, t, err := s.load(ctx, tx, docType, false)
+func (s Sequences) used(ctx context.Context, tx platform.Tx, t SeqType, number string) (bool, error) {
+	var used bool
+	err := tx.QueryRowContext(ctx, fmt.Sprintf(
+		`SELECT EXISTS (SELECT 1 FROM %s WHERE company_id = $1::uuid AND %s = $2)`, t.Docs, t.NumberCol),
+		string(tx.CompanyID()), number).Scan(&used)
 	if err != nil {
-		return "", err
+		return false, fmt.Errorf("bizdoc: check number: %w", err)
+	}
+	return used, nil
+}
+
+// NextNumber is the number the next document will get, and its parts, by
+// which a form can tell that a typed number skips ahead.
+type NextNumber struct {
+	Number string `json:"number"`
+	Lead   string `json:"lead"` // everything before the running number
+	Next   int64  `json:"next"`
+	Digits int    `json:"digits"`
+}
+
+// Preview returns the number the next document of the type with that date
+// ("" = today) will get. It reserves nothing: two users may see the same
+// preview, and the second to post it gets the documents table's
+// unique-constraint error.
+func (s Sequences) Preview(ctx context.Context, tx platform.Tx, docType string, date platform.Date) (NextNumber, error) {
+	year := time.Now().Year()
+	if date != "" {
+		var err error
+		if year, err = yearOf(date); err != nil {
+			return NextNumber{}, err
+		}
+	}
+	r, t, err := s.load(ctx, tx, docType, year, false)
+	if err != nil {
+		return NextNumber{}, err
 	}
 	n, err := s.firstFree(ctx, tx, r, t)
 	if err != nil {
-		return "", err
+		return NextNumber{}, err
 	}
-	return r.format(n), nil
+	return NextNumber{Number: r.format(n), Lead: r.lead(), Next: n, Digits: r.digits}, nil
 }
 
-// Consume is called in the posting transaction with the number being used.
-// If number is the sequence's current number it advances the sequence; a
-// hand-typed number leaves the sequence alone. An empty number is replaced
-// with the current number (and the sequence advances).
-func (s Sequences) Consume(ctx context.Context, tx platform.Tx, docType, number string) (string, error) {
-	r, t, err := s.load(ctx, tx, docType, true)
+// Use is the number a document is posted with.
+type Use struct {
+	Number string        // "" = the sequence's next number
+	Date   platform.Date // the document's date, for types numbered by year
+	// Continue makes the sequence go on from a hand-typed number that is
+	// ahead of it; otherwise a hand-typed number leaves the sequence alone.
+	Continue bool
+}
+
+// Consume is called in the posting transaction with the number being used
+// and returns the document's number. The sequence advances when that is its
+// next number, or on Continue.
+func (s Sequences) Consume(ctx context.Context, tx platform.Tx, docType string, u Use) (string, error) {
+	year, dateErr := yearOf(u.Date)
+	r, t, err := s.load(ctx, tx, docType, year, true)
 	if err != nil {
 		return "", err
+	}
+	if r.yearly && dateErr != nil {
+		return "", dateErr
 	}
 	n, err := s.firstFree(ctx, tx, r, t)
 	if err != nil {
 		return "", err
 	}
 	cur := r.format(n)
-	if number == "" {
-		number = cur
+	if u.Number == "" || u.Number == cur {
+		return cur, s.setNext(ctx, tx, docType, r, n+1)
 	}
-	if number == cur {
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
-			`UPDATE %s SET next_no = $3 WHERE company_id = $1::uuid AND doc_type = $2`, s.Table),
-			string(tx.CompanyID()), docType, n+1); err != nil {
-			return "", fmt.Errorf("bizdoc: advance sequence: %w", err)
+	if u.Continue {
+		if typed, ok := r.running(u.Number); ok && typed >= n {
+			return u.Number, s.setNext(ctx, tx, docType, r, typed+1)
 		}
 	}
-	return number, nil
+	return u.Number, nil
 }
 
 // Taken reports whether number is already used by a document of the type.
@@ -172,11 +276,7 @@ func (s Sequences) Taken(ctx context.Context, tx platform.Tx, docType, number st
 	if !ok {
 		return false, ErrUnknownType
 	}
-	var used bool
-	err := tx.QueryRowContext(ctx, fmt.Sprintf(
-		`SELECT EXISTS (SELECT 1 FROM %s WHERE company_id = $1::uuid AND %s = $2)`, t.Docs, t.NumberCol),
-		string(tx.CompanyID()), number).Scan(&used)
-	return used, err
+	return s.used(ctx, tx, t, number)
 }
 
 // IsUniqueViolation reports whether err is a PostgreSQL unique-constraint
@@ -193,16 +293,3 @@ func IsUniqueViolation(err error, constraint string) bool {
 type NumberTakenError struct{ Number string }
 
 func (e *NumberTakenError) Error() string { return "number " + e.Number + " is already used" }
-
-// set stores a sequence's prefix, width and next number (settings page).
-func (s Sequences) set(ctx context.Context, tx platform.Tx, n Numbering) error {
-	_, err := tx.ExecContext(ctx, fmt.Sprintf(`
-		INSERT INTO %s (company_id, doc_type, prefix, digits, next_no) VALUES ($1::uuid, $2, $3, $4, $5)
-		ON CONFLICT (company_id, doc_type) DO UPDATE
-		SET prefix = EXCLUDED.prefix, digits = EXCLUDED.digits, next_no = EXCLUDED.next_no`, s.Table),
-		string(tx.CompanyID()), n.Type, n.Prefix, n.Digits, n.Next)
-	if err != nil {
-		return fmt.Errorf("bizdoc: save sequence: %w", err)
-	}
-	return nil
-}

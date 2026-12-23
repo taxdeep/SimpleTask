@@ -26,6 +26,7 @@ var Settle = settle.Spec{
 // implemented (quote, so) are added with their documents.
 var Numbers = bizdoc.Sequences{
 	Table: "ar.doc_sequences",
+	Years: "ar.doc_sequence_years",
 	Types: map[string]bizdoc.SeqType{
 		"invoice": {Prefix: "INV-", Docs: "ar.invoices", NumberCol: "invoice_no"},
 		"receipt": {Prefix: "RCPT-", Docs: "ar.payments", NumberCol: "payment_no"},
@@ -104,12 +105,14 @@ type InvoiceInput struct {
 	// InvoiceNo may be empty: the next number of the invoice sequence is
 	// used. Posting the sequence's current number advances the sequence.
 	InvoiceNo string
-	ContactID string
-	Currency  string
-	IssueDate platform.Date
-	DueDate   platform.Date
-	IdemKey   string
-	Lines     []InvoiceLineInput
+	// ContinueNumbering makes the sequence go on from a hand-typed number.
+	ContinueNumbering bool
+	ContactID         string
+	Currency          string
+	IssueDate         platform.Date
+	DueDate           platform.Date
+	IdemKey           string
+	Lines             []InvoiceLineInput
 	// Reference is the customer's PO or other reference; Memo is free text.
 	Reference string
 	Memo      string
@@ -141,11 +144,13 @@ type Invoice struct {
 
 // PaymentInput is the wire input for an AR receipt.
 type PaymentInput struct {
-	PaymentNo   string
-	ContactID   string
-	Currency    string
-	PaymentDate platform.Date
-	Amount      platform.Money
+	PaymentNo string
+	// ContinueNumbering makes the sequence go on from a hand-typed number.
+	ContinueNumbering bool
+	ContactID         string
+	Currency          string
+	PaymentDate       platform.Date
+	Amount            platform.Money
 	// InvoiceID applies the receipt to one invoice, up to its open balance.
 	// Ignored when Allocations is set.
 	InvoiceID string

@@ -307,15 +307,11 @@ func TestSettings(t *testing.T) {
 
 	s = e.ok(200, "PUT", "/ar/settings", map[string]any{
 		"default_terms_days": 45, "default_bank_account": "1010", "statement_note": "Thank you",
-		"numbering": []map[string]any{{"type": "invoice", "prefix": "F-", "digits": 4, "next": 7}},
 	})
 	if s["saved"] != true || s["default_bank_account"] != "1010" || s["statement_note"] != "Thank you" {
 		t.Fatalf("saved: %v", s)
 	}
 	count(t, "terms", s["default_terms_days"], 45)
-	if n := e.ok(200, "GET", "/ar/next-number?type=invoice", nil)["number"]; n != "F-0007" {
-		t.Fatalf("prefix change not reflected: %v", n)
-	}
 	// Fields not sent keep their value.
 	s = e.ok(200, "PUT", "/ar/settings", map[string]any{"quote_valid_days": 14, "version": s["version"]})
 	if s["default_bank_account"] != "1010" {
@@ -334,10 +330,9 @@ func TestSettings(t *testing.T) {
 	e.errCode(422, "ar.invalid_settings", "PUT", "/ar/settings", map[string]any{"default_bank_account": "4000"})
 	e.errCode(422, "ar.invalid_settings", "PUT", "/ar/settings", map[string]any{"default_terms_days": 400})
 	e.errCode(422, "ar.invalid_settings", "PUT", "/ar/settings", map[string]any{"default_account": "9999"})
+	// Numbering is written by PUT /numbering only (TestNumberingPage).
 	e.errCode(422, "ar.invalid_settings", "PUT", "/ar/settings",
-		map[string]any{"numbering": []map[string]any{{"type": "bogus", "prefix": "X", "digits": 4, "next": 1}}})
-	e.errCode(422, "ar.invalid_settings", "PUT", "/ar/settings",
-		map[string]any{"numbering": []map[string]any{{"type": "invoice", "prefix": "X", "digits": 0, "next": 1}}})
+		map[string]any{"numbering": []map[string]any{{"type": "invoice", "prefix": "X-", "digits": 4, "next": 1}}})
 	e.errCode(409, "ar.settings_changed", "PUT", "/ar/settings", map[string]any{"version": 0, "statement_note": "x"})
 
 	a := e.ok(200, "GET", "/ap/settings", nil)

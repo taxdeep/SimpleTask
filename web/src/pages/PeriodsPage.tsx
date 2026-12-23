@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { listPeriods, setPeriodStatus, yearEndClose, monthEndClose, openFiscalYear } from '../lib/api';
 import { useFiscalYear } from '../lib/useFiscalYear';
 import { useLang } from '../lib/i18n';
+import { entryNo } from '../lib/journal';
 import type { PeriodInfo } from '../lib/types';
 import { confirm } from '../ui';
 
@@ -75,7 +76,7 @@ export default function PeriodsPage() {
     setError(''); setOk(''); setBusy(true);
     try {
       const res = await yearEndClose(companyID, year);
-      setOk(res.entry_id ? `${t('period.yearEnd')} ✓ ${t('periods.entryNo')} ${res.entry_no}` : `${t('period.yearEnd')}（${t('period.nothing')}）`);
+      setOk(res.entry_id ? `${t('period.yearEnd')} ✓ ${t('periods.entryNo')} ${entryNo(res)}` : `${t('period.yearEnd')}（${t('period.nothing')}）`);
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : t('periods.yearEndFailed'));
@@ -89,7 +90,7 @@ export default function PeriodsPage() {
     setError(''); setOk(''); setBusy(true);
     try {
       const res = await monthEndClose(companyID, p.id);
-      setOk(res.entry_id ? `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no} ${t('periods.entryNo')} ${res.entry_no}` : `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no}（${t('period.nothing')}）`);
+      setOk(res.entry_id ? `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no} ${t('periods.entryNo')} ${entryNo(res)}` : `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no}（${t('period.nothing')}）`);
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : t('periods.monthCloseFailed'));

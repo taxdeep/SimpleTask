@@ -4,7 +4,7 @@ import { ArrowLeft, Copy, PencilLine, Printer, Undo2 } from 'lucide-react';
 import { getJournalEntry, listParties, listPeriods, reverseEntry, type JournalEntryDetail } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
-import { entryNo, entrySource, isEditableContent } from '../lib/journal';
+import { entryNo, entrySource, isEditableContent, linkedNo } from '../lib/journal';
 import { fmtUnits, toUnits } from '../lib/money';
 import { useCompany } from '../lib/useCompany';
 import { DatePicker, toast } from '../ui';
@@ -71,10 +71,10 @@ export default function JournalDetailPage() {
     try {
       const r = await reverseEntry(companyID, d.id, {
         reverse_date: revDate,
-        reason: reason.trim() || `${t('journal.reverseOf')} #${d.entry_no}`,
+        reason: reason.trim() || `${t('journal.reverseOf')} ${entryNo(d)}`,
         idempotency_key: `web:rev:${d.id}`,
       });
-      toast.success(`${t('journal.reversedOk')} #${r.entry_no}`);
+      toast.success(`${t('journal.reversedOk')} ${entryNo(r)}`);
       navigate(`${base}/${r.entry_id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : t('common.loadFailed'));
@@ -123,7 +123,7 @@ export default function JournalDetailPage() {
             </div>
             <div className="fld grow">
               <span>{t('journal.reverseReason')}</span>
-              <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={`${t('journal.reverseOf')} #${d.entry_no}`} autoFocus />
+              <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={`${t('journal.reverseOf')} ${entryNo(d)}`} autoFocus />
             </div>
             <button className="danger" disabled={busy || !revDate} onClick={reverse}>{busy ? '…' : t('je.confirmReverse')}</button>
             <button className="ghost" onClick={() => setReversing(false)}>{t('common.cancel')}</button>
@@ -146,10 +146,10 @@ export default function JournalDetailPage() {
 
             {(d.reverses_id || d.reversed_by_id || d.corrects_id || d.corrected_by_id) && (
               <p className="je-links">
-                {d.reverses_id && <Link to={`${base}/${d.reverses_id}`}>{t('journal.reverses')} #{d.reverses_no}</Link>}
-                {d.corrects_id && <Link to={`${base}/${d.corrects_id}`}>{t('journal.corrects')} #{d.corrects_no}</Link>}
-                {d.reversed_by_id && <Link to={`${base}/${d.reversed_by_id}`}>{t('journal.reversedBy')} #{d.reversed_by_no}</Link>}
-                {d.corrected_by_id && <Link to={`${base}/${d.corrected_by_id}`}>{t('journal.correctedBy')} #{d.corrected_by_no}</Link>}
+                {d.reverses_id && <Link to={`${base}/${d.reverses_id}`}>{t('journal.reverses')} {linkedNo(d, 'reverses')}</Link>}
+                {d.corrects_id && <Link to={`${base}/${d.corrects_id}`}>{t('journal.corrects')} {linkedNo(d, 'corrects')}</Link>}
+                {d.reversed_by_id && <Link to={`${base}/${d.reversed_by_id}`}>{t('journal.reversedBy')} {linkedNo(d, 'reversed_by')}</Link>}
+                {d.corrected_by_id && <Link to={`${base}/${d.corrected_by_id}`}>{t('journal.correctedBy')} {linkedNo(d, 'corrected_by')}</Link>}
               </p>
             )}
 

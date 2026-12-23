@@ -13,7 +13,7 @@ import {
 
 /**
  * AppShell — the two-column layout:
- *   left: vertical icon rail + text nav
+ *   left: the name and version, "＋ New" and the menu
  *   right: top toolbar (search + language switcher) + content area
  *
  * The right content area itself is split top/bottom by the consumer (e.g. the
@@ -72,6 +72,7 @@ export default function AppShell({
     { to: `${base}/payroll`, key: 'nav.payroll', icon: Banknote, show: seesPayroll },
     { id: 'settings', key: 'nav.group.settings', icon: Building2, items: [
       { to: `${base}/profile`, key: 'nav.profile' },
+      { to: `${base}/numbering`, key: 'nav.numbering' },
       { to: `${base}/members`, key: 'nav.members' },
     ] },
   ] : [
@@ -106,7 +107,7 @@ export default function AppShell({
 
   // Every nav item is an exact route, so highlight it only on an exact match.
   // (Home is /c/:id, which must NOT light up on /c/:id/ar.)
-  // The running server's version (GET /api/version), shown under the rail.
+  // The running server's version (GET /api/version), shown beside the name.
   const [version, setVersion] = useState('');
   useEffect(() => {
     fetch('/api/version')
@@ -121,7 +122,11 @@ export default function AppShell({
     <div className="shell">
       {/* ── Left: vertical icon rail ─────────────────────────────────────── */}
       <nav className="shell-rail">
-        <div className="shell-rail-logo" title={company?.Name || 'Citus'}>C</div>
+        <div className="shell-rail-brand">
+          Citus
+          {version && <span className="shell-rail-version" title={`${t('shell.version')} ${version}`}>v{version}</span>}
+        </div>
+        {canCreate && <CreateMenu companyID={companyID!} role={company?.Role ?? ''} />}
         <div className="shell-rail-nav">
         {shown.map((n) => {
           if (!isGroup(n)) {
@@ -177,16 +182,12 @@ export default function AppShell({
             <span className="shell-rail-label">{t('nav.admin')}</span>
           </Link>
         )}
-        {version && (
-          <div className="shell-rail-version" title={`Citus ${t('shell.version')} ${version}`}>v{version}</div>
-        )}
       </nav>
 
       {/* ── Right: top toolbar + content ─────────────────────────────────── */}
       <div className="shell-main">
         <header className="shell-toolbar">
           <div className="shell-brand">{company?.Name || t('nav.companies')}</div>
-          {canCreate && <CreateMenu companyID={companyID!} role={company?.Role ?? ''} />}
           <div className="shell-search">
             <GlobalSearch
               companyID={companyID}

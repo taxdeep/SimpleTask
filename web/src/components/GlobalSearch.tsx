@@ -113,6 +113,7 @@ const PAGE_KEYWORDS: Record<string, string> = {
   'nav.chart': 'chart of accounts coa 科目 科目表 会计科目',
   'nav.reports': 'reports trial balance sheet income statement profit loss 报表 试算平衡 资产负债表 利润表',
   'nav.periods': 'periods close year-end month-end 期间 月结 年结 结账',
+  'nav.numbering': 'numbering number sequence prefix invoice number 编号 单据号 前缀 流水号',
   'nav.members': 'members users roles 成员 用户 权限',
   'nav.admin': 'admin settings 系统管理 设置',
   'nav.companies': 'companies books switch 账套 公司 切换',

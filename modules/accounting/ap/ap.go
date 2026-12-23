@@ -28,6 +28,7 @@ var Settle = settle.Spec{
 // implemented (po) are added with their documents.
 var Numbers = bizdoc.Sequences{
 	Table: "ap.doc_sequences",
+	Years: "ap.doc_sequence_years",
 	Types: map[string]bizdoc.SeqType{
 		"bill":    {Prefix: "BILL-", Docs: "ap.bills", NumberCol: "bill_no"},
 		"payment": {Prefix: "PAY-", Docs: "ap.payments", NumberCol: "payment_no"},
@@ -95,13 +96,15 @@ func NewService(eng engineapi.Engine) *Service { return &Service{eng: eng} }
 type BillInput struct {
 	// BillNo may be empty: the next number of the bill sequence is used.
 	// Posting the sequence's current number advances the sequence.
-	BillNo   string
-	VendorID string
-	Currency string
-	BillDate platform.Date
-	DueDate  platform.Date
-	IdemKey  string
-	Lines    []BillLineInput
+	BillNo string
+	// ContinueNumbering makes the sequence go on from a hand-typed number.
+	ContinueNumbering bool
+	VendorID          string
+	Currency          string
+	BillDate          platform.Date
+	DueDate           platform.Date
+	IdemKey           string
+	Lines             []BillLineInput
 	// VendorRef is the vendor's own invoice number; Memo is free text.
 	VendorRef string
 	Memo      string
@@ -135,11 +138,13 @@ type Bill struct {
 
 // PaymentInput is the wire input for an AP payment.
 type PaymentInput struct {
-	PaymentNo   string
-	VendorID    string
-	Currency    string
-	PaymentDate platform.Date
-	Amount      platform.Money
+	PaymentNo string
+	// ContinueNumbering makes the sequence go on from a hand-typed number.
+	ContinueNumbering bool
+	VendorID          string
+	Currency          string
+	PaymentDate       platform.Date
+	Amount            platform.Money
 	// BillID applies the payment to one bill, up to its open balance.
 	// Ignored when Allocations is set.
 	BillID string
@@ -182,7 +187,8 @@ func (s *Service) PostBill(ctx context.Context, tx platform.Tx, b BillInput) (Bi
 	}
 	b.Currency = cur
 
-	no, err := Numbers.Consume(ctx, tx, "bill", b.BillNo)
+	no, err := Numbers.Consume(ctx, tx, "bill",
+		bizdoc.Use{Number: b.BillNo, Date: b.BillDate, Continue: b.ContinueNumbering})
 	if err != nil {
 		return Bill{}, err
 	}
@@ -288,7 +294,8 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 	if err := bizdoc.CheckPayFromAccount(ctx, tx, p.AccountCode, p.Currency); err != nil {
 		return Payment{}, err
 	}
-	no, err := Numbers.Consume(ctx, tx, "payment", p.PaymentNo)
+	no, err := Numbers.Consume(ctx, tx, "payment",
+		bizdoc.Use{Number: p.PaymentNo, Date: p.PaymentDate, Continue: p.ContinueNumbering})
 	if err != nil {
 		return Payment{}, err
 	}

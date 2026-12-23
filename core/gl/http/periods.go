@@ -123,9 +123,10 @@ func (s *PeriodServer) monthEndClose(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"period_id": periodID,
-		"entry_id":  posted.EntryID,
-		"entry_no":  posted.EntryNo,
+		"period_id":   periodID,
+		"entry_id":    posted.EntryID,
+		"entry_no":    posted.EntryNo,
+		"fiscal_year": posted.FiscalYear,
 	})
 }
 
@@ -147,7 +148,8 @@ func (s *PeriodServer) yearEndClose(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"entry_id": posted.EntryID,
-		"entry_no": posted.EntryNo,
+		"entry_id":    posted.EntryID,
+		"entry_no":    posted.EntryNo,
+		"fiscal_year": posted.FiscalYear,
 	})
 }

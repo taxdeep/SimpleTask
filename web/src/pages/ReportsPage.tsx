@@ -10,6 +10,7 @@ import {
   type DateRange,
 } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
+import { entryNo } from '../lib/journal';
 import type { SheetRow } from '../lib/exportSheet';
 import { usePageTitle } from '../lib/pageTitle';
 import { fmtUnits, toUnits } from '../lib/money';
@@ -335,7 +336,7 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
       const some = (v: string) => (toUnits(v) ? money(v) : '');
       const gap = foreign ? [''] : [];
       const rows: SheetRow[] = ledger.Lines.map((l) => ({
-        cells: [{ date: l.EntryDate }, `${l.FiscalYear}-${l.EntryNo}`, t(`report.entryType.${l.EntryType}` as TKey), lineMemo(l),
+        cells: [{ date: l.EntryDate }, entryNo({ fiscal_year: l.FiscalYear, entry_no: l.EntryNo }), t(`report.entryType.${l.EntryType}` as TKey), lineMemo(l),
           ...(foreign ? [foreignText(l, company?.BaseCurrency ?? '')] : []), some(l.BaseDebit), some(l.BaseCredit), money(l.Balance)],
       }));
       if (!pl) rows.unshift({ bold: true, cells: [t('report.ledger.opening'), '', '', '', ...gap, '', '', money(ledger.Opening)] });
@@ -571,7 +572,7 @@ function LedgerTable({ companyID, ledger, base }: { companyID: string; ledger: A
           {ledger.Lines.map((l, i) => (
             <tr key={`${l.EntryID}-${i}`}>
               <td className="nowrap">{l.EntryDate}</td>
-              <td className="nowrap"><Link to={`/c/${companyID}/entries/${l.EntryID}`}>{l.FiscalYear}-{l.EntryNo}</Link></td>
+              <td className="nowrap"><Link to={`/c/${companyID}/entries/${l.EntryID}`}>{entryNo({ fiscal_year: l.FiscalYear, entry_no: l.EntryNo })}</Link></td>
               <td>{t(`report.entryType.${l.EntryType}` as TKey)}</td>
               <td>{lineMemo(l)}</td>
               {foreign && (

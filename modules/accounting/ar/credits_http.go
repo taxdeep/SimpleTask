@@ -110,15 +110,16 @@ func creditFields(out map[string]any) {
 }
 
 type creditJSON struct {
-	CreditNo  string     `json:"credit_no"`
-	ContactID string     `json:"contact_id"`
-	Currency  string     `json:"currency"`
-	IssueDate string     `json:"issue_date"`
-	IdemKey   string     `json:"idempotency_key"`
-	Reference string     `json:"reference"`
-	Memo      string     `json:"memo"`
-	SourceID  string     `json:"source_id"`
-	Lines     []lineJSON `json:"lines"`
+	CreditNo          string     `json:"credit_no"`
+	ContinueNumbering bool       `json:"continue_numbering"`
+	ContactID         string     `json:"contact_id"`
+	Currency          string     `json:"currency"`
+	IssueDate         string     `json:"issue_date"`
+	IdemKey           string     `json:"idempotency_key"`
+	Reference         string     `json:"reference"`
+	Memo              string     `json:"memo"`
+	SourceID          string     `json:"source_id"`
+	Lines             []lineJSON `json:"lines"`
 }
 
 func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
@@ -138,7 +139,7 @@ func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
 	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var e error
 		out, e = s.svc.PostCredit(req.Context(), tx, CreditInput{
-			CreditNo: body.CreditNo, ContactID: body.ContactID, Currency: body.Currency,
+			CreditNo: body.CreditNo, ContinueNumbering: body.ContinueNumbering, ContactID: body.ContactID, Currency: body.Currency,
 			IssueDate: platform.Date(body.IssueDate), IdemKey: body.IdemKey, Lines: lines,
 			Reference: body.Reference, Memo: body.Memo, SourceID: body.SourceID,
 		})

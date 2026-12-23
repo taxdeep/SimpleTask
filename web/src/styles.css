@@ -204,6 +204,7 @@ table.lines input { padding: 4px 6px; }
   top: 0;
   height: 100vh;
   overflow: hidden;
+  z-index: 20; /* the "New" panel opens over the page and its toolbar */
   background: #0f172a;
   color: #cbd5e1;
   display: flex;
@@ -211,15 +212,7 @@ table.lines input { padding: 4px 6px; }
   padding: 10px 0;
   gap: 2px;
 }
-.shell-rail-logo {
-  width: 38px; height: 38px;
-  margin: 0 auto 12px;
-  border-radius: 9px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 18px; font-weight: 700;
-  display: grid; place-items: center;
-}
+.shell-rail-brand { display: flex; align-items: baseline; gap: 7px; padding: 4px 17px 12px; color: #fff; font-size: 20px; line-height: 26px; font-weight: 700; letter-spacing: -.01em; }
 .shell-rail-item {
   display: flex;
   align-items: center;
@@ -245,7 +238,7 @@ table.lines input { padding: 4px 6px; }
 .shell-rail-item.active { font-weight: 600; }
 svg.shell-rail-icon { width: 16px; height: 16px; flex: none; }
 .shell-rail-spacer { flex: 1; }
-.shell-rail-version { font-size: 10px; color: var(--muted, #8a94a6); text-align: center; padding: 6px 0 10px; letter-spacing: .02em; }
+.shell-rail-version { color: #94a3b8; font-size: 11px; font-weight: 400; letter-spacing: 0; }
 .chart-cur-hint { align-self: center; }
 .chart-role { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; line-height: 18px; background: rgba(37, 99, 235, .1); color: #1d4ed8; }
 td.nowrap { white-space: nowrap; }
@@ -739,10 +732,13 @@ button.link.stmt-drill:hover { color: var(--accent, #2563eb); text-decoration: u
 }
 
 /* ── "＋ New" menu (v0.17.1) ───────────────────────────────────────────── */
-.create-menu { position: relative; }
-.create-button { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 12px 0 8px; border-radius: 6px; border: 1px solid var(--accent, #2563eb); background: var(--accent, #2563eb); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.create-button:hover, .create-button.open { filter: brightness(0.92); }
-.create-panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; display: grid; grid-template-columns: repeat(4, minmax(150px, auto)); gap: 4px 28px; padding: 18px 22px; background: #fff; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.15); }
+.create-menu { padding: 0 12px 12px; }
+/* The plus sits under the menu icons, the label under their text. */
+.create-button { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 7px; border-radius: 8px; border: 0; background: var(--accent, #2563eb); color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.create-button:hover, .create-button.open { background: #3b76f0; }
+.create-button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+/* Fixed, so the rail does not clip it. */
+.create-panel { position: fixed; top: 52px; left: 184px; max-height: calc(100vh - 64px); overflow: auto; z-index: 60; display: grid; grid-template-columns: repeat(4, minmax(150px, auto)); gap: 4px 28px; padding: 18px 22px; background: #fff; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.15); }
 .create-col { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
 .create-col-head { font-weight: 700; font-size: 13px; margin-bottom: 8px; color: var(--text, #111827); }
 .create-item { display: block; padding: 6px 8px; margin: 0 -8px; border-radius: 6px; font-size: 13px; color: var(--text, #111827); text-decoration: none; white-space: nowrap; }
@@ -1101,7 +1097,18 @@ input.w-180, select.w-180 { width: 190px; }
 /* Inside the shell a page is as tall as its content, not the window plus the toolbar. */
 .shell-content > .page { min-height: 0; }
 .ar-form .ar-f { width: 150px; }
+.ar-form .ar-f .ui-checkbox { display: flex; flex-direction: row; gap: 6px; margin-top: 6px; font-size: 12px; align-items: flex-start; }
 .ar-form .ar-cur { width: 100px; }
+/* Settings › Numbering */
+.num-page { max-width: 980px; }
+.num-page td input:not(.ui-checkbox-input) { width: 130px; }
+.num-page td input.num { width: 110px; }
+.num-page td .ui-select { width: 72px; }
+.num-page td { vertical-align: middle; }
+.num-page td .ui-checkbox { display: inline-flex; flex-direction: row; margin: 0; }
+.num-page .je-warn { margin: 12px 0 0; }
+.num-sample { font-variant-numeric: tabular-nums; font-weight: 600; }
+.num-actions { display: flex; gap: 8px; margin-top: 12px; }
 .ar-form .ar-ref { width: 260px; }
 .ar-form .ar-head .fld input { width: 100%; }
 .ar-note { padding: 8px 12px; }

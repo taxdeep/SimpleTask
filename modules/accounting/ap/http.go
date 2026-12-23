@@ -237,13 +237,14 @@ type billLineJSON struct {
 }
 
 type billJSON struct {
-	BillNo   string         `json:"bill_no"`
-	VendorID string         `json:"vendor_id"`
-	Currency string         `json:"currency"`
-	BillDate string         `json:"bill_date"`
-	DueDate  string         `json:"due_date"`
-	IdemKey  string         `json:"idempotency_key"`
-	Lines    []billLineJSON `json:"lines"`
+	BillNo            string         `json:"bill_no"`
+	ContinueNumbering bool           `json:"continue_numbering"`
+	VendorID          string         `json:"vendor_id"`
+	Currency          string         `json:"currency"`
+	BillDate          string         `json:"bill_date"`
+	DueDate           string         `json:"due_date"`
+	IdemKey           string         `json:"idempotency_key"`
+	Lines             []billLineJSON `json:"lines"`
 	// Optional (BL-01 §2.1); old callers omit them.
 	VendorRef  string `json:"vendor_ref"`
 	Memo       string `json:"memo"`
@@ -299,14 +300,15 @@ func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
 	err = s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var err error
 		out, err = s.svc.PostBill(req.Context(), tx, BillInput{
-			TaxOverrides: ovr,
-			BillNo:       body.BillNo,
-			VendorID:     body.VendorID,
-			Currency:     body.Currency,
-			BillDate:     platform.Date(body.BillDate),
-			DueDate:      platform.Date(body.DueDate),
-			IdemKey:      body.IdemKey,
-			Lines:        lines,
+			TaxOverrides:      ovr,
+			BillNo:            body.BillNo,
+			ContinueNumbering: body.ContinueNumbering,
+			VendorID:          body.VendorID,
+			Currency:          body.Currency,
+			BillDate:          platform.Date(body.BillDate),
+			DueDate:           platform.Date(body.DueDate),
+			IdemKey:           body.IdemKey,
+			Lines:             lines,
 
 			VendorRef:  body.VendorRef,
 			Memo:       body.Memo,
@@ -327,13 +329,14 @@ func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
 }
 
 type paymentJSON struct {
-	PaymentNo   string `json:"payment_no"`
-	VendorID    string `json:"vendor_id"`
-	Currency    string `json:"currency"`
-	PaymentDate string `json:"payment_date"`
-	Amount      string `json:"amount"`
-	BillID      string `json:"bill_id"`
-	Allocations []struct {
+	PaymentNo         string `json:"payment_no"`
+	ContinueNumbering bool   `json:"continue_numbering"`
+	VendorID          string `json:"vendor_id"`
+	Currency          string `json:"currency"`
+	PaymentDate       string `json:"payment_date"`
+	Amount            string `json:"amount"`
+	BillID            string `json:"bill_id"`
+	Allocations       []struct {
 		DocID  string `json:"doc_id"`
 		Amount string `json:"amount"`
 	} `json:"allocations"`
@@ -384,18 +387,19 @@ func (s *Server) postPayment(w http.ResponseWriter, req *http.Request) {
 	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var err error
 		out, err = s.svc.RecordPayment(req.Context(), tx, PaymentInput{
-			PaymentNo:   body.PaymentNo,
-			VendorID:    body.VendorID,
-			Currency:    body.Currency,
-			PaymentDate: platform.Date(body.PaymentDate),
-			Amount:      mustMoney(body.Amount),
-			BillID:      body.BillID,
-			Allocations: allocs,
-			IdemKey:     body.IdemKey,
-			AccountCode: body.AccountCode,
-			Reference:   body.Reference,
-			Method:      body.Method,
-			Memo:        body.Memo,
+			PaymentNo:         body.PaymentNo,
+			ContinueNumbering: body.ContinueNumbering,
+			VendorID:          body.VendorID,
+			Currency:          body.Currency,
+			PaymentDate:       platform.Date(body.PaymentDate),
+			Amount:            mustMoney(body.Amount),
+			BillID:            body.BillID,
+			Allocations:       allocs,
+			IdemKey:           body.IdemKey,
+			AccountCode:       body.AccountCode,
+			Reference:         body.Reference,
+			Method:            body.Method,
+			Memo:              body.Memo,
 
 			CreditApplications: apps,
 		})

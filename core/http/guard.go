@@ -44,7 +44,8 @@ var rankNames = map[int]string{
 //	accountant — record transactions: journal entries, AR, AP, bank, parties
 //	admin      — configuration and period control: chart of accounts, tax
 //	             codes and returns (filing, payment), periods (status, month/year-end close, opening a
-//	             year), fiscal year start, members; and payroll, reads
+//	             year), fiscal year start, members, document numbering,
+//	             AR/AP settings; and payroll, reads
 //	             included, because pay amounts are confidential
 //
 // Writes not listed fall to accountant, so a new module's write routes are
@@ -68,6 +69,8 @@ func requiredRank(method, sub string) int {
 		return rankViewer
 	case sub == "fiscal-year-start",
 		sub == "profile",
+		sub == "numbering", // prefixes and next numbers of documents
+		sub == "ar/settings", sub == "ap/settings",
 		hasSegPrefix(sub, "members"),
 		hasSegPrefix(sub, "gl/periods"),
 		hasSegPrefix(sub, "gl/accounts"),

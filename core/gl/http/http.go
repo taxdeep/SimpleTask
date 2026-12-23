@@ -194,8 +194,9 @@ func (s *Server) createAndPost(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"entry_id": posted.EntryID,
-		"entry_no": posted.EntryNo,
+		"entry_id":    posted.EntryID,
+		"entry_no":    posted.EntryNo,
+		"fiscal_year": posted.FiscalYear,
 	})
 }
 
@@ -231,8 +232,9 @@ func (s *Server) reverse(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"entry_id": posted.EntryID,
-		"entry_no": posted.EntryNo,
+		"entry_id":    posted.EntryID,
+		"entry_no":    posted.EntryNo,
+		"fiscal_year": posted.FiscalYear,
 	})
 }
 
@@ -262,8 +264,9 @@ func (s *Server) correct(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"entry_id": posted.EntryID,
-		"entry_no": posted.EntryNo,
+		"entry_id":    posted.EntryID,
+		"entry_no":    posted.EntryNo,
+		"fiscal_year": posted.FiscalYear,
 	})
 }
 
