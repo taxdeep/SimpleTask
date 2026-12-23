@@ -501,7 +501,7 @@ func TestOffCycleBonusPaymentsAndStubs(t *testing.T) {
 		var out payroll.Run
 		err := f.tx(func(ctx context.Context, tx platform.Tx) error {
 			var err error
-			out, err = f.svc.SetPayments(ctx, tx, id, ps)
+			out, err = f.svc.SetPayments(ctx, tx, id, nil, ps)
 			return err
 		})
 		return out, err

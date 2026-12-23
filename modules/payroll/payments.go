@@ -11,7 +11,9 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	gl_domain "citus/core/gl/domain"
 	"citus/core/platform"
+	"citus/modules/accounting/cheques"
 )
 
 // Payment records how one employee of a run is paid. It is information for
@@ -23,11 +25,21 @@ type Payment struct {
 	Ref    string `json:"ref"`    // cheque number or transfer reference
 }
 
-// SetPayments records how the lines of a run are paid. It changes no amount,
-// so it is allowed on a finalized run too (a cheque gets reprinted).
-func (s *Service) SetPayments(ctx context.Context, tx platform.Tx, runID string, in []Payment) (Run, error) {
-	if _, err := s.loadRun(ctx, tx, runID, true); err != nil {
+// SetPayments records how the lines of a run are paid, and the account its
+// cheques are written on (nil leaves it). It changes no amount, so it is
+// allowed on a finalized run too (a cheque gets reprinted).
+func (s *Service) SetPayments(ctx context.Context, tx platform.Tx, runID string, chequeAccount *string, in []Payment) (Run, error) {
+	r, err := s.loadRun(ctx, tx, runID, true)
+	if err != nil {
 		return Run{}, err
+	}
+	before := r
+	if chequeAccount != nil && strings.TrimSpace(*chequeAccount) != r.ChequeAccount {
+		r.ChequeAccount = strings.TrimSpace(*chequeAccount)
+		if _, err := tx.ExecContext(ctx, `UPDATE payroll.runs SET cheque_account = $3
+			WHERE company_id = $1 AND id = $2`, string(tx.CompanyID()), runID, r.ChequeAccount); err != nil {
+			return Run{}, fmt.Errorf("payroll: save cheque account: %w", err)
+		}
 	}
 	for _, p := range in {
 		p.Ref = strings.TrimSpace(p.Ref)
@@ -51,7 +63,7 @@ func (s *Service) SetPayments(ctx context.Context, tx platform.Tx, runID string,
 		}
 	}
 	var dup string
-	err := tx.QueryRowContext(ctx, `SELECT payment_ref FROM payroll.run_lines
+	err = tx.QueryRowContext(ctx, `SELECT payment_ref FROM payroll.run_lines
 		WHERE company_id = $1 AND run_id = $2 AND payment_method = 'cheque' AND payment_ref <> ''
 		GROUP BY payment_ref HAVING COUNT(*) > 1 LIMIT 1`, string(tx.CompanyID()), runID).Scan(&dup)
 	if err == nil {
@@ -60,7 +72,64 @@ func (s *Service) SetPayments(ctx context.Context, tx platform.Tx, runID string,
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Run{}, fmt.Errorf("payroll: check cheques: %w", err)
 	}
+	if r.Lines, err = s.lines(ctx, tx, runID); err != nil {
+		return Run{}, err
+	}
+	if r.ChequeAccount == "" {
+		// The numbers are only kept on the pay lines, as before there was a
+		// register.
+		err = voidCheques(ctx, tx, before)
+	} else {
+		err = s.issueCheques(ctx, tx, r)
+	}
+	if err != nil {
+		return Run{}, err
+	}
 	return s.GetRun(ctx, tx, runID)
+}
+
+func chequeDoc(r Run) cheques.Doc { return cheques.Doc{Source: cheques.SourcePayroll, ID: r.ID} }
+
+// issueCheques registers the numbered cheques of a finalized run on its
+// account; a number used by anything else is refused, on a draft already.
+// The register is open to everyone, so it does not say who is paid.
+func (s *Service) issueCheques(ctx context.Context, tx platform.Tx, r Run) error {
+	if r.ChequeAccount == "" {
+		return nil
+	}
+	var items []cheques.Item
+	var numbers []string
+	for _, l := range r.Lines {
+		if l.PaymentMethod == "cheque" && l.PaymentRef != "" {
+			items = append(items, cheques.Item{Number: l.PaymentRef, Amount: money(l.Net)})
+			numbers = append(numbers, l.PaymentRef)
+		}
+	}
+	if len(items) == 0 && r.Status != "finalized" {
+		return nil
+	}
+	if r.Status != "finalized" {
+		return chequeError(cheques.Check(ctx, tx, chequeDoc(r), r.ChequeAccount, numbers))
+	}
+	return chequeError(cheques.Set(ctx, tx, chequeDoc(r),
+		cheques.Issue{Account: r.ChequeAccount, Date: r.PayDate, Currency: "CAD"}, items))
+}
+
+func voidCheques(ctx context.Context, tx platform.Tx, r Run) error {
+	if r.ChequeAccount == "" {
+		return nil
+	}
+	return chequeError(cheques.Void(ctx, tx, chequeDoc(r)))
+}
+
+// chequeError turns a refusal of the register into a payroll error with the
+// register's own code.
+func chequeError(err error) error {
+	var ie *gl_domain.InputError
+	if errors.As(err, &ie) {
+		return &Error{Code: ie.Code, Message: ie.Msg}
+	}
+	return err
 }
 
 // nextChequeNo returns the number after the highest one used in other runs,

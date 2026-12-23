@@ -87,6 +87,7 @@ type RecLine struct {
 	Source     string         `json:"source"`
 	Amount     platform.Money `json:"amount"` // signed: + deposit, - withdrawal
 	Cleared    bool           `json:"cleared"`
+	ChequeNo   string         `json:"cheque_no"`
 }
 
 // RecReport is a reconciliation with its lines. Lines are the ones cleared by
@@ -674,7 +675,8 @@ func (s *Service) ReconciliationReport(ctx context.Context, tx platform.Tx, id s
 		       e.source_module, (l.debit - l.credit)::text,
 		       COALESCE(c.reconciliation_id = $2::uuid, false) AS here,
 		       (c.journal_line_id IS NULL OR c.reconciliation_id <> $2::uuid AND
-		        (rr.status = 'draft' OR rr.statement_date > $3::date)) AS outstanding
+		        (rr.status = 'draft' OR rr.statement_date > $3::date)) AS outstanding,
+		       `+chequeNoSQL+`
 		FROM gl.journal_lines l
 		JOIN gl.journal_entries e ON e.id = l.entry_id AND e.status = 'posted'
 		LEFT JOIN bank.cleared_lines c ON c.journal_line_id = l.id
@@ -697,7 +699,7 @@ func (s *Service) ReconciliationReport(ctx context.Context, tx platform.Tx, id s
 		var amt string
 		var here, outstanding bool
 		if err := rows.Scan(&l.LineID, &l.EntryID, &l.EntryNo, &l.FiscalYear, &l.Date, &l.Memo,
-			&l.Source, &amt, &here, &outstanding); err != nil {
+			&l.Source, &amt, &here, &outstanding, &l.ChequeNo); err != nil {
 			return RecReport{}, err
 		}
 		l.Amount, _ = platform.NewMoneyFromString(amt)

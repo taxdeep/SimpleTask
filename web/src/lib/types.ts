@@ -354,6 +354,7 @@ export interface RecLine {
   /** Signed: + deposit, - withdrawal. */
   amount: string;
   cleared: boolean;
+  cheque_no: string;
 }
 
 /**
@@ -435,6 +436,7 @@ export interface RegisterLine {
   tx_id: string;
   tx_status: string;
   tx_kind: '' | 'entry' | 'transfer' | 'deposit';
+  cheque_no: string;
 }
 
 // ── Chart of accounts ──────────────────────────────────────────────────────────
@@ -802,6 +804,8 @@ export interface PayRun {
   version: number;
   totals: PayRunTotals;
   lines?: PayLine[];
+  /** Bank account (GL code) the cheques are written on; "" when their numbers are not registered. */
+  cheque_account: string;
   next_cheque_no?: string;
 }
 

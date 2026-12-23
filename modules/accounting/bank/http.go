@@ -342,6 +342,7 @@ type txJSON struct {
 	TaxCode        string `json:"tax_code"`        // optional; the amount includes the tax
 	IdemKey        string `json:"idempotency_key"`
 	Reference      string `json:"reference"`
+	ChequeNo       string `json:"cheque_no"` // withdrawals only
 	// Lines split the transaction (B10); amounts signed like Amount.
 	Lines []struct {
 		Account string `json:"account"`
@@ -393,7 +394,7 @@ func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
 			AccountID: body.AccountID, Date: platform.Date(body.Date),
 			Description: body.Description, Amount: amt,
 			CounterAccount: body.CounterAccount, TaxCode: body.TaxCode, IdemKey: body.IdemKey,
-			Lines: lines, Reference: body.Reference,
+			Lines: lines, Reference: body.Reference, ChequeNo: body.ChequeNo,
 		})
 		return e
 	})

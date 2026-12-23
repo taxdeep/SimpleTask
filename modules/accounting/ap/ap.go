@@ -5,15 +5,18 @@ package ap
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	"citus/core/engineapi"
 	glapi "citus/core/gl/api"
 	"citus/core/platform"
 	apmig "citus/modules/accounting/ap/migrations"
 	"citus/modules/accounting/bizdoc"
+	"citus/modules/accounting/cheques"
 	"citus/modules/accounting/settle"
 )
 
@@ -300,6 +303,7 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 		return Payment{}, err
 	}
 	p.PaymentNo = no
+	p.Reference = strings.TrimSpace(p.Reference)
 	if taken, err := Numbers.Taken(ctx, tx, "payment", no); err != nil {
 		return Payment{}, err
 	} else if taken {
@@ -361,6 +365,11 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 		}
 		return Payment{}, fmt.Errorf("ap: insert payment: %w", err)
 	}
+	if p.Method == "cheque" && p.Reference != "" {
+		if err := registerCheque(ctx, tx, p, payID, post.EntryID); err != nil {
+			return Payment{}, err
+		}
+	}
 	// Credits first (locked credit, then bills), so that the bill balance
 	// left for the payment's own allocations is already reduced.
 	applied := platform.ZeroMoney()
@@ -388,6 +397,21 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 
 	return Payment{ID: payID, PaymentNo: p.PaymentNo, Amount: p.Amount, Allocated: allocated,
 		CreditApplied: applied, Status: "posted", GLEntryID: post.EntryID}, nil
+}
+
+// registerCheque takes the payment's cheque number on the account it is drawn
+// on; a number used before is refused.
+func registerCheque(ctx context.Context, tx platform.Tx, p PaymentInput, payID, entryID string) error {
+	var payee string
+	if p.VendorID != "" {
+		err := tx.QueryRowContext(ctx, `SELECT name FROM parties.parties WHERE id = $1::uuid`, p.VendorID).Scan(&payee)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("ap: read payee: %w", err)
+		}
+	}
+	return cheques.Set(ctx, tx, cheques.Doc{Source: cheques.SourceAP, ID: payID}, cheques.Issue{
+		Account: p.AccountCode, EntryID: entryID, Date: string(p.PaymentDate), Currency: p.Currency, Memo: p.Memo,
+	}, []cheques.Item{{Number: p.Reference, Payee: payee, Amount: p.Amount}})
 }
 
 // resolveRate returns the base-currency amount and rate for a foreign-currency

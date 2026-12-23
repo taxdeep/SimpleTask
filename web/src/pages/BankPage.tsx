@@ -27,6 +27,9 @@ import type { TaxCode } from '../lib/api';
 import { confirm } from '../ui';
 import { useCreateIntent } from '../lib/createIntent';
 import { lastBankKey } from '../components/CreateMenu';
+import ChequeTag from '../components/ChequeTag';
+import { nextCheque, useChequeBooks } from '../lib/cheques';
+import { chequeNumbers } from '../lib/payroll';
 
 /** One editable bank transaction line (Excel-style batch entry). */
 interface DraftTx {
@@ -38,10 +41,12 @@ interface DraftTx {
   counter: string;
   /** Tax code; the amount then includes the tax. */
   tax: string;
+  /** Cheque number of a withdrawal. */
+  cheque: string;
 }
 let nextTxId = 1;
 function mkTx(date: string): DraftTx {
-  return { id: nextTxId++, date, desc: '', dir: 'in', amount: '', counter: '', tax: '' };
+  return { id: nextTxId++, date, desc: '', dir: 'in', amount: '', counter: '', tax: '', cheque: '' };
 }
 
 /** One counter line of a split transaction. */
@@ -112,6 +117,8 @@ export default function BankPage() {
   const [spDate, setSpDate] = useState(() => todayStr());
   const [spDesc, setSpDesc] = useState('');
   const [spRef, setSpRef] = useState('');
+  const [spCheque, setSpCheque] = useState('');
+  const { books, reload: reloadBooks } = useChequeBooks(companyID);
   const [spLines, setSpLines] = useState<SplitDraft[]>(() => [mkSplit(), mkSplit()]);
 
   // bank deposit of undeposited receipts
@@ -204,6 +211,7 @@ export default function BankPage() {
 
   const selected = accounts.find((a) => a.id === selectedId);
   const card = isCard(selected);
+  const chequeNext = nextCheque(books, selected?.gl_code ?? '');
   const activeBanks = accounts.filter((a) => a.is_active && !isCard(a));
   const activeCards = accounts.filter((a) => a.is_active && isCard(a));
   const inactive = accounts.filter((a) => !a.is_active);
@@ -310,7 +318,7 @@ export default function BankPage() {
 
   /**
    * Paste a clipboard grid (TSV) anchored at `startRow`. Column order matches
-   * the visual grid: date, description, deposit, withdraw, counter, tax. A
+   * the visual grid: date, description, deposit, withdraw, counter, tax, cheque no. A
    * value in the deposit column sets dir='in'; in the withdraw column
    * dir='out'. The grid is grown so every pasted row lands on its own line.
    */
@@ -333,12 +341,13 @@ export default function BankPage() {
         }
         if (rowVals[4] !== undefined) target.counter = rowVals[4].trim();
         if (rowVals[5] !== undefined) target.tax = rowVals[5].trim();
+        if (rowVals[6] !== undefined && !card) target.cheque = rowVals[6].trim();
       });
       return next;
     });
   }
 
-  /** Fill handle: copy `value` into the same column from startRow+1..endRow.
+  /** Fill handle (cheque numbers count up): copy `value` into the same column from startRow+1..endRow.
    *  Rows beyond the current grid are appended (drag down to add many lines). */
   function fillDown(startRow: number, col: number, value: string, endRow: number) {
     setTxLines((ls) => {
@@ -352,6 +361,7 @@ export default function BankPage() {
         else if (col === 3) next[i] = { ...l, dir: 'out' as const, amount: value };
         else if (col === 4) next[i] = { ...l, counter: value };
         else if (col === 5) next[i] = { ...l, tax: value };
+        else if (col === 6) next[i] = { ...l, cheque: chequeNumbers(value, i - startRow + 1)[i - startRow] ?? '' };
       }
       return next;
     });
@@ -364,6 +374,10 @@ export default function BankPage() {
     const valid = txLines.filter((l) => l.amount && parseAmount(l.amount) !== 0 && l.counter);
     if (valid.length === 0) {
       setError(t('bank.errEmpty'));
+      return;
+    }
+    if (valid.some((l) => l.cheque.trim() && l.dir === 'in' && !card)) {
+      setError(t('cheque.withdrawalOnly'));
       return;
     }
     setBusy(true);
@@ -380,6 +394,7 @@ export default function BankPage() {
           amount: signed,
           counter_account: l.counter,
           tax_code: l.tax || undefined,
+          cheque_no: (!card && l.cheque.trim()) || undefined,
           idempotency_key: `bank:web:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
         });
         posted.add(l.id);
@@ -398,6 +413,7 @@ export default function BankPage() {
       setError(`${t('bank.postFailedPartial').replace('{n}', String(done))}${why ? `: ${why}` : ''}`);
     } finally {
       setBusy(false);
+      reloadBooks();
       if (done > 0) await Promise.all([refresh(), loadRegister(selectedId)]);
     }
   }
@@ -419,13 +435,15 @@ export default function BankPage() {
         description: spDesc,
         amount: '',
         reference: spRef || undefined,
+        cheque_no: (!card && spCheque.trim()) || undefined,
         lines: valid.map((l) => {
           const n = parseAmount(l.amount);
           return { account: l.account, memo: l.memo, tax_code: l.tax || undefined, amount: (l.dir === 'in' ? n : -n).toFixed(2) };
         }),
         idempotency_key: `bank:split:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
       });
-      setSpLines([mkSplit(), mkSplit()]); setSpDesc(''); setSpRef('');
+      setSpLines([mkSplit(), mkSplit()]); setSpDesc(''); setSpRef(''); setSpCheque('');
+      reloadBooks();
       setOk(t('bank.splitPosted'));
       setTab('register');
       await Promise.all([refresh(), loadRegister(selectedId)]);
@@ -666,6 +684,11 @@ export default function BankPage() {
                   <Link to={`/c/${companyID}/reconcile?account=${encodeURIComponent(selected.id)}`} className="pill">
                     {t('nav.reconcile')} »
                   </Link>
+                  {!card && (
+                    <Link to={`/c/${companyID}/cheques?account=${encodeURIComponent(selected.gl_code)}`} className="pill">
+                      {t('nav.cheques')} »
+                    </Link>
+                  )}
                 </div>
                 {!editing && (
                   <div className="bank-acct-btns">
@@ -768,6 +791,13 @@ export default function BankPage() {
                       {t('transfer.reference')}
                       <input value={spRef} onChange={(e) => setSpRef(e.target.value)} />
                     </label>
+                    {!card && (
+                      <label>
+                        {t('cheque.number')}
+                        <input className="w-120" value={spCheque} inputMode="numeric" autoComplete="off" placeholder={chequeNext}
+                          onChange={(e) => setSpCheque(e.target.value)} />
+                      </label>
+                    )}
                   </div>
                   <LineGrid
                     rows={spLines}
@@ -843,24 +873,26 @@ export default function BankPage() {
                         kind: 'amount', placeholder: '0.00',
                       },
                       {
-                        title: t('bank.counter'), width: 220,
+                        title: t('bank.counter'), width: card ? 220 : 190,
                         get: (l) => l.counter,
                         render: (l) => (
                           <Combobox className="cell" arrowOpens={false} value={l.counter} onChange={(v) => updateTx(l.id, { counter: v })} options={counterOptions} noMatchText={t('search.noMatch')} placeholder={t('search.typeAcct')} />
                         ),
                       },
                       {
-                        title: t('bank.taxCode'), width: 160,
+                        title: t('bank.taxCode'), width: card ? 160 : 130,
                         get: (l) => l.tax,
                         render: (l) => (
                           <Combobox className="cell" arrowOpens={false} value={l.tax} onChange={(v) => updateTx(l.id, { tax: v })} options={taxOpts} noMatchText={t('search.noMatch')} emptyLabel={t('doc.noTax')} placeholder={t('doc.noTax')} />
                         ),
                       },
+                      ...(card ? [] : [{ title: t('cheque.number'), width: 90, get: (l: DraftTx) => l.cheque, set: (l: DraftTx, v: string) => updateTx(l.id, { cheque: v }), kind: 'text' as const }]),
                     ]}
                   />
                   <div className="entry-actions">
                     <button className="ghost" type="button" onClick={addTx}>+ {t('doc.addLine')}</button>
-                    <span className="muted small">{t('common.pasteHint')} · {t('bank.taxHint')}</span>
+                    <span className="muted small">{t('common.pasteHint')} · {t('bank.taxHint')}
+                      {!card && chequeNext && ` · ${t('cheque.nextIs').replace('{no}', chequeNext)}`}</span>
                     <div className="totals">
                       <span className="lbl">{inLabel}</span>
                       <b>{txLines.filter((l) => l.dir === 'in').reduce((s, l) => s + parseAmount(l.amount), 0).toFixed(2)}</b>
@@ -912,7 +944,7 @@ export default function BankPage() {
                               </td>
                               <td>{l.party}</td>
                               <td>
-                                {l.memo}
+                                <ChequeTag no={l.cheque_no} />{l.memo}
                                 {isVoid && <span className="badge-muted"> {t('bank.void')}</span>}
                               </td>
                               <td className="num">{dep !== 0n ? fmtUnits(dep) : ''}</td>

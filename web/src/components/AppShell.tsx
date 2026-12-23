@@ -60,6 +60,7 @@ export default function AppShell({
       { to: `${base}/bank`, key: 'nav.bankAccounts' },
       { to: `${base}/reconcile`, key: 'nav.reconcile' },
       { to: `${base}/bank/transfer`, key: 'nav.transfer' },
+      { to: `${base}/cheques`, key: 'nav.cheques' },
     ] },
     { id: 'accounting', key: 'nav.group.accounting', icon: BookOpen, open: true, items: [
       { to: `${base}/entries`, key: 'nav.entries' },

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { nextEntryNo } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { entryNo } from '../lib/journal';
@@ -131,6 +131,11 @@ export default function NumberingPage() {
                     <td className="nowrap num-sample">{r.sample || '—'}</td>
                   </tr>
                 ))}
+                <tr className="num-fixed">
+                  <td className="nowrap">{t('nav.cheques')}</td>
+                  <td colSpan={4} className="muted">{t('numbering.chequeNote')}</td>
+                  <td className="nowrap"><Link to={`/c/${companyID}/cheques`}>{t('numbering.chequeLink')}</Link></td>
+                </tr>
                 <tr className="num-fixed">
                   <td className="nowrap">{t('numbering.journal')}</td>
                   <td colSpan={4} className="muted">{t('numbering.journalNote')}</td>

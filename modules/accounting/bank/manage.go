@@ -13,6 +13,7 @@ import (
 	glapi "citus/core/gl/api"
 	gl_domain "citus/core/gl/domain"
 	"citus/core/platform"
+	"citus/modules/accounting/cheques"
 )
 
 // isUniqueViolation reports a PostgreSQL unique_violation (23505).
@@ -270,7 +271,13 @@ type RegisterLine struct {
 	TxStatus string `json:"tx_status"`
 	// TxKind: entry, transfer or deposit.
 	TxKind string `json:"tx_kind"`
+	// ChequeNo is the cheque that took the money out, "" for none.
+	ChequeNo string `json:"cheque_no"`
 }
+
+// chequeNoSQL is the number of the cheque behind ledger line l of entry e.
+const chequeNoSQL = `COALESCE((SELECT q.number FROM bank.cheques q
+		        WHERE q.gl_entry_id = e.id AND q.gl_account_id = l.account_id LIMIT 1), '')`
 
 // Register lists a bank account's ledger lines, newest first, with a running
 // balance (B1): the lines add up to the account balance by construction.
@@ -288,7 +295,8 @@ func (s *Service) Register(ctx context.Context, tx platform.Tx, accountID string
 		       (sum(l.debit - l.credit) OVER (ORDER BY e.entry_date, e.entry_no, l.id
 		            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW))::text,
 		       CASE r.status WHEN 'completed' THEN 'R' WHEN 'draft' THEN 'C' ELSE '' END,
-		       COALESCE(bt.id::text, ''), COALESCE(bt.status, ''), COALESCE(bt.kind, '')
+		       COALESCE(bt.id::text, ''), COALESCE(bt.status, ''), COALESCE(bt.kind, ''),
+		       `+chequeNoSQL+`
 		FROM gl.journal_lines l
 		JOIN gl.journal_entries e ON e.id = l.entry_id AND e.status = 'posted'
 		LEFT JOIN parties.parties p ON p.id = l.contact_id
@@ -307,7 +315,7 @@ func (s *Service) Register(ctx context.Context, tx platform.Tx, accountID string
 		var dr, cr, bal string
 		if err := rows.Scan(&l.LineID, &l.EntryID, &l.EntryNo, &l.FiscalYear, &l.Date,
 			&l.Source, &l.SourceID, &l.EntryType, &l.Memo, &l.Party, &dr, &cr, &bal,
-			&l.Cleared, &l.TxID, &l.TxStatus, &l.TxKind); err != nil {
+			&l.Cleared, &l.TxID, &l.TxStatus, &l.TxKind, &l.ChequeNo); err != nil {
 			return nil, err
 		}
 		l.Deposit, _ = platform.NewMoneyFromString(dr)
@@ -368,6 +376,14 @@ func (s *Service) VoidTransaction(ctx context.Context, tx platform.Tx, id string
 		Source:         glapi.SourceRef{Module: "bank", ID: accountID},
 	})
 	if err != nil {
+		return Transaction{}, err
+	}
+	// Its cheque is void but keeps its number; a pay cheque it had paid is
+	// waiting again.
+	if err := cheques.Void(ctx, tx, cheques.Doc{Source: cheques.SourceBank, ID: id}); err != nil {
+		return Transaction{}, err
+	}
+	if err := cheques.Unlink(ctx, tx, entry); err != nil {
 		return Transaction{}, err
 	}
 	// A voided deposit gives its receipts back to undeposited funds.

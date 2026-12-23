@@ -818,7 +818,7 @@ table.journal.stale { opacity: 0.6; }
 .entry-head .fld .ui-datepicker-anchor svg { width: 15px; height: 15px; }
 .je-actions .totals .ok { padding: 0; margin: 0; border: 0; background: none; font-weight: 600; }
 .je-actions .totals .bad { font-weight: 600; }
-table.journal td a, .je-links a, .stmt-ledger td a, .je-posted a { color: var(--accent); text-decoration: none; }
+table.journal td a, .num-page td a, .je-links a, .stmt-ledger td a, .je-posted a { color: var(--accent); text-decoration: none; }
 table.journal td a:hover, .je-links a:hover, .stmt-ledger td a:hover, .je-posted a:hover { text-decoration: underline; }
 .page-head .act { border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; background: var(--card); color: var(--text); }
 table.lines.grid th.grid-actions, table.lines.grid td.grid-actions { width: 104px; background: #f8fafc; }
@@ -1100,6 +1100,18 @@ input.w-180, select.w-180 { width: 190px; }
 .ar-form .ar-f .ui-checkbox { display: flex; flex-direction: row; gap: 6px; margin-top: 6px; font-size: 12px; align-items: flex-start; }
 .ar-form .ar-cur { width: 100px; }
 /* Settings › Numbering */
+.chq-page { max-width: 1080px; }
+.chq-filters { align-items: flex-end; margin-bottom: 12px; }
+.chq-filters .report-filter { margin-bottom: 0; }
+.chq-filters .chq-account { min-width: 240px; }
+.chq-filters .chq-search { flex: 1; min-width: 160px; }
+.chq-next { display: flex; align-items: baseline; gap: 8px; padding-bottom: 7px; white-space: nowrap; }
+.chq-form { align-items: flex-end; margin-bottom: 12px; }
+.chq-form label { margin-bottom: 0; }
+.chq-form .fld { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
+.chq-form .fld svg { width: 15px; height: 15px; }
+.chq-form .chq-hint { flex-basis: 100%; }
+.chq-tag { margin-right: 8px; color: var(--muted); white-space: nowrap; }
 .num-page { max-width: 980px; }
 .num-page td input:not(.ui-checkbox-input) { width: 130px; }
 .num-page td input.num { width: 110px; }

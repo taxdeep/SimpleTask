@@ -24,6 +24,7 @@ import (
 	gl_domain "citus/core/gl/domain"
 	"citus/core/platform"
 	bankmig "citus/modules/accounting/bank/migrations"
+	"citus/modules/accounting/cheques"
 )
 
 // GL account codes used by the bank module.
@@ -184,6 +185,9 @@ type TransactionInput struct {
 	// their sum.
 	Lines     []SplitLine
 	Reference string
+	// ChequeNo is the number of the cheque a withdrawal was paid with; it
+	// also is the reference when none is given.
+	ChequeNo string
 }
 
 // CreateAccount creates a bank account together with its own GL asset account.
@@ -486,6 +490,15 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 		return Transaction{}, err
 	}
 	in.Amount = total
+	in.ChequeNo = strings.TrimSpace(in.ChequeNo)
+	if in.ChequeNo != "" {
+		if total.Cmp(platform.ZeroMoney()) > 0 {
+			return Transaction{}, refuse("cheque_deposit", "only a withdrawal has a cheque number")
+		}
+		if strings.TrimSpace(in.Reference) == "" {
+			in.Reference = in.ChequeNo
+		}
+	}
 
 	// Resolve the bank account's GL asset code and currency.
 	if !isUUID(in.AccountID) {
@@ -558,6 +571,13 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 			VALUES ($1, $2::uuid, $3, $4, $5, $6, $7)`,
 			string(tx.CompanyID()), t.ID, i+1, sl.Account, sl.Amount.String(), sl.TaxCode, sl.Memo); err != nil {
 			return Transaction{}, fmt.Errorf("bank: insert line: %w", err)
+		}
+	}
+	if in.ChequeNo != "" {
+		if err := cheques.Set(ctx, tx, cheques.Doc{Source: cheques.SourceBank, ID: t.ID}, cheques.Issue{
+			Account: bankCode, EntryID: post.EntryID, Date: string(in.Date), Currency: currency,
+		}, []cheques.Item{{Number: in.ChequeNo, Payee: in.Description, Amount: absMoney(total)}}); err != nil {
+			return Transaction{}, err
 		}
 	}
 	t.Lines = split

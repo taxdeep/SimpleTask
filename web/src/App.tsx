@@ -25,6 +25,7 @@ import ReportsPage from './pages/ReportsPage';
 import PeriodsPage from './pages/PeriodsPage';
 import MembersPage from './pages/MembersPage';
 import ProfilePage from './pages/ProfilePage';
+import ChequesPage from './pages/ChequesPage';
 import NumberingPage from './pages/NumberingPage';
 import HomePage from './pages/HomePage';
 import ReconcilePage from './pages/ReconcilePage';
@@ -266,6 +267,14 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
             <ProfilePage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/cheques"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <ChequesPage />
           </CompanyRoute>
         }
       />

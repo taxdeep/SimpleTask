@@ -31,6 +31,9 @@ type Run struct {
 	Version      int64  `json:"version"`
 	Totals       Totals `json:"totals"`
 	Lines        []Line `json:"lines,omitempty"`
+	// ChequeAccount is the bank account (GL code) the cheques are written on;
+	// "" when their numbers are not registered.
+	ChequeAccount string `json:"cheque_account"`
 	// NextChequeNo continues the last cheque number used in another run.
 	NextChequeNo string `json:"next_cheque_no,omitempty"`
 }
@@ -146,12 +149,13 @@ type RunInput struct {
 }
 
 const runCols = `id::text, run_type, pay_frequency, period_start::text, period_end::text, pay_date::text,
-	memo, status, COALESCE(gl_entry_id::text, ''), COALESCE(finalized_at::text, ''), version`
+	memo, status, COALESCE(gl_entry_id::text, ''), COALESCE(finalized_at::text, ''), version,
+	cheque_account`
 
 func scanRun(r scanner) (Run, error) {
 	var x Run
 	err := r.Scan(&x.ID, &x.Type, &x.PayFrequency, &x.PeriodStart, &x.PeriodEnd, &x.PayDate,
-		&x.Memo, &x.Status, &x.GLEntryID, &x.FinalizedAt, &x.Version)
+		&x.Memo, &x.Status, &x.GLEntryID, &x.FinalizedAt, &x.Version, &x.ChequeAccount)
 	return x, err
 }
 
@@ -350,8 +354,10 @@ func (s *Service) CreateRun(ctx context.Context, tx platform.Tx, in RunInput) (R
 
 	var id string
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO payroll.runs (company_id, pay_frequency, period_start, period_end, pay_date, memo, created_by, run_type)
-		VALUES ($1, $2, $3::date, $4::date, $5::date, $6, NULLIF($7,'')::uuid, $8)
+		INSERT INTO payroll.runs (company_id, pay_frequency, period_start, period_end, pay_date, memo, created_by, run_type, cheque_account)
+		VALUES ($1, $2, $3::date, $4::date, $5::date, $6, NULLIF($7,'')::uuid, $8,
+		        COALESCE((SELECT cheque_account FROM payroll.runs WHERE company_id = $1
+		                  ORDER BY created_at DESC LIMIT 1), ''))
 		RETURNING id::text`,
 		string(tx.CompanyID()), in.PayFrequency, in.PeriodStart, in.PeriodEnd, in.PayDate,
 		in.Memo, string(tx.UserID()), in.Type).Scan(&id); err != nil {
@@ -813,6 +819,10 @@ func (s *Service) FinalizeRun(ctx context.Context, tx platform.Tx, runID string)
 		string(tx.CompanyID()), runID, posted.EntryID, seq, string(tx.UserID())); err != nil {
 		return Run{}, fmt.Errorf("payroll: finalize run: %w", err)
 	}
+	r.Status, r.Lines = "finalized", lines
+	if err := s.issueCheques(ctx, tx, r); err != nil {
+		return Run{}, err
+	}
 	return s.GetRun(ctx, tx, runID)
 }
 
@@ -861,6 +871,10 @@ func (s *Service) ReopenRun(ctx context.Context, tx platform.Tx, runID string) (
 		  finalized_by = NULL, version = version + 1
 		WHERE company_id = $1 AND id = $2`, string(tx.CompanyID()), runID); err != nil {
 		return Run{}, fmt.Errorf("payroll: reopen run: %w", err)
+	}
+	// Finalizing again issues the same numbers again.
+	if err := voidCheques(ctx, tx, r); err != nil {
+		return Run{}, err
 	}
 	return s.GetRun(ctx, tx, runID)
 }

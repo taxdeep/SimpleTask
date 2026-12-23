@@ -7,6 +7,7 @@ import {
 import { centsText, evalAmount, roundCents, toCents } from '../../lib/calc';
 import { useLang, type TKey } from '../../lib/i18n';
 import { useLeaveGuard } from '../../lib/leaveGuard';
+import { nextCheque, useChequeBooks, type ChequeBook } from '../../lib/cheques';
 import { fmtUnits, toUnits } from '../../lib/money';
 import { chequeNumbers, isBad, isEmployee } from '../../lib/payroll';
 import type { DeductionType, Earning, EarningType, Employee, PayLine, PaymentMethod, PayRun } from '../../lib/types';
@@ -72,6 +73,9 @@ export default function RunWizard(p: Props) {
   const [view, setView] = useState<View>('earnings');
   const [pays, setPays] = useState<Record<string, { method: PaymentMethod; ref: string }>>({});
   const [paysDirty, setPaysDirty] = useState(false);
+  /** The account chosen here for the cheques; null: as saved. */
+  const [chequePick, setChequePick] = useState<string | null>(null);
+  const { books, reload: reloadBooks } = useChequeBooks(companyID);
   const [busy, setBusy] = useState(false);
 
   const linesDirty = dirty.earnings.size + dirty.days.size + dirty.deductions.size > 0;
@@ -90,6 +94,7 @@ export default function RunWizard(p: Props) {
     setPays(Object.fromEntries((r.lines ?? []).map((l) => [l.id, { method: l.payment_method, ref: l.payment_ref }])));
     setDirty(LINE_CLEAN);
     setPaysDirty(false);
+    setChequePick(null);
   }
 
   useEffect(() => {
@@ -107,6 +112,10 @@ export default function RunWizard(p: Props) {
   let step: Step = p.step || (draft ? 'entry' : 'done');
   if (draft && (step === 'done' || step === 'stubs')) step = 'entry';
   const lines = run.lines ?? [];
+  // A run without numbers yet starts on the only bank account there is.
+  const banks = books.filter((b) => b.is_active);
+  const chequeAccount = chequePick ?? (run.cheque_account
+    || (banks.length === 1 && !lines.some((l) => l.payment_method === 'cheque' && l.payment_ref) ? banks[0].account : ''));
 
   /** Save what was typed; false when it could not be. */
   async function save(): Promise<boolean> {
@@ -147,9 +156,10 @@ export default function RunWizard(p: Props) {
         })));
       }
       if (paysDirty) {
-        r = await setPayments(companyID, runID, Object.entries(pays).map(([line_id, x]) => ({ line_id, method: x.method, ref: x.ref.trim() })));
+        r = await setPayments(companyID, runID, chequeAccount, Object.entries(pays).map(([line_id, x]) => ({ line_id, method: x.method, ref: x.ref.trim() })));
       }
       if (r) load(r);
+      if (paysDirty) reloadBooks();
       p.onChanged();
       return true;
     } catch (e) {
@@ -273,7 +283,8 @@ export default function RunWizard(p: Props) {
       )}
       {step === 'review' && <Review run={run} />}
       {step === 'pay' && (
-        <Payments run={run} pays={pays} setPays={(x) => { setPays(x); setPaysDirty(true); }} />
+        <Payments run={run} pays={pays} setPays={(x) => { setPays(x); setPaysDirty(true); }}
+          books={banks} account={chequeAccount} setAccount={(a) => { setChequePick(a); setPaysDirty(true); }} />
       )}
       {step === 'done' && <Done run={run} runs={runs} companyID={companyID} onStubs={() => setStep('stubs')} />}
 
@@ -625,13 +636,18 @@ function Review({ run }: { run: PayRun }) {
 
 // ── 3. Payment ──────────────────────────────────────────────────────────────
 
-function Payments({ run, pays, setPays }: {
+function Payments({ run, pays, setPays, books, account, setAccount }: {
   run: PayRun;
+  books: ChequeBook[];
+  /** The bank account the cheques are written on (GL code), "" for none. */
+  account: string;
+  setAccount: (code: string) => void;
   pays: Record<string, { method: PaymentMethod; ref: string }>;
   setPays: (x: Record<string, { method: PaymentMethod; ref: string }>) => void;
 }) {
   const { t } = useLang();
-  const [start, setStart] = useState(run.next_cheque_no ?? '');
+  const [typed, setStart] = useState<string | null>(null);
+  const start = typed ?? (nextCheque(books, account) || (run.next_cheque_no ?? ''));
   const lines = (run.lines ?? []).filter((l) => toUnits(l.net) > 0n);
   const cheques = lines.filter((l) => pays[l.id]?.method === 'cheque');
   const numbers = chequeNumbers(start, cheques.length);
@@ -648,6 +664,13 @@ function Payments({ run, pays, setPays }: {
       <div>
         {cheques.length > 0 && (
           <div className="pr-tools">
+            <span className="nowrap">
+              {t('payroll.chequeAccount')} <select value={account} aria-label={t('payroll.chequeAccount')} onChange={(e) => { setAccount(e.target.value); setStart(null); }}>
+                <option value="">{t('payroll.chequeNoAccount')}</option>
+                {account && !books.some((b) => b.account === account) && <option value={account}>{account}</option>}
+                {books.map((b) => <option key={b.account} value={b.account}>{b.account} · {b.name}</option>)}
+              </select>
+            </span>
             <span>
               {t('payroll.firstCheque')} <input className="w-120 num" value={start} inputMode="numeric" aria-label={t('payroll.firstCheque')} onChange={(e) => setStart(e.target.value)} />
               <button className="ghost act" type="button" disabled={!numbers.length}
@@ -680,7 +703,7 @@ function Payments({ run, pays, setPays }: {
             <tr className="report-total"><td colSpan={3}>{t('payroll.total')} ({lines.length})</td><td className="num">{fmt(tot.net)}</td></tr>
           </tbody>
         </table>
-        <p className="muted small">{t('payroll.payNote')}</p>
+        <p className="muted small">{t('payroll.payNote')} {t('payroll.chequeNote')}</p>
       </div>
       <dl className="pr-facts">
         {facts.map(([k, v]) => <div key={k}><dt>{t(k)}</dt><dd>{v}</dd></div>)}

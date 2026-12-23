@@ -12,6 +12,7 @@ import {
 import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
 import { entryNo } from '../lib/journal';
+import ChequeTag from './ChequeTag';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { BankAccount, RecLine, RecReport, Reconciliation } from '../lib/types';
 
@@ -237,7 +238,7 @@ export default function BankReconciliation(props: {
                     )}
                     <td>{l.date}</td>
                     <td>{entryNo(l)}</td>
-                    <td>{l.memo}</td>
+                    <td><ChequeTag no={l.cheque_no} />{l.memo}</td>
                     <td className="num">{amt > 0n ? fmtUnits(amt) : ''}</td>
                     <td className="num">{amt < 0n ? fmtUnits(-amt) : ''}</td>
                   </tr>
@@ -265,7 +266,7 @@ export default function BankReconciliation(props: {
                       <tr key={l.line_id}>
                         <td>{l.date}</td>
                         <td>{entryNo(l)}</td>
-                        <td>{l.memo}</td>
+                        <td><ChequeTag no={l.cheque_no} />{l.memo}</td>
                         <td className="num">{amt > 0n ? fmtUnits(amt) : ''}</td>
                         <td className="num">{amt < 0n ? fmtUnits(-amt) : ''}</td>
                       </tr>

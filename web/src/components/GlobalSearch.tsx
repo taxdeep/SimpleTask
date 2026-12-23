@@ -110,6 +110,7 @@ const PAGE_KEYWORDS: Record<string, string> = {
   'nav.bank': 'bank cash deposit 银行 存款 现金',
   'nav.bankAccounts': 'bank accounts register deposit 银行账户 明细 存款汇总',
   'nav.reconcile': 'reconcile bank statement 对账 银行对账 核对',
+  'nav.cheques': 'cheque check number register spoiled void 支票 支票号 支票登记 作废支票',
   'nav.chart': 'chart of accounts coa 科目 科目表 会计科目',
   'nav.reports': 'reports trial balance sheet income statement profit loss 报表 试算平衡 资产负债表 利润表',
   'nav.periods': 'periods close year-end month-end 期间 月结 年结 结账',

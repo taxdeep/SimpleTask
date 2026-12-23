@@ -241,6 +241,9 @@ function friendlyError(body: Partial<ApiError>): string {
       const bk = /^bank\.(\w+)$/.exec(body.code ?? '')?.[1];
       const bmsg = bk ? BANK_ERRORS[bk] : undefined;
       if (bmsg) return zh ? bmsg[0] : bmsg[1];
+      const chq = /^cheque\.(\w+)$/.exec(body.code ?? '')?.[1];
+      const cmsg = chq ? CHEQUE_ERRORS[chq] : undefined;
+      if (cmsg) return `${zh ? cmsg[0] : cmsg[1]}${chq === 'number_taken' ? chequeUsedBy(body.message ?? '', zh) : ''}`;
       const rule = /^a[rp]\.alloc\.(\w+)$/.exec(body.code ?? '')?.[1];
       const msg = rule ? ALLOC_ERRORS[rule] : undefined;
       if (!msg) return '';
@@ -281,10 +284,30 @@ const BANK_ERRORS: Record<string, [string, string]> = {
   bad_credit_limit: ['信用额度不能为负数', 'The credit limit cannot be negative'],
   bad_statement_day: ['结单日应为每月 1–31 日', 'The statement day is a day of the month (1–31)'],
   no_undeposited_account: ['科目表中没有"未存入款项"科目', 'The chart has no undeposited funds account'],
+  cheque_deposit: ['只有支出才能填支票号', 'Only a withdrawal can have a cheque number'],
   duplicate: ['该交易已登记过（重复提交）', 'This transaction was already recorded'],
   receipt_deposited: ['这笔收款已存入银行；请先在银行页面作废那笔存款，再作废收款', 'This receipt is part of a bank deposit; void that deposit on the bank page first'],
   entry_reconciled: ['该分录已在完成的对账中勾对；需先撤销那次对账，才能作废或冲销', 'This entry is reconciled on a completed statement; reopen that reconciliation before voiding or reversing it'],
 };
+
+/** cheque.* codes; number_taken keeps the server's details (who used it, when). */
+const CHEQUE_ERRORS: Record<string, [string, string]> = {
+  number_taken: ['这个支票号在该账户已经用过，请换一个', 'That cheque number was already used on this account; choose another'],
+  bad_number: ['支票号只能是 1 到 12 位数字，从 1 开始', 'A cheque number has 1 to 12 digits, starting at 1'],
+  not_bank: ['支票只能从银行账户开出，不能从信用卡开出', 'Cheques are written on a bank account, not a credit card'],
+  bad_account: ['开支票的银行账户不可用，请重新选择', 'The account the cheques are written on cannot be used; choose another'],
+  bad_date: ['请填写日期', 'Enter the date'],
+  not_void: ['只有已作废的支票号可以释放；请先作废对应的付款', 'Only a void number can be released; void the payment it belongs to first'],
+  not_found: ['找不到这张支票，请刷新', 'Cheque not found; reload the page'],
+};
+
+/** The server's "(date, who, void)" at the end of a number_taken message. */
+function chequeUsedBy(message: string, zh: boolean): string {
+  const who = /\((.*)\)$/.exec(message)?.[1];
+  if (!who) return '';
+  const words: Record<string, string> = { payroll: '工资', 'spoiled cheque': '废支票', void: '已作废' };
+  return zh ? `（${who.split(', ').map((x) => words[x] ?? x).join('，')}）` : ` (${who})`;
+}
 
 const RECON_ERRORS: Record<string, [string, string]> = {
   draft_exists: ['该账户已有进行中的对账，请先完成或放弃', 'A reconciliation is already in progress for this account'],
@@ -1222,6 +1245,8 @@ export async function postBankTransaction(
     /** Split over several counter accounts (amount then may be omitted). */
     lines?: BankSplitLine[];
     reference?: string;
+    /** Withdrawals only. */
+    cheque_no?: string;
     idempotency_key: string;
   },
 ): Promise<BankTransaction> {
@@ -1484,9 +1509,10 @@ export async function setPayDeductions(
 export async function setPayments(
   companyID: string,
   id: string,
+  cheque_account: string,
   payments: { line_id: string; method: PaymentMethod; ref: string }[],
 ): Promise<PayRun> {
-  return request(`${pr(companyID)}/runs/${id}/payments`, json('PUT', { payments }));
+  return request(`${pr(companyID)}/runs/${id}/payments`, json('PUT', { cheque_account, payments }));
 }
 
 export async function getPayStubs(companyID: string, id: string): Promise<PayStubs> {

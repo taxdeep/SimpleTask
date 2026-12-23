@@ -243,12 +243,13 @@ func (s *Server) Register(r chi.Router) {
 		}))
 		r.Put("/runs/{id}/payments", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
 			var in struct {
-				Payments []Payment `json:"payments"`
+				ChequeAccount *string   `json:"cheque_account"`
+				Payments      []Payment `json:"payments"`
 			}
 			if err := decode(q, &in); err != nil {
 				return nil, err
 			}
-			return s.svc.SetPayments(q.Context(), tx, chi.URLParam(q, "id"), in.Payments)
+			return s.svc.SetPayments(q.Context(), tx, chi.URLParam(q, "id"), in.ChequeAccount, in.Payments)
 		}))
 		r.Get("/runs/{id}/stubs", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
 			return s.svc.PayStubs(q.Context(), tx, chi.URLParam(q, "id"))

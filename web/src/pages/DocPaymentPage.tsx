@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { listParties } from '../lib/api';
 import { COLL, CREATE, openDocs, postPayment, useDocText, type DocRow, type Mod } from '../lib/docs';
 import { cashAccounts, payFromAccounts, roleAccount, useChartAccounts } from '../lib/accounts';
+import { nextCheque, useChequeBooks } from '../lib/cheques';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
@@ -56,7 +57,9 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
   const [currencyPick, setCurrency] = useState('');
   const [accountPick, setAccount] = useState('');
   const [method, setMethod] = useState('');
-  const [reference, setReference] = useState('');
+  /** null: not typed; a vendor cheque then takes the account's next number. */
+  const [referenceTyped, setReference] = useState<string | null>(null);
+  const { books, reload: reloadBooks } = useChequeBooks(companyID);
   const [memo, setMemo] = useState('');
   /** null: the sum of what is applied below. */
   const [typed, setTyped] = useState<string | null>(null);
@@ -101,6 +104,9 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
   const accounts = (mod === 'ar' ? cashAccounts : payFromAccounts)(chart.accounts, currency, cur.base);
   const usual = roleAccount(chart.accounts, mod === 'ar' ? 'undeposited_funds' : 'default_cash');
   const account = accounts.some((a) => a.code === accountPick) ? accountPick : usual;
+  const ourCheque = mod === 'ap' && method === 'cheque';
+  const reference = referenceTyped ?? (ourCheque ? nextCheque(books, account) : '');
+  const refLabel = ourCheque ? t('cheque.number') : m('refNo');
   const customerOpts = useMemo(() => partyOptions(customers, t('party.bothMark')), [customers, t]);
 
   function pickCustomer(id: string) {
@@ -183,6 +189,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
       else navigate(`/c/${companyID}/${mod}/${COLL[mod].payments}/${res.id}`, { replace: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : t('common.postFailed'));
+      if (ourCheque) reloadBooks();
       setBusy(false);
     }
   }
@@ -241,8 +248,8 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
             options={METHODS.map((m) => ({ value: m, label: t(`ar.method.${m || 'none'}` as TKey) }))} />
         </div>
         <div className="fld ar-f">
-          <span>{m('refNo')}</span>
-          <input value={reference} onChange={text(setReference)} aria-label={m('refNo')} autoComplete="off" {...NO_AUTOFILL} />
+          <span>{refLabel}</span>
+          <input value={reference} onChange={text(setReference)} aria-label={refLabel} inputMode={ourCheque ? 'numeric' : undefined} autoComplete="off" {...NO_AUTOFILL} />
         </div>
         <div className="fld grow">
           <span>{m('memo')}</span>

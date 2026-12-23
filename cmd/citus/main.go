@@ -44,6 +44,7 @@ import (
 	"citus/modules/accounting/ar"
 	"citus/modules/accounting/bank"
 	"citus/modules/accounting/bizdoc"
+	"citus/modules/accounting/cheques"
 	"citus/modules/accounting/fx"
 	"citus/modules/accounting/reporting"
 	"citus/modules/accounting/tax"
@@ -177,6 +178,7 @@ func main() {
 	tax.NewServer(tax_store.New(), taxCalc, tax.NewService(eng), db).Register(r)
 	parties.NewServer(parties.NewService(), db).Register(r)
 	bank.NewServer(bankSvc, db).Register(r)
+	cheques.NewServer(cheques.NewService(auditSvc), db).Register(r)
 	payroll.NewServer(payrollSvc, db).Register(r)
 	// Module routes are mounted via each module's Register(Routes) in a fuller
 	// assembly; here we expose auth/me/companies, gl journal posting and the

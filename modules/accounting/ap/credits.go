@@ -10,6 +10,7 @@ import (
 	glapi "citus/core/gl/api"
 	"citus/core/platform"
 	"citus/modules/accounting/bizdoc"
+	"citus/modules/accounting/cheques"
 	"citus/modules/accounting/settle"
 )
 
@@ -215,9 +216,20 @@ func (s *Service) VoidBill(ctx context.Context, tx platform.Tx, id, reason strin
 	return bizdoc.Void(ctx, tx, s.eng.GL().Poster(), billVoid, id, reason)
 }
 
-// VoidPayment voids a payment with no allocations.
+// VoidPayment voids a payment with no allocations, and its cheque; the
+// cheque number stays used.
 func (s *Service) VoidPayment(ctx context.Context, tx platform.Tx, id, reason string) error {
-	return bizdoc.Void(ctx, tx, s.eng.GL().Poster(), paymentVoid, id, reason)
+	if err := bizdoc.Void(ctx, tx, s.eng.GL().Poster(), paymentVoid, id, reason); err != nil {
+		return err
+	}
+	var method string
+	if err := tx.QueryRowContext(ctx, `SELECT method FROM ap.payments WHERE id = $1::uuid`, id).Scan(&method); err != nil {
+		return fmt.Errorf("ap: read payment method: %w", err)
+	}
+	if method != "cheque" {
+		return nil
+	}
+	return cheques.Void(ctx, tx, cheques.Doc{Source: cheques.SourceAP, ID: id})
 }
 
 // VoidCredit voids a vendor credit with no allocations.
