@@ -197,6 +197,7 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
         <table className="report">
           <thead>
             <tr>
+              <th>{t('payroll.runNo')}</th>
               <th>{t('payroll.payDate')}</th>
               <th>{t('payroll.period')}</th>
               <th>{t('payroll.frequency')}</th>
@@ -209,10 +210,11 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
           </thead>
           <tbody>
             {runs.length === 0 && (
-              <tr><td colSpan={8} className="muted">{t('payroll.noRuns')}</td></tr>
+              <tr><td colSpan={9} className="muted">{t('payroll.noRuns')}</td></tr>
             )}
             {runs.map((r) => (
-              <tr key={r.id}>
+              <tr key={r.id} className={r.status === 'void' ? 'voided' : ''}>
+                <td className="nowrap">{r.run_no || '—'}</td>
                 <td><button className="link" type="button" onClick={() => { say.ok(''); show(r.id, ''); }}>{r.pay_date}</button></td>
                 <td>{r.period_start} – {r.period_end}</td>
                 <td>{t(`payroll.freq.${r.pay_frequency}` as TKey)}{r.run_type === 'off_cycle' && ` · ${t('payroll.offCycle')}`}</td>

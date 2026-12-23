@@ -75,6 +75,7 @@ function Stub({ d, s }: { d: Stubs; s: PayStub }) {
         <div className="right">
           <h3>{t('payroll.stub')}</h3>
           <p className="small">{t('payroll.payDate')} <b>{d.run.pay_date}</b></p>
+          {d.run.run_no && <p className="small">{t('payroll.runNo')} {d.run.run_no}</p>}
           <p className="small">{t('payroll.period')} {d.run.period_start} – {d.run.period_end}</p>
         </div>
       </header>

@@ -14,7 +14,7 @@ import (
 	"citus/core/platform"
 )
 
-// DefaultDigits is the zero-padded width of a new sequence.
+// DefaultDigits is the zero-padded width of a new sequence whose type sets none.
 const DefaultDigits = 6
 
 // SeqType is one numbered document type of a module.
@@ -22,6 +22,18 @@ type SeqType struct {
 	Prefix    string // default prefix, e.g. "INV-"
 	Docs      string // the documents table, e.g. ar.invoices
 	NumberCol string // its number column, e.g. invoice_no
+	Digits    int    // default width; 0 = DefaultDigits
+	Yearly    bool   // numbered by year unless the settings say otherwise
+	// Where narrows Docs to this type when the table holds several, e.g.
+	// kind = 'deposit'. Numbers are unique in the whole table either way.
+	Where string
+}
+
+func (t SeqType) digits() int {
+	if t.Digits > 0 {
+		return t.Digits
+	}
+	return DefaultDigits
 }
 
 // Sequences is a module's number sequences. Table has the columns
@@ -123,14 +135,18 @@ func (s Sequences) load(ctx context.Context, tx platform.Tx, docType string, yea
 	}
 	r, err := read()
 	if errors.Is(err, sql.ErrNoRows) {
-		r = seqRow{prefix: t.Prefix, digits: DefaultDigits, year: year}
-		if r.next, err = s.after(ctx, tx, t, r.lead()); err != nil || !lock {
+		r = seqRow{prefix: t.Prefix, digits: t.digits(), yearly: t.Yearly, year: year}
+		if !lock {
+			r.next, err = s.after(ctx, tx, t, r.lead())
+			return r, t, err
+		}
+		if r.next, err = s.after(ctx, tx, t, r.prefix); err != nil {
 			return r, t, err
 		}
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
-			INSERT INTO %s (company_id, doc_type, prefix, digits, next_no)
-			VALUES ($1::uuid, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, s.Table),
-			co, docType, r.prefix, r.digits, r.next); err != nil {
+			INSERT INTO %s (company_id, doc_type, prefix, digits, next_no, yearly)
+			VALUES ($1::uuid, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, s.Table),
+			co, docType, r.prefix, r.digits, r.next, r.yearly); err != nil {
 			return seqRow{}, t, fmt.Errorf("bizdoc: create sequence: %w", err)
 		}
 		r, err = read()

@@ -18,7 +18,7 @@ import { useLang } from '../lib/i18n';
 import type { BankAccount, RegisterLine, UndepositedItem } from '../lib/types';
 import LineGrid, { parseAmount } from '../components/LineGrid';
 import Combobox from '../components/Combobox';
-import { entryNo, MODULE_LABEL } from '../lib/journal';
+import { entryNo, MODULE_LABEL, sourceNo } from '../lib/journal';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { taxOptions } from '../lib/partyLabel';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
@@ -382,12 +382,13 @@ export default function BankPage() {
     }
     setBusy(true);
     let done = 0;
+    const numbers: string[] = [];
     const posted = new Set<number>();
     try {
       for (const l of valid) {
         const n = parseAmount(l.amount);
         const signed = l.dir === 'in' ? n.toFixed(2) : (-n).toFixed(2);
-        await postBankTransaction(companyID, {
+        const tx = await postBankTransaction(companyID, {
           account_id: selectedId,
           date: l.date,
           description: l.desc,
@@ -398,10 +399,12 @@ export default function BankPage() {
           idempotency_key: `bank:web:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
         });
         posted.add(l.id);
+        numbers.push(tx.doc_no);
         done++;
       }
       setTxLines([mkTx(txDate)]);
-      setOk(t('bank.post') + ' ✓ ' + t('bank.postedCount').replace('{n}', String(done)));
+      setOk(t('bank.post') + ' ✓ ' + t('bank.postedCount').replace('{n}', String(done))
+        + ` · ${numbers[0]}${done > 1 ? ` – ${numbers[done - 1]}` : ''}`);
       setTab('register');
     } catch (err) {
       // Keep only the lines that did not post, so a retry cannot double-post.
@@ -474,7 +477,7 @@ export default function BankPage() {
         description: depDesc || t('deposit.defaultDesc').replace('{n}', String(depPick.size)), reference: depRef || undefined,
         idempotency_key: `bank:deposit:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
       });
-      setOk(t('deposit.done').replace('{amt}', money(res.amount)).replace('{n}', String(depPick.size)));
+      setOk(`${t('deposit.done').replace('{amt}', money(res.amount)).replace('{n}', String(depPick.size))} · ${res.doc_no}`);
       setDepDesc(''); setDepRef('');
       setTab('register');
       await Promise.all([refresh(), loadRegister(selectedId)]);
@@ -940,7 +943,7 @@ export default function BankPage() {
                               <td className="nowrap">{entryNo(l)}</td>
                               <td className="nowrap">
                                 {sourceLabel(l)}
-                                {l.source_id && l.source !== 'bank' && l.source !== 'gl' && <span className="muted"> {l.source_id}</span>}
+                                {(l.doc_no || sourceNo({ source_module: l.source, source_id: l.source_id })) && <span className="muted"> {l.doc_no || sourceNo({ source_module: l.source, source_id: l.source_id })}</span>}
                               </td>
                               <td>{l.party}</td>
                               <td>

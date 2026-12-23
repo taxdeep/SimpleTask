@@ -46,6 +46,7 @@ import (
 	"citus/modules/accounting/bizdoc"
 	"citus/modules/accounting/cheques"
 	"citus/modules/accounting/fx"
+	"citus/modules/accounting/numcheck"
 	"citus/modules/accounting/reporting"
 	"citus/modules/accounting/tax"
 	tax_store "citus/modules/accounting/tax/store"
@@ -172,9 +173,14 @@ func main() {
 	reporting.Mount(r, eng)
 	ar.NewServer(arSvc, db).Register(r)
 	ap.NewServer(apSvc, db).Register(r)
-	bizdoc.NewNumberingServer(db, auditSvc,
-		bizdoc.NumberGroup{Module: "ar", Seq: ar.Numbers},
-		bizdoc.NumberGroup{Module: "ap", Seq: ap.Numbers}).Register(r)
+	numbered := []bizdoc.NumberGroup{
+		{Module: "ar", Seq: ar.Numbers},
+		{Module: "ap", Seq: ap.Numbers},
+		{Module: "bank", Seq: bank.Numbers},
+		{Module: "payroll", Seq: payroll.Numbers},
+	}
+	bizdoc.NewNumberingServer(db, auditSvc, numbered...).Register(r)
+	numcheck.NewServer(db, numbered...).Register(r)
 	tax.NewServer(tax_store.New(), taxCalc, tax.NewService(eng), db).Register(r)
 	parties.NewServer(parties.NewService(), db).Register(r)
 	bank.NewServer(bankSvc, db).Register(r)

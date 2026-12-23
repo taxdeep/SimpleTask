@@ -4,6 +4,7 @@ import { useLang } from '../lib/i18n';
 import { logout } from '../lib/api';
 import type { Company } from '../lib/types';
 import GlobalSearch from './GlobalSearch';
+import CompanySwitcher from './CompanySwitcher';
 import CreateMenu from './CreateMenu';
 import { useCreateFocus } from '../lib/createIntent';
 import {
@@ -117,7 +118,7 @@ export default function AppShell({
       .catch(() => {});
   }, []);
 
-  const active = (to: string) => !!to && (location.pathname === to || (/\/(entries|ar|ap)$/.test(to) && location.pathname.startsWith(`${to}/`)));
+  const active = (to: string) => !!to && (location.pathname === to || (/\/(entries|ar|ap|numbering)$/.test(to) && location.pathname.startsWith(`${to}/`)));
 
   return (
     <div className="shell">
@@ -188,7 +189,7 @@ export default function AppShell({
       {/* ── Right: top toolbar + content ─────────────────────────────────── */}
       <div className="shell-main">
         <header className="shell-toolbar">
-          <div className="shell-brand">{company?.Name || t('nav.companies')}</div>
+          <CompanySwitcher companyID={companyID} name={company?.Name} />
           <div className="shell-search">
             <GlobalSearch
               companyID={companyID}

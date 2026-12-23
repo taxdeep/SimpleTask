@@ -121,13 +121,13 @@ func (s *Service) counterLines(ctx context.Context, tx platform.Tx, sl SplitLine
 // txColumns / scanTx read a bank.transactions row.
 const txColumns = `id::text, account_id::text, tx_date::text, description, amount::text,
 	status, COALESCE(gl_entry_id::text, ''), tax_code, kind, reference,
-	COALESCE(to_account_id::text, ''), COALESCE(to_amount::text, ''), fx_amount::text`
+	COALESCE(to_account_id::text, ''), COALESCE(to_amount::text, ''), fx_amount::text, doc_no`
 
 func scanTx(row interface{ Scan(...any) error }) (Transaction, error) {
 	var t Transaction
 	var amount, toAmount, fx string
 	if err := row.Scan(&t.ID, &t.AccountID, &t.Date, &t.Description, &amount, &t.Status,
-		&t.GLEntryID, &t.TaxCode, &t.Kind, &t.Reference, &t.ToAccountID, &toAmount, &fx); err != nil {
+		&t.GLEntryID, &t.TaxCode, &t.Kind, &t.Reference, &t.ToAccountID, &toAmount, &fx, &t.DocNo); err != nil {
 		return Transaction{}, err
 	}
 	t.Amount, _ = platform.NewMoneyFromString(amount)
@@ -140,11 +140,13 @@ func scanTx(row interface{ Scan(...any) error }) (Transaction, error) {
 }
 
 type txRow struct {
-	kind, accountID, toAccountID, desc, entryID, idemKey, taxCode, reference string
-	date                                                                     platform.Date
-	amount, fx                                                               platform.Money
-	toAmount                                                                 *platform.Money
+	kind, docNo, accountID, toAccountID, desc, entryID, idemKey, taxCode, reference string
+	date                                                                            platform.Date
+	amount, fx                                                                      platform.Money
+	toAmount                                                                        *platform.Money
 }
+
+var errDuplicate = refuse("duplicate", "this transaction was already recorded (same idempotency key)")
 
 func insertTx(ctx context.Context, tx platform.Tx, r txRow) (Transaction, error) {
 	toAmount := ""
@@ -158,15 +160,15 @@ func insertTx(ctx context.Context, tx platform.Tx, r txRow) (Transaction, error)
 	t, err := scanTx(tx.QueryRowContext(ctx, `
 		INSERT INTO bank.transactions (company_id, account_id, tx_date, description, amount, status,
 			gl_entry_id, idempotency_key, created_by, tax_code, kind, reference,
-			to_account_id, to_amount, fx_amount)
+			to_account_id, to_amount, fx_amount, doc_no)
 		VALUES ($1, $2::uuid, $3, $4, $5, 'posted', $6::uuid, NULLIF($7,''), NULLIF($8,'')::uuid,
-			$9, $10, $11, NULLIF($12,'')::uuid, NULLIF($13,'')::numeric, $14)
+			$9, $10, $11, NULLIF($12,'')::uuid, NULLIF($13,'')::numeric, $14, $15)
 		RETURNING `+txColumns,
 		string(tx.CompanyID()), r.accountID, string(r.date), r.desc, r.amount.String(),
 		r.entryID, r.idemKey, string(tx.UserID()), r.taxCode, r.kind, r.reference,
-		r.toAccountID, toAmount, fx.String()))
+		r.toAccountID, toAmount, fx.String(), r.docNo))
 	if isUniqueViolation(err) {
-		return Transaction{}, refuse("duplicate", "this transaction was already recorded (same idempotency key)")
+		return Transaction{}, errDuplicate
 	}
 	if err != nil {
 		return Transaction{}, fmt.Errorf("bank: insert transaction: %w", err)
@@ -284,9 +286,13 @@ func (s *Service) Transfer(ctx context.Context, tx platform.Tx, in TransferInput
 	if d := strings.TrimSpace(in.Description); d != "" {
 		memo += " " + d
 	}
+	docNo, err := takeNumber(ctx, tx, "transfer", in.Date, in.IdemKey)
+	if err != nil {
+		return Transaction{}, err
+	}
 	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
 		IdempotencyKey: in.IdemKey,
-		Source:         glapi.SourceRef{Module: "bank", ID: from.ID},
+		Source:         glapi.SourceRef{Module: "bank", ID: docNo},
 		EntryDate:      in.Date,
 		EntryType:      glapi.EntryNormal,
 		Memo:           memo,
@@ -301,7 +307,7 @@ func (s *Service) Transfer(ctx context.Context, tx platform.Tx, in TransferInput
 	}
 	toAmount := in.ToAmount
 	return insertTx(ctx, tx, txRow{
-		kind: "transfer", accountID: from.ID, toAccountID: to.ID, desc: desc,
+		kind: "transfer", docNo: docNo, accountID: from.ID, toAccountID: to.ID, desc: desc,
 		date: in.Date, amount: platform.ZeroMoney().Sub(in.Amount), toAmount: &toAmount, fx: fx,
 		entryID: post.EntryID, idemKey: in.IdemKey, reference: strings.TrimSpace(in.Reference),
 	})
@@ -471,9 +477,13 @@ func (s *Service) Deposit(ctx context.Context, tx platform.Tx, in DepositInput) 
 	if desc == "" {
 		desc = fmt.Sprintf("Deposit (%d)", len(items))
 	}
+	docNo, err := takeNumber(ctx, tx, "deposit", in.Date, in.IdemKey)
+	if err != nil {
+		return Transaction{}, err
+	}
 	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
 		IdempotencyKey: in.IdemKey,
-		Source:         glapi.SourceRef{Module: "bank", ID: acc.ID},
+		Source:         glapi.SourceRef{Module: "bank", ID: docNo},
 		EntryDate:      in.Date,
 		EntryType:      glapi.EntryNormal,
 		Memo:           "Bank deposit " + desc,
@@ -483,7 +493,7 @@ func (s *Service) Deposit(ctx context.Context, tx platform.Tx, in DepositInput) 
 		return Transaction{}, fmt.Errorf("bank: post deposit: %w", err)
 	}
 	t, err := insertTx(ctx, tx, txRow{
-		kind: "deposit", accountID: acc.ID, desc: desc, date: in.Date, amount: total,
+		kind: "deposit", docNo: docNo, accountID: acc.ID, desc: desc, date: in.Date, amount: total,
 		entryID: post.EntryID, idemKey: in.IdemKey, reference: strings.TrimSpace(in.Reference),
 	})
 	if err != nil {

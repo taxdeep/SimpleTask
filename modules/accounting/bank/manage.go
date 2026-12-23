@@ -271,6 +271,8 @@ type RegisterLine struct {
 	TxStatus string `json:"tx_status"`
 	// TxKind: entry, transfer or deposit.
 	TxKind string `json:"tx_kind"`
+	// DocNo is the bank transaction's own number (DEP-000001).
+	DocNo string `json:"doc_no"`
 	// ChequeNo is the cheque that took the money out, "" for none.
 	ChequeNo string `json:"cheque_no"`
 }
@@ -296,6 +298,7 @@ func (s *Service) Register(ctx context.Context, tx platform.Tx, accountID string
 		            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW))::text,
 		       CASE r.status WHEN 'completed' THEN 'R' WHEN 'draft' THEN 'C' ELSE '' END,
 		       COALESCE(bt.id::text, ''), COALESCE(bt.status, ''), COALESCE(bt.kind, ''),
+		       COALESCE(bt.doc_no, ''),
 		       `+chequeNoSQL+`
 		FROM gl.journal_lines l
 		JOIN gl.journal_entries e ON e.id = l.entry_id AND e.status = 'posted'
@@ -315,7 +318,7 @@ func (s *Service) Register(ctx context.Context, tx platform.Tx, accountID string
 		var dr, cr, bal string
 		if err := rows.Scan(&l.LineID, &l.EntryID, &l.EntryNo, &l.FiscalYear, &l.Date,
 			&l.Source, &l.SourceID, &l.EntryType, &l.Memo, &l.Party, &dr, &cr, &bal,
-			&l.Cleared, &l.TxID, &l.TxStatus, &l.TxKind, &l.ChequeNo); err != nil {
+			&l.Cleared, &l.TxID, &l.TxStatus, &l.TxKind, &l.DocNo, &l.ChequeNo); err != nil {
 			return nil, err
 		}
 		l.Deposit, _ = platform.NewMoneyFromString(dr)
@@ -335,12 +338,12 @@ func (s *Service) VoidTransaction(ctx context.Context, tx platform.Tx, id string
 	if !isUUID(id) {
 		return Transaction{}, refuse("tx_not_found", "bank transaction %s not found", id)
 	}
-	var accountID, toAccountID, kind, status, entry, date, desc string
+	var accountID, toAccountID, kind, status, entry, date, desc, docNo string
 	err := tx.QueryRowContext(ctx, `
 		SELECT account_id::text, COALESCE(to_account_id::text, ''), kind, status,
-		       COALESCE(gl_entry_id::text, ''), tx_date::text, description
+		       COALESCE(gl_entry_id::text, ''), tx_date::text, description, doc_no
 		FROM bank.transactions WHERE id = $1::uuid FOR UPDATE`, id).
-		Scan(&accountID, &toAccountID, &kind, &status, &entry, &date, &desc)
+		Scan(&accountID, &toAccountID, &kind, &status, &entry, &date, &desc, &docNo)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Transaction{}, refuse("tx_not_found", "bank transaction %s not found", id)
 	}
@@ -373,7 +376,7 @@ func (s *Service) VoidTransaction(ctx context.Context, tx platform.Tx, id string
 		EntryID:        entry,
 		ReverseDate:    platform.Date(date),
 		Reason:         "Void bank " + kind + " " + desc,
-		Source:         glapi.SourceRef{Module: "bank", ID: accountID},
+		Source:         glapi.SourceRef{Module: "bank", ID: "void " + docNo},
 	})
 	if err != nil {
 		return Transaction{}, err

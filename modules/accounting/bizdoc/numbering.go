@@ -2,7 +2,9 @@ package bizdoc
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -124,7 +126,7 @@ func (g NumberGroup) row(ctx context.Context, tx platform.Tx, typ string, year i
 			if yearly {
 				v.next, err = g.Seq.yearNext(ctx, tx, typ, t, v)
 			} else {
-				v.next, err = g.Seq.typeNext(ctx, tx, typ)
+				v.next, err = g.Seq.typeNext(ctx, tx, typ, t, v)
 			}
 			if err != nil {
 				return NumberingRow{}, err
@@ -145,12 +147,16 @@ func (g NumberGroup) row(ctx context.Context, tx platform.Tx, typ string, year i
 	return out, nil
 }
 
-// typeNext is the type's own counter, whether or not it is in use.
-func (s Sequences) typeNext(ctx context.Context, tx platform.Tx, docType string) (int64, error) {
+// typeNext is the type's own counter, whether or not it is in use, or where
+// it would start.
+func (s Sequences) typeNext(ctx context.Context, tx platform.Tx, docType string, t SeqType, r seqRow) (int64, error) {
 	var n int64
 	err := tx.QueryRowContext(ctx, fmt.Sprintf(
 		`SELECT next_no FROM %s WHERE company_id = $1::uuid AND doc_type = $2`, s.Table),
 		string(tx.CompanyID()), docType).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.after(ctx, tx, t, r.prefix)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("bizdoc: read sequence: %w", err)
 	}
@@ -202,7 +208,7 @@ func (s *NumberingServer) change(ctx context.Context, tx platform.Tx, c Numberin
 	if now.yearly {
 		now.next, err = seq.yearNext(ctx, tx, c.Type, t, now)
 	} else {
-		now.next, err = seq.typeNext(ctx, tx, c.Type)
+		now.next, err = seq.typeNext(ctx, tx, c.Type, t, now)
 	}
 	if err != nil {
 		return err

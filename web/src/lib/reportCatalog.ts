@@ -34,6 +34,7 @@ export const REPORTS: ReportDef[] = [
   { id: 'ledger', section: 'accounting', to: '/reports?tab=detail', keywords: 'general ledger account transactions 明细 总账' },
   { id: 'journal', section: 'accounting', to: '/entries', keywords: 'journal entries 凭证' },
   { id: 'coa', section: 'accounting', to: '/chart', keywords: 'chart of accounts 科目' },
+  { id: 'num_check', section: 'accounting', to: '/numbering/check', keywords: 'numbering gaps missing void duplicate invoice audit 编号 缺号 断号 作废 重复' },
   { id: 'ar_aging', section: 'receivable', to: '/reports?tab=ar_aging', keywords: 'accounts receivable aging 应收 账龄' },
   { id: 'ar_open', section: 'receivable', to: '/ar?status=open', keywords: 'open invoices unpaid 发票 未收' },
   { id: 'ap_aging', section: 'payable', to: '/reports?tab=ap_aging', keywords: 'accounts payable aging 应付 账龄' },

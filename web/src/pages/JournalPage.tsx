@@ -5,7 +5,7 @@ import { listJournal, type JournalEntry } from '../lib/api';
 import { useChartAccounts } from '../lib/accounts';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
-import { entryNo, entrySource, linkedNo } from '../lib/journal';
+import { entryNo, entrySource, linkedNo, sourceNo } from '../lib/journal';
 import { fmtUnits, toUnits } from '../lib/money';
 import { PRESETS, presetRange, type Preset } from '../lib/reportPeriods';
 import { useCompany } from '../lib/useCompany';
@@ -178,7 +178,7 @@ export default function JournalPage() {
                   <td className="nowrap">{e.entry_date}</td>
                   <td className="nowrap">{t(`journal.type.${e.entry_type}`)}</td>
                   <td>{e.memo || e.line_memo}</td>
-                  <td className="nowrap">{entrySource(e, t)}</td>
+                  <td className="nowrap">{entrySource(e, t)} <span className="muted">{sourceNo(e)}</span></td>
                   <td className="num">{fmtUnits(toUnits(e.total))}</td>
                   <td className="muted small nowrap">{status(e)}</td>
                 </tr>

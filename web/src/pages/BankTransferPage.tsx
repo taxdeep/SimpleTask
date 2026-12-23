@@ -94,7 +94,7 @@ export default function BankTransferPage() {
         idempotency_key: `bank:transfer:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
       });
       const fx = toUnits(res.fx_amount);
-      setOk(t('transfer.done') + (fx !== 0n ? ` · ${fx > 0n ? t('transfer.fxGain') : t('transfer.fxLoss')} ${fmtUnits(fx < 0n ? -fx : fx)}` : ''));
+      setOk(`${t('transfer.done')} ${res.doc_no}` + (fx !== 0n ? ` · ${fx > 0n ? t('transfer.fxGain') : t('transfer.fxLoss')} ${fmtUnits(fx < 0n ? -fx : fx)}` : ''));
       setAmount(''); setToAmount(''); setDesc(''); setRef('');
       await load();
     } catch (err) {
@@ -212,6 +212,7 @@ export default function BankTransferPage() {
               <thead>
                 <tr>
                   <th>{t('bank.date')}</th>
+                  <th>{t('bank.docNo')}</th>
                   <th>{t('transfer.from')}</th>
                   <th>{t('transfer.to')}</th>
                   <th className="num">{t('transfer.amountOut')}</th>
@@ -222,7 +223,7 @@ export default function BankTransferPage() {
                 </tr>
               </thead>
               <tbody>
-                {transfers.length === 0 && <tr><td colSpan={8} className="muted">{t('bank.noTx')}</td></tr>}
+                {transfers.length === 0 && <tr><td colSpan={9} className="muted">{t('bank.noTx')}</td></tr>}
                 {transfers.map((tr) => {
                   const isVoid = tr.status === 'void';
                   const out = toUnits(tr.amount);
@@ -230,6 +231,7 @@ export default function BankTransferPage() {
                   return (
                     <tr key={tr.id} className={isVoid ? 'voided' : ''}>
                       <td className="nowrap">{tr.date}</td>
+                      <td className="nowrap">{tr.doc_no}</td>
                       <td>{name(tr.account_id)}</td>
                       <td>{name(tr.to_account_id)}</td>
                       <td className="num">{fmtUnits(out < 0n ? -out : out)} {byId.get(tr.account_id)?.currency}</td>

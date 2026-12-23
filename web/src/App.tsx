@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { me, myCompanies, needsSetup, setCompanyLanguage } from './lib/api';
 import { LanguageProvider, useLang } from './lib/i18n';
 import { Loading, ToastHost, ConfirmHost } from './ui';
@@ -26,6 +26,7 @@ import PeriodsPage from './pages/PeriodsPage';
 import MembersPage from './pages/MembersPage';
 import ProfilePage from './pages/ProfilePage';
 import ChequesPage from './pages/ChequesPage';
+import NumberCheckPage from './pages/NumberCheckPage';
 import NumberingPage from './pages/NumberingPage';
 import HomePage from './pages/HomePage';
 import ReconcilePage from './pages/ReconcilePage';
@@ -43,7 +44,13 @@ const UiShowcasePage = IS_DEV
  * language so the "账户为多语言" setting drives the UI. The language is stored
  * on the company row (not per user); switching persists to the backend.
  */
-function CompanyRoute({
+/** A company's pages. Another company starts them afresh, so nothing of the last one stays on screen. */
+function CompanyRoute(props: { isSysadmin: boolean; children: React.ReactNode }) {
+  const { companyID } = useParams();
+  return <CompanyShell key={companyID} {...props} />;
+}
+
+function CompanyShell({
   isSysadmin,
   children,
 }: {
@@ -283,6 +290,14 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
             <NumberingPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/numbering/check"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <NumberCheckPage />
           </CompanyRoute>
         }
       />

@@ -89,6 +89,7 @@ export default function NumberingPage() {
       <main className="content fx-page num-page">
         <div className="ops-head">
           <h2>{t('nav.numbering')}</h2>
+          <Link className="pill" to={`/c/${companyID}/numbering/check`}>{t('numcheck.title')}</Link>
         </div>
         {error && <div className="error" role="alert">{error}</div>}
         {!data && !error && <p className="muted">{t('common.loading')}</p>}

@@ -246,16 +246,37 @@ td.nowrap { white-space: nowrap; }
 /* 右侧：顶部工具栏 + 内容 */
 .shell-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .shell-toolbar {
-  display: flex;
+  /* The search box is centred between the company name and the tools. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(560px, 45%)) minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: 16px;
   padding: 6px 16px;
   background: var(--card);
   border-bottom: 1px solid var(--border);
   position: sticky; top: 0; z-index: 10;
 }
-.shell-brand { font-weight: 700; font-size: 14px; white-space: nowrap; }
-.shell-search { flex: 1; max-width: 420px; }
+/* The company name opens the menu of books. */
+.co-switch { position: relative; justify-self: start; min-width: 0; }
+.shell-brand { display: flex; align-items: center; gap: 4px; max-width: 100%; margin-left: -8px; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; }
+.shell-brand span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shell-brand svg { flex: none; color: var(--muted); }
+.shell-brand:hover, .shell-brand.open { background: #eef1f4; }
+.co-panel { position: absolute; top: calc(100% + 6px); left: -8px; z-index: 60; width: 320px; padding: 6px; background: #fff; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px rgba(16, 24, 40, 0.16); font-size: 13px; }
+.co-panel .co-search { width: 100%; margin-bottom: 4px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+.co-list { max-height: min(60vh, 480px); overflow-y: auto; }
+.co-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; color: inherit; text-decoration: none; }
+.co-item:hover, .co-item:focus { background: #eef4ff; outline: none; }
+.co-item[aria-current] .co-name { font-weight: 600; }
+.co-item svg { flex: none; color: var(--accent); }
+.co-item svg.off { visibility: hidden; }
+.co-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.co-note { padding: 6px 8px; }
+.co-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding: 8px 8px 4px; border-top: 1px solid var(--border); }
+.co-foot a { color: var(--accent); text-decoration: none; }
+.co-foot label { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 12px; }
+.co-foot select { width: auto; padding: 2px 4px; font-size: 12px; }
+.shell-search { min-width: 0; }
 .shell-search input {
   width: 100%;
   padding: 5px 12px;
@@ -264,7 +285,12 @@ td.nowrap { white-space: nowrap; }
   background: var(--bg);
   font-size: 13px;
 }
-.shell-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.shell-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; white-space: nowrap; }
+@media screen and (max-width: 780px) {
+  .shell-toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content; gap: 8px; }
+  .shell-toolbar .gsearch-kbd { display: none; }
+  .shell-toolbar .shell-search .gsearch input { padding-right: 12px; }
+}
 .toolbar-link {
   color: var(--muted);
   text-decoration: none;
@@ -574,7 +600,7 @@ table.lines.grid input.combo-input.cell { padding-right: 18px; }
 }
 .gsearch-panel {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 50;
-  width: min(560px, 90vw); max-height: min(70vh, 520px); overflow-y: auto;
+  width: 100%; min-width: 320px; max-height: min(70vh, 520px); overflow-y: auto;
   background: #fff; border: 1px solid var(--border); border-radius: 10px;
   box-shadow: 0 12px 32px rgba(16, 24, 40, 0.16);
   padding: 6px;
@@ -1119,6 +1145,11 @@ input.w-180, select.w-180 { width: 190px; }
 .num-page td { vertical-align: middle; }
 .num-page td .ui-checkbox { display: inline-flex; flex-direction: row; margin: 0; }
 .num-page .je-warn { margin: 12px 0 0; }
+.numcheck-page { max-width: 1080px; }
+.numcheck-page td { vertical-align: top; }
+.numcheck-page td.list { overflow-wrap: anywhere; }
+.numcheck-page .missing { color: var(--danger, #b42318); }
+.numcheck-page td a, .numcheck-page p a { color: var(--accent); text-decoration: none; }
 .num-sample { font-variant-numeric: tabular-nums; font-weight: 600; }
 .num-actions { display: flex; gap: 8px; margin-top: 12px; }
 .ar-form .ar-ref { width: 260px; }

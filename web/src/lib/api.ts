@@ -370,6 +370,7 @@ const PAYROLL_ERRORS: Record<string, [string, string]> = {
   'employee.bad_hire_date': ['入职日期格式不正确', 'Invalid hire date'],
   'employee.bad_termination_date': ['离职日期格式不正确或早于入职日期', 'Invalid termination date'],
   'run.no_rates': ['没有该发薪日所在年份的 CRA 扣缴表', 'No CRA payroll tables for that pay date'],
+  'run.void': ['工资单已作废', 'The pay run is void'],
   'run.not_draft': ['工资单已定稿，需先撤销定稿才能修改', 'The pay run is finalized; reopen it first'],
   'run.out_of_order': ['已有更晚发薪日的工资单定稿，请按发薪日顺序定稿', 'A later pay run is already finalized; finalize in pay-date order'],
   'run.not_latest': ['只能撤销最近一次定稿的工资单', 'Only the most recently finalized pay run can be reopened'],

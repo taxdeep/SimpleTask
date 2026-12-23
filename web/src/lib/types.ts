@@ -382,6 +382,8 @@ export interface BankTransaction {
   tax_code?: string;
   /** entry (deposit / withdrawal), transfer, or deposit (a bank deposit of undeposited receipts). */
   kind?: 'entry' | 'transfer' | 'deposit';
+  /** Our number: BNK-, TRF- or DEP-000001. */
+  doc_no: string;
   reference?: string;
   /** Transfers: the receiving account and amount; fx_amount is the base exchange difference (+ gain). */
   to_account_id?: string;
@@ -436,6 +438,8 @@ export interface RegisterLine {
   tx_id: string;
   tx_status: string;
   tx_kind: '' | 'entry' | 'transfer' | 'deposit';
+  /** The bank transaction's own number, e.g. DEP-000001. */
+  doc_no: string;
   cheque_no: string;
 }
 
@@ -798,7 +802,9 @@ export interface PayRun {
   period_end: string;
   pay_date: string;
   memo: string;
-  status: 'draft' | 'finalized';
+  status: 'draft' | 'finalized' | 'void';
+  /** PR-2026-001, given when the run is first finalized; "" before. */
+  run_no: string;
   gl_entry_id: string;
   finalized_at: string;
   version: number;

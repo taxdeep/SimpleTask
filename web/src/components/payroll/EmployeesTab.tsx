@@ -5,7 +5,7 @@ import { useCreateIntent } from '../../lib/createIntent';
 import { todayStr } from '../../lib/fiscalYear';
 import { useLang, type TKey } from '../../lib/i18n';
 import { fmtUnits, toUnits } from '../../lib/money';
-import { FREQUENCIES, missingForT4, PROVINCES, vacationRateLow } from '../../lib/payroll';
+import { FREQUENCIES, missingForT4, nextEmployeeNo, PROVINCES, vacationRateLow } from '../../lib/payroll';
 import type { DeductionType, Employee, PaymentMethod, RecurringDeduction, VacationMethod, YTDOpening } from '../../lib/types';
 
 const fmt = (s: string | undefined) => fmtUnits(toUnits(s));
@@ -16,7 +16,7 @@ export interface Say {
 }
 
 const blankEmployee = (): Partial<Employee> => ({
-  employee_no: '', first_name: '', last_name: '', email: '', province: 'ON', pay_frequency: 26,
+  first_name: '', last_name: '', email: '', province: 'ON', pay_frequency: 26,
   pay_type: 'salary', annual_salary: '', hourly_rate: '', default_hours: '', federal_claim: null,
   provincial_claim: null, ontario_dependants: 0, cpp_exempt: false, ei_exempt: false,
   hire_date: todayStr(), termination_date: '', birth_date: '', job_title: '', address_line: '', city: '',
@@ -27,6 +27,7 @@ const blankEmployee = (): Partial<Employee> => ({
 export default function EmployeesTab({ companyID, say }: { companyID: string; say: Say }) {
   const { t } = useLang();
   const [list, setList] = useState<Employee[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [form, setForm] = useState<Partial<Employee>>(blankEmployee);
   const [sinReady, setSinReady] = useState(true);
   const [dedTypes, setDedTypes] = useState<DeductionType[]>([]);
@@ -37,6 +38,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
   async function refresh() {
     try {
       setList(await listEmployees(companyID));
+      setLoaded(true);
     } catch (e) {
       say.error(e);
     }
@@ -47,6 +49,9 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
 
+  // A new employee is offered the next number until another one is typed.
+  const employeeNo = form.employee_no ?? (loaded ? nextEmployeeNo(list.map((x) => x.employee_no)) : '');
+
   const set = (patch: Partial<Employee>) => setForm((f) => ({ ...f, ...patch }));
 
   async function handleSubmit(e: FormEvent) {
@@ -55,6 +60,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
     try {
       const body: Partial<Employee> = {
         ...form,
+        employee_no: employeeNo,
         annual_salary: form.annual_salary || '0',
         hourly_rate: form.hourly_rate || '0',
         default_hours: form.default_hours || '0',
@@ -95,7 +101,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
         </div>
         <form onSubmit={handleSubmit} autoComplete="off">
           <div className="form-row">
-            <label>{t('payroll.empNo')}<input className="w-90" value={form.employee_no ?? ''} onChange={(e) => set({ employee_no: e.target.value })} required /></label>
+            <label>{t('payroll.empNo')}<input className="w-90" value={employeeNo} onChange={(e) => set({ employee_no: e.target.value })} required /></label>
             <label>{t('payroll.firstName')}<input value={form.first_name ?? ''} onChange={(e) => set({ first_name: e.target.value })} required /></label>
             <label>{t('payroll.lastName')}<input value={form.last_name ?? ''} onChange={(e) => set({ last_name: e.target.value })} required /></label>
             <label>{t('payroll.jobTitle')}<input value={form.job_title ?? ''} onChange={(e) => set({ job_title: e.target.value })} /></label>

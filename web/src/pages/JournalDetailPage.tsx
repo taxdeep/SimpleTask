@@ -4,7 +4,7 @@ import { ArrowLeft, Copy, PencilLine, Printer, Undo2 } from 'lucide-react';
 import { getJournalEntry, listParties, listPeriods, reverseEntry, type JournalEntryDetail } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
-import { entryNo, entrySource, isEditableContent, linkedNo } from '../lib/journal';
+import { entryNo, entrySource, isEditableContent, linkedNo, sourceNo } from '../lib/journal';
 import { fmtUnits, toUnits } from '../lib/money';
 import { useCompany } from '../lib/useCompany';
 import { DatePicker, toast } from '../ui';
@@ -140,7 +140,7 @@ export default function JournalDetailPage() {
               <dl className="je-facts">
                 <div><dt>{t('ledger.date')}</dt><dd>{d.entry_date}</dd></div>
                 <div><dt>{t('ledger.entryType')}</dt><dd>{t(`journal.type.${d.entry_type}`)}</dd></div>
-                <div><dt>{t('journal.source')}</dt><dd>{entrySource(d, t)}</dd></div>
+                <div><dt>{t('journal.source')}</dt><dd>{entrySource(d, t)} {sourceNo(d)}</dd></div>
               </dl>
             </header>
 

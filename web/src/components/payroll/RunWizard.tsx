@@ -108,6 +108,18 @@ export default function RunWizard(p: Props) {
   }, [companyID, runID]);
 
   if (!run) return <section className="card muted">{t('common.loading')}</section>;
+  if (run.status === 'void') {
+    return (
+      <section className="card list-card pay-run">
+        <div className="pr-bar">
+          <button className="ghost act" type="button" onClick={p.onClose}><ArrowLeft size={14} /> {t('payroll.runs')}</button>
+          <h2>{run.run_no} <span className="muted small">{t('payroll.payDate')} {run.pay_date} · {run.period_start} – {run.period_end}</span></h2>
+          <span className="badge-muted">{t('payroll.status.void')}</span>
+        </div>
+        <p className="muted">{t('payroll.voidNote')}</p>
+      </section>
+    );
+  }
   const draft = run.status === 'draft';
   let step: Step = p.step || (draft ? 'entry' : 'done');
   if (draft && (step === 'done' || step === 'stubs')) step = 'entry';
@@ -202,7 +214,8 @@ export default function RunWizard(p: Props) {
   const go = async (s: Step) => { if (await act()) setStep(s); };
 
   async function remove() {
-    if (!(await confirm({ title: t('payroll.deleteConfirm'), confirmLabel: t('payroll.delete'), danger: true }))) return;
+    if (!(await confirm({ ...(run?.run_no ? { title: t('payroll.voidConfirm').replace('{no}', run.run_no), body: t('payroll.voidNote'), confirmLabel: t('payroll.voidRun') }
+      : { title: t('payroll.deleteConfirm'), confirmLabel: t('payroll.delete') }), danger: true }))) return;
     try {
       await deletePayRun(companyID, runID);
       release();
@@ -226,13 +239,13 @@ export default function RunWizard(p: Props) {
       <div className="pr-bar">
         <button className="ghost act" type="button" onClick={p.onClose}><ArrowLeft size={14} /> {t('payroll.runs')}</button>
         <h2>
-          {t('payroll.payDate')} {run.pay_date}
+          {run.run_no && `${run.run_no} · `}{t('payroll.payDate')} {run.pay_date}
           <span className="muted small"> {run.period_start} – {run.period_end} · {t(freqKey)}
             {run.run_type === 'off_cycle' && ` · ${t('payroll.offCycle')}`}{run.memo && ` · ${run.memo}`}</span>
         </h2>
         <span className={draft ? 'badge-muted' : 'badge-ok'}>{t(`payroll.status.${run.status}` as TKey)}</span>
         <div className="grow" />
-        {draft && <button className="ghost danger" type="button" disabled={busy} onClick={remove}>{t('payroll.delete')}</button>}
+        {draft && <button className="ghost danger" type="button" disabled={busy} onClick={remove}>{t(run.run_no ? 'payroll.voidRun' : 'payroll.delete')}</button>}
       </div>
       <ol className="pr-steps">
         {STEPS.map((s, i) => (

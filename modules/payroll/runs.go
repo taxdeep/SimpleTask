@@ -11,10 +11,22 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"citus/core/audit"
 	glapi "citus/core/gl/api"
 	"citus/core/platform"
+	"citus/modules/accounting/bizdoc"
 	"citus/modules/payroll/calc"
 )
+
+// Numbers is the pay runs' number sequence.
+var Numbers = bizdoc.Sequences{
+	Table: "payroll.doc_sequences",
+	Years: "payroll.doc_sequence_years",
+	Types: map[string]bizdoc.SeqType{
+		"run": {Prefix: "PR-", Docs: "payroll.runs", NumberCol: "run_no", Digits: 3, Yearly: true},
+	},
+	Order: []string{"run"},
+}
 
 // Run is one pay run with its lines and totals.
 type Run struct {
@@ -25,12 +37,14 @@ type Run struct {
 	PeriodEnd    string `json:"period_end"`
 	PayDate      string `json:"pay_date"`
 	Memo         string `json:"memo"`
-	Status       string `json:"status"` // draft | finalized
-	GLEntryID    string `json:"gl_entry_id"`
-	FinalizedAt  string `json:"finalized_at"`
-	Version      int64  `json:"version"`
-	Totals       Totals `json:"totals"`
-	Lines        []Line `json:"lines,omitempty"`
+	Status       string `json:"status"` // draft | finalized | void
+	// RunNo (PR-2026-001) is given when the run is first finalized, "" before.
+	RunNo       string `json:"run_no"`
+	GLEntryID   string `json:"gl_entry_id"`
+	FinalizedAt string `json:"finalized_at"`
+	Version     int64  `json:"version"`
+	Totals      Totals `json:"totals"`
+	Lines       []Line `json:"lines,omitempty"`
 	// ChequeAccount is the bank account (GL code) the cheques are written on;
 	// "" when their numbers are not registered.
 	ChequeAccount string `json:"cheque_account"`
@@ -150,12 +164,12 @@ type RunInput struct {
 
 const runCols = `id::text, run_type, pay_frequency, period_start::text, period_end::text, pay_date::text,
 	memo, status, COALESCE(gl_entry_id::text, ''), COALESCE(finalized_at::text, ''), version,
-	cheque_account`
+	cheque_account, run_no`
 
 func scanRun(r scanner) (Run, error) {
 	var x Run
 	err := r.Scan(&x.ID, &x.Type, &x.PayFrequency, &x.PeriodStart, &x.PeriodEnd, &x.PayDate,
-		&x.Memo, &x.Status, &x.GLEntryID, &x.FinalizedAt, &x.Version, &x.ChequeAccount)
+		&x.Memo, &x.Status, &x.GLEntryID, &x.FinalizedAt, &x.Version, &x.ChequeAccount, &x.RunNo)
 	return x, err
 }
 
@@ -421,6 +435,9 @@ func (s *Service) draft(ctx context.Context, tx platform.Tx, id string) (Run, er
 	if err != nil {
 		return Run{}, err
 	}
+	if r.Status == "void" {
+		return Run{}, fail("run.void", "the pay run is void")
+	}
 	if r.Status != "draft" {
 		return Run{}, fail("run.not_draft", "the pay run is finalized; reopen it to make changes")
 	}
@@ -482,12 +499,22 @@ func (s *Service) Recalculate(ctx context.Context, tx platform.Tx, runID string)
 	return s.GetRun(ctx, tx, runID)
 }
 
-// DeleteRun discards a draft run.
+// DeleteRun discards a draft run. One that was finalized before has a number
+// (and ledger entries that name it), so it stays on file as void.
 func (s *Service) DeleteRun(ctx context.Context, tx platform.Tx, runID string) error {
-	if _, err := s.draft(ctx, tx, runID); err != nil {
+	r, err := s.draft(ctx, tx, runID)
+	if err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM payroll.runs WHERE company_id = $1 AND id = $2`,
+	if r.RunNo != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE payroll.runs SET status = 'void', version = version + 1
+			WHERE company_id = $1 AND id = $2`, string(tx.CompanyID()), runID); err != nil {
+			return fmt.Errorf("payroll: void run: %w", err)
+		}
+		return s.audit.Record(ctx, tx, audit.Entry{Action: "payroll.run.void", Entity: "payroll.runs", EntityID: runID,
+			After: map[string]any{"run_no": r.RunNo}})
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM payroll.runs WHERE company_id = $1 AND id = $2`,
 		string(tx.CompanyID()), runID)
 	return err
 }
@@ -801,9 +828,14 @@ func (s *Service) FinalizeRun(ctx context.Context, tx platform.Tx, runID string)
 	if err := tx.QueryRowContext(ctx, `SELECT post_seq + 1 FROM payroll.runs WHERE id = $1`, runID).Scan(&seq); err != nil {
 		return Run{}, err
 	}
+	if r.RunNo == "" {
+		if r.RunNo, err = Numbers.Consume(ctx, tx, "run", bizdoc.Use{Date: platform.Date(r.PayDate)}); err != nil {
+			return Run{}, err
+		}
+	}
 	posted, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
 		IdempotencyKey: "payroll:run:" + runID + ":post:" + strconv.Itoa(seq),
-		Source:         glapi.SourceRef{Module: ModuleName, ID: runID},
+		Source:         glapi.SourceRef{Module: ModuleName, ID: r.RunNo},
 		EntryDate:      platform.Date(r.PayDate),
 		EntryType:      glapi.EntryNormal,
 		Memo:           fmt.Sprintf("Payroll %s – %s, paid %s", r.PeriodStart, r.PeriodEnd, r.PayDate),
@@ -814,9 +846,9 @@ func (s *Service) FinalizeRun(ctx context.Context, tx platform.Tx, runID string)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE payroll.runs SET status = 'finalized', gl_entry_id = $3::uuid, post_seq = $4,
-		  finalized_at = now(), finalized_by = NULLIF($5,'')::uuid, version = version + 1
+		  finalized_at = now(), finalized_by = NULLIF($5,'')::uuid, run_no = $6, version = version + 1
 		WHERE company_id = $1 AND id = $2`,
-		string(tx.CompanyID()), runID, posted.EntryID, seq, string(tx.UserID())); err != nil {
+		string(tx.CompanyID()), runID, posted.EntryID, seq, string(tx.UserID()), r.RunNo); err != nil {
 		return Run{}, fmt.Errorf("payroll: finalize run: %w", err)
 	}
 	r.Status, r.Lines = "finalized", lines
@@ -861,7 +893,7 @@ func (s *Service) ReopenRun(ctx context.Context, tx platform.Tx, runID string) (
 			EntryID:        r.GLEntryID,
 			ReverseDate:    platform.Date(r.PayDate),
 			Reason:         "Payroll run reopened",
-			Source:         glapi.SourceRef{Module: ModuleName, ID: runID},
+			Source:         glapi.SourceRef{Module: ModuleName, ID: "void " + r.RunNo},
 		}); err != nil {
 			return Run{}, fail("run.reverse_failed", "could not reverse the ledger entry: %v", err)
 		}

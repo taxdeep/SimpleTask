@@ -30,3 +30,28 @@ export type NumberingChange = Pick<NumberingRow, 'module' | 'type' | 'prefix' | 
 export const getNumbering = (companyID: string): Promise<Numbering> => request(`/c/${companyID}/numbering`);
 export const putNumbering = (companyID: string, items: NumberingChange[]): Promise<Numbering> =>
   request(`/c/${companyID}/numbering`, json('PUT', { items }));
+
+/** One series of numbers in the numbering check: everything with the same text before the running number. */
+export interface NumberSeries {
+  /** "ar.invoice", "bank.deposit", …, "cheque" or "journal". */
+  kind: string;
+  /** Cheques: the bank account. */
+  account?: string;
+  lead: string;
+  first: string;
+  last: string;
+  count: number;
+  missing: number;
+  gaps: { from: string; to: string; count: number }[];
+  void_count: number;
+  voids: { id: string; number: string }[];
+  /** Typed in past the counter. */
+  ahead_count: number;
+  ahead: { id: string; number: string }[];
+}
+export interface NumberCheck {
+  series: NumberSeries[];
+  /** Vendor invoice numbers that stand on more than one bill. */
+  duplicates: { vendor: string; reference: string; bills: { id: string; number: string; date: string; total: string; currency: string }[] }[];
+}
+export const checkNumbers = (companyID: string): Promise<NumberCheck> => request(`/c/${companyID}/numbering/check`);

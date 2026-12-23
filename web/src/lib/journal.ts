@@ -25,6 +25,13 @@ export function entrySource(e: JournalEntry, t: (k: TKey) => string): string {
   return key ? t(key) : e.source_module;
 }
 
+/** The number of the document that posted (or by its voiding reversed) the entry; "" when it has none. */
+export function sourceNo(e: { source_module: string; source_id: string }): string {
+  if (e.source_module === 'gl' || e.source_module === '') return '';
+  const no = e.source_id.replace(/^void /, '');
+  return /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(no) ? '' : no;
+}
+
 /**
  * Whether the entry screen can hold this entry's content (to copy or correct
  * it): typed in by hand, of a type a user may post, in a single currency.

@@ -11,7 +11,7 @@ const monthEnd = (s: string) => iso(new Date(Date.UTC(Number(s.slice(0, 4)), Num
 /** The period after the latest regular run of this frequency, paid as many days after its end as that one. */
 export function nextPeriod(runs: PayRun[], freq: number): { start: string; end: string; pay: string } | null {
   const last = runs
-    .filter((r) => r.pay_frequency === freq && r.run_type === 'regular')
+    .filter((r) => r.pay_frequency === freq && r.run_type === 'regular' && r.status !== 'void')
     .reduce<PayRun | null>((a, r) => (!a || r.period_end > a.period_end ? r : a), null);
   if (!last) return null;
   const start = addDays(last.period_end, 1);
@@ -64,4 +64,22 @@ export function missingForT4(e: Employee): ('sin' | 'address')[] {
   if (!e.sin_last3) out.push('sin');
   if (!e.address_line || !e.city || !e.postal_code) out.push('address');
   return out;
+}
+
+/**
+ * The employee number to offer for a new employee: one more than the largest
+ * of the kind most employees have ("E-007" → "E-008"), "001" for the first.
+ */
+export function nextEmployeeNo(used: string[]): string {
+  const kinds = new Map<string, { count: number; max: number; digits: number }>();
+  for (const no of used) {
+    const m = /^(.*?)(\d{1,12})$/.exec(no.trim());
+    if (!m) continue;
+    const k = kinds.get(m[1]) ?? { count: 0, max: 0, digits: 0 };
+    const n = Number(m[2]);
+    kinds.set(m[1], { count: k.count + 1, max: Math.max(k.max, n), digits: n >= k.max ? m[2].length : k.digits });
+  }
+  let best: [string, { count: number; max: number; digits: number }] = ['', { count: 0, max: 0, digits: 3 }];
+  for (const k of kinds) if (k[1].count > best[1].count) best = k;
+  return best[0] + String(best[1].max + 1).padStart(best[1].digits, '0');
 }

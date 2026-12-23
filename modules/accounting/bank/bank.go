@@ -156,7 +156,9 @@ type Transaction struct {
 	TaxCode     string         `json:"tax_code"`
 	// Kind: entry (deposit / withdrawal), transfer or deposit (a bank
 	// deposit of undeposited receipts).
-	Kind      string `json:"kind"`
+	Kind string `json:"kind"`
+	// DocNo is our number for it: BNK-, TRF- or DEP-000001.
+	DocNo     string `json:"doc_no"`
 	Reference string `json:"reference"`
 	// Transfers: the receiving account, its amount (in its currency) and the
 	// base-currency exchange difference (+ gain, - loss).
@@ -541,9 +543,13 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 	lines = append(lines, fxLine(bankCode, absMoney(total), rate, deposit, currency, ""))
 	lines = balanced(lines)
 
+	docNo, err := takeNumber(ctx, tx, "entry", in.Date, in.IdemKey)
+	if err != nil {
+		return Transaction{}, err
+	}
 	post, err := s.eng.GL().Poster().Post(ctx, tx, glapi.PostRequest{
 		IdempotencyKey: in.IdemKey,
-		Source:         glapi.SourceRef{Module: "bank", ID: in.AccountID},
+		Source:         glapi.SourceRef{Module: "bank", ID: docNo},
 		EntryDate:      in.Date,
 		EntryType:      glapi.EntryNormal,
 		Memo:           "Bank " + in.Description,
@@ -559,7 +565,7 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 		taxCode = split[0].TaxCode
 	}
 	t, err := insertTx(ctx, tx, txRow{
-		kind: "entry", accountID: in.AccountID, date: in.Date, desc: in.Description,
+		kind: "entry", docNo: docNo, accountID: in.AccountID, date: in.Date, desc: in.Description,
 		amount: total, entryID: post.EntryID, idemKey: in.IdemKey, taxCode: taxCode, reference: in.Reference,
 	})
 	if err != nil {
