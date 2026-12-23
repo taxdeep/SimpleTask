@@ -127,6 +127,19 @@ function friendlyError(body: Partial<ApiError>): string {
       return zh
         ? '控制科目（如应收、应付）只能由对应模块过账，请到该模块中录入单据'
         : 'A control account (e.g. receivables, payables) is posted only by its module';
+    case 'doc.has_allocations':
+      return zh ? '这张单据有核销记录，请先撤销核销，再作废' : 'This document has allocations; remove them first, then void it';
+    case 'doc.already_void':
+      return zh ? '这张单据已经作废' : 'This document is already void';
+    case 'period.not_open':
+      return zh ? '单据日期所在期间已锁定或结账，不能作废；可改开贷项通知单' : 'The document’s period is locked or closed, so it cannot be voided; issue a credit note instead';
+    case 'ar.number_taken':
+    case 'ap.number_taken':
+      return zh ? '这个单据号已被使用，请换一个' : 'That number is already in use; choose another';
+    case 'ar.not_found':
+      return zh ? '找不到这张单据' : 'Document not found';
+    case 'ar.void_reason_required':
+      return zh ? '请填写作废原因' : 'Enter the reason for voiding';
     case 'gl.idempotency_conflict':
       return zh ? '重复提交的内容与之前不同，请刷新后重试' : 'A different request was already submitted under this key; reload and retry';
     case 'gl.reverse_module_entry':
@@ -259,6 +272,7 @@ const BANK_ERRORS: Record<string, [string, string]> = {
   bad_statement_day: ['结单日应为每月 1–31 日', 'The statement day is a day of the month (1–31)'],
   no_undeposited_account: ['科目表中没有"未存入款项"科目', 'The chart has no undeposited funds account'],
   duplicate: ['该交易已登记过（重复提交）', 'This transaction was already recorded'],
+  receipt_deposited: ['这笔收款已存入银行；请先在银行页面作废那笔存款，再作废收款', 'This receipt is part of a bank deposit; void that deposit on the bank page first'],
   entry_reconciled: ['该分录已在完成的对账中勾对；需先撤销那次对账，才能作废或冲销', 'This entry is reconciled on a completed statement; reopen that reconciliation before voiding or reversing it'],
 };
 
@@ -397,7 +411,7 @@ const ALLOC_ERRORS: Record<string, [string, string]> = {
   empty: ['请至少填写一笔核销金额', 'Enter at least one amount to allocate'],
 };
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, {
     credentials: 'same-origin',
     ...init,
@@ -647,154 +661,6 @@ export async function accountDetail(companyID: string, code: string): Promise<Ac
   return request(`/c/${companyID}/reporting/accounts/${encodeURIComponent(code)}/detail`);
 }
 
-// ── AR / AP ──────────────────────────────────────────────────────────────────
-
-export interface ARLine {
-  account_code: string;
-  description: string;
-  qty: string;
-  unit_price: string;
-}
-
-export interface APLine {
-  account_code: string;
-  description: string;
-  qty: string;
-  unit_price: string;
-}
-
-export interface ARInvoiceResult {
-  ID: string;
-  InvoiceNo: string;
-  Total: string;
-  Status: string;
-  GLEntryID: string;
-}
-
-export interface APBillResult {
-  ID: string;
-  BillNo: string;
-  Total: string;
-  Status: string;
-  GLEntryID: string;
-}
-
-export interface ARReceiptResult {
-  ID: string;
-  PaymentNo: string;
-  Amount: string;
-  /** How much was applied to invoices. */
-  Allocated: string;
-  Status: string;
-  GLEntryID: string;
-}
-
-export interface APPaymentResult {
-  ID: string;
-  PaymentNo: string;
-  Amount: string;
-  /** How much was applied to bills. */
-  Allocated: string;
-  Status: string;
-  GLEntryID: string;
-}
-
-/** POST /api/c/{companyID}/ar/invoices */
-export async function postARInvoice(
-  companyID: string,
-  body: {
-    invoice_no: string;
-    /** The customer (a parties row of kind customer/both). Optional. */
-    contact_id?: string;
-    currency: string;
-    issue_date: string;
-    due_date?: string;
-    idempotency_key: string;
-    lines: ARLine[];
-  },
-): Promise<ARInvoiceResult> {
-  return request(`/c/${companyID}/ar/invoices`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
-/** POST /api/c/{companyID}/ar/receipts */
-export async function postARReceipt(
-  companyID: string,
-  body: {
-    payment_no: string;
-    /** The customer this receipt is from. Optional. */
-    contact_id?: string;
-    currency: string;
-    payment_date: string;
-    amount: string;
-    /** Apply to this invoice, up to its open balance. */
-    invoice_id?: string;
-    /** Account debited: a bank / cash account; omitted = undeposited funds (or the AR setting). */
-    account_code?: string;
-    /** Apply to invoices with explicit amounts (overrides invoice_id). */
-    allocations?: AllocationInput[];
-    idempotency_key: string;
-  },
-): Promise<ARReceiptResult> {
-  return request(`/c/${companyID}/ar/receipts`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
-/** POST /api/c/{companyID}/ap/bills */
-export async function postAPBill(
-  companyID: string,
-  body: {
-    bill_no: string;
-    /** The vendor (a parties row of kind vendor/both). Optional. */
-    vendor_id?: string;
-    currency: string;
-    bill_date: string;
-    due_date?: string;
-    idempotency_key: string;
-    lines: APLine[];
-    /** The vendor invoice's tax amount per code, where it differs by cents. */
-    tax_overrides?: { code: string; amount: string }[];
-  },
-): Promise<APBillResult> {
-  return request(`/c/${companyID}/ap/bills`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
-/** POST /api/c/{companyID}/ap/payments */
-export async function postAPPayment(
-  companyID: string,
-  body: {
-    payment_no: string;
-    /** The vendor this payment is to. Optional. */
-    vendor_id?: string;
-    currency: string;
-    payment_date: string;
-    amount: string;
-    /** Apply to this bill, up to its open balance. */
-    bill_id?: string;
-    /** Account credited: a bank / cash account; omitted = the default cash account. */
-    account_code?: string;
-    /** Apply to bills with explicit amounts (overrides bill_id). */
-    allocations?: AllocationInput[];
-    idempotency_key: string;
-  },
-): Promise<APPaymentResult> {
-  return request(`/c/${companyID}/ap/payments`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
 // ── Allocation (核销) ─────────────────────────────────────────────────────────
 
 export type SettleModule = 'ar' | 'ap';
@@ -805,7 +671,7 @@ export interface AllocationInput {
 
 /** GET /api/c/{id}/{ar|ap}/allocations?payment_id=… or ?doc_id=… */
 export async function listAllocations(
-  companyID: string, mod: SettleModule, by: { payment_id?: string; doc_id?: string },
+  companyID: string, mod: SettleModule, by: { payment_id?: string; credit_id?: string; doc_id?: string },
 ): Promise<Allocation[]> {
   const q = new URLSearchParams(by as Record<string, string>).toString();
   return (await request<Allocation[]>(`/c/${companyID}/${mod}/allocations?${q}`)) ?? [];
@@ -814,8 +680,10 @@ export async function listAllocations(
 /** POST /api/c/{id}/ar/receipts/{pid}/allocations (ap: /payments/…). All or nothing. */
 export async function allocate(
   companyID: string, mod: SettleModule, paymentID: string, allocations: AllocationInput[],
+  /** The allocating document is a credit note, not a receipt or payment. */
+  credit = false,
 ): Promise<Allocation[]> {
-  const coll = mod === 'ar' ? 'receipts' : 'payments';
+  const coll = credit ? 'credits' : mod === 'ar' ? 'receipts' : 'payments';
   return (await request<Allocation[]>(`/c/${companyID}/${mod}/${coll}/${paymentID}/allocations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1351,7 +1219,7 @@ export async function postBankTransaction(
 
 // ── Bank reconciliation (银行对账) ─────────────────────────────────────────────
 
-const json = (method: string, body?: unknown): RequestInit => ({
+export const json = (method: string, body?: unknown): RequestInit => ({
   method,
   headers: { 'Content-Type': 'application/json' },
   body: body === undefined ? undefined : JSON.stringify(body),

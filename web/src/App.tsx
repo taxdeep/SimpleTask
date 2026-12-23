@@ -12,8 +12,10 @@ import DashboardPage from './pages/DashboardPage';
 import JournalPage from './pages/JournalPage';
 import JournalEntryPage from './pages/JournalEntryPage';
 import JournalDetailPage from './pages/JournalDetailPage';
-import ArPage from './pages/ArPage';
-import ApPage from './pages/ApPage';
+import DocListPage from './pages/DocListPage';
+import DocFormPage from './pages/DocFormPage';
+import DocPaymentPage from './pages/DocPaymentPage';
+import DocDetailPage from './pages/DocDetailPage';
 import AdminPage from './pages/AdminPage';
 import PartiesPage from './pages/PartiesPage';
 import BankPage from './pages/BankPage';
@@ -118,7 +120,111 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         path="/c/:companyID/ar"
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
-            <ArPage userId={userId} />
+            <DocListPage key="ar" mod="ar" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ar/invoices/new"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocFormPage key="ar-docs" mod="ar" kind="docs" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ar/credits/new"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocFormPage key="ar-credits" mod="ar" kind="credits" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ar/receipts/new"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocPaymentPage key="ar" mod="ar" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ar/invoices/:docID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocDetailPage key="ar-docs" mod="ar" kind="docs" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ar/receipts/:docID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocDetailPage key="ar-payments" mod="ar" kind="payments" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ar/credits/:docID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocDetailPage key="ar-credits" mod="ar" kind="credits" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ap"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocListPage key="ap" mod="ap" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ap/bills/new"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocFormPage key="ap-docs" mod="ap" kind="docs" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ap/credits/new"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocFormPage key="ap-credits" mod="ap" kind="credits" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ap/payments/new"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocPaymentPage key="ap" mod="ap" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ap/bills/:docID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocDetailPage key="ap-docs" mod="ap" kind="docs" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ap/payments/:docID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocDetailPage key="ap-payments" mod="ap" kind="payments" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ap/credits/:docID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <DocDetailPage key="ap-credits" mod="ap" kind="credits" />
           </CompanyRoute>
         }
       />
@@ -143,14 +249,6 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
             <JournalDetailPage />
-          </CompanyRoute>
-        }
-      />
-      <Route
-        path="/c/:companyID/ap"
-        element={
-          <CompanyRoute isSysadmin={isSysadmin}>
-            <ApPage userId={userId} />
           </CompanyRoute>
         }
       />

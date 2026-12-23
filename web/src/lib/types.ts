@@ -207,6 +207,8 @@ export interface ReceiptListItem {
 export interface BillListItem {
   id: string;
   bill_no: string;
+  /** The vendor's own invoice number. */
+  vendor_ref?: string;
   vendor_id: string;
   /** Vendor name resolved from parties ("" when none was set). */
   vendor_name: string;
@@ -263,6 +265,8 @@ export interface Party {
   currency: string;
   is_active: boolean;
   notes: string;
+  /** Days until an invoice is due; null when not set. */
+  payment_terms_days?: number | null;
   /** Tax code new document lines start with ("" = none). */
   default_tax_code?: string;
 }

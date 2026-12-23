@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { allocate, listAllocations, unallocate, type SettleModule } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
@@ -47,9 +48,14 @@ export default function AllocationPanel(props: {
   autoFill?: boolean;
   /** Called after any change, so the parent reloads its lists. */
   onChanged: () => void;
-  onClose: () => void;
+  /** Omit when the panel is a fixed part of the page. */
+  onClose?: () => void;
+  /** The allocating document is a credit note. */
+  credit?: boolean;
+  /** The page of an allocated document. */
+  docPath?: (id: string) => string;
 }) {
-  const { companyID, mod, payment, docs, preferDocId, onChanged, onClose } = props;
+  const { companyID, mod, payment, docs, preferDocId, onChanged, onClose, credit, docPath } = props;
   const { t } = useLang();
   const [existing, setExisting] = useState<Allocation[]>([]);
   const [amounts, setAmounts] = useState<Record<string, string>>({});
@@ -62,7 +68,7 @@ export default function AllocationPanel(props: {
 
   async function reload() {
     try {
-      setExisting(await listAllocations(companyID, mod, { payment_id: payment.id }));
+      setExisting(await listAllocations(companyID, mod, credit ? { credit_id: payment.id } : { payment_id: payment.id }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -126,7 +132,7 @@ export default function AllocationPanel(props: {
       const items = candidates
         .filter((d) => toUnits(amounts[d.id]) > 0n)
         .map((d) => ({ doc_id: d.id, amount: plainUnits(toUnits(amounts[d.id]), 4) }));
-      setExisting(await allocate(companyID, mod, payment.id, items));
+      setExisting(await allocate(companyID, mod, payment.id, items, credit));
       setAmounts({});
       setOk(`${t('alloc.done')} ${fmtUnits(entered)} ${payment.currency}`);
       onChanged();
@@ -158,7 +164,7 @@ export default function AllocationPanel(props: {
           {t('alloc.title')} · {payment.no}
           <span className="muted"> · {payment.partyName || '—'} · {fmtUnits(toUnits(payment.amount))} {payment.currency}</span>
         </h3>
-        <button className="ghost" onClick={onClose}>{t('alloc.close')}</button>
+        {onClose && <button className="ghost" onClick={onClose}>{t('alloc.close')}</button>}
       </header>
 
       <div className="alloc-summary">
@@ -175,7 +181,7 @@ export default function AllocationPanel(props: {
           {existing.length === 0 && <tr><td colSpan={4} className="muted">{t('alloc.none')}</td></tr>}
           {existing.map((a) => (
             <tr key={a.id}>
-              <td>{a.doc_no}</td>
+              <td>{docPath ? <Link to={docPath(a.doc_id)}>{a.doc_no}</Link> : a.doc_no}</td>
               <td>{a.doc_date}</td>
               <td className="num">{fmtUnits(toUnits(a.amount))}</td>
               <td className="num"><button className="link" disabled={busy} onClick={() => remove(a)}>{t('alloc.remove')}</button></td>
@@ -197,7 +203,7 @@ export default function AllocationPanel(props: {
           {candidates.length === 0 && <tr><td colSpan={6} className="muted">{t('alloc.noOpen')}</td></tr>}
           {candidates.map((d) => (
             <tr key={d.id} className={d.id === preferDocId ? 'alloc-prefer' : ''}>
-              <td>{d.no}</td>
+              <td>{docPath ? <Link to={docPath(d.id)}>{d.no}</Link> : d.no}</td>
               <td>{d.partyName || '—'}</td>
               <td>{d.date}</td>
               <td>{d.due || '—'}</td>

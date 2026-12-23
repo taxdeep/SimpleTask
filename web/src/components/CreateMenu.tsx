@@ -90,13 +90,15 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
 
   const columns: Column[] = [
     { key: 'create.group.sales', items: [
-      { key: 'create.invoice', to: `${base}/ar?new=invoice` },
-      { key: 'create.receipt', to: `${base}/ar?new=receipt` },
+      { key: 'create.invoice', to: `${base}/ar/invoices/new?new=invoice` },
+      { key: 'create.receipt', to: `${base}/ar/receipts/new?new=receipt` },
+      { key: 'create.credit', to: `${base}/ar/credits/new?new=credit` },
       { key: 'create.customer', to: `${base}/customers?new=party` },
     ] },
     { key: 'create.group.purchases', items: [
-      { key: 'create.bill', to: `${base}/ap?new=bill` },
-      { key: 'create.payment', to: `${base}/ap?new=payment` },
+      { key: 'create.bill', to: `${base}/ap/bills/new?new=bill` },
+      { key: 'create.payment', to: `${base}/ap/payments/new?new=payment` },
+      { key: 'create.vcredit', to: `${base}/ap/credits/new?new=credit` },
       { key: 'create.vendor', to: `${base}/vendors?new=party` },
     ] },
     { key: 'create.group.bank', items: banks ? banking : [] },

@@ -5,6 +5,7 @@ import { rank } from '../lib/search';
 import { useLang } from '../lib/i18n';
 import Highlight from '../components/Highlight';
 import { usePopover } from './popover';
+import { NO_AUTOFILL } from '../lib/noAutofill';
 
 /** One choice in a Combobox (component spec 02 C-COMBOBOX). */
 export interface ComboOption {
@@ -264,6 +265,7 @@ export function Combobox({
           aria-invalid={invalid || undefined}
           autoComplete="off"
           spellCheck={false}
+          {...NO_AUTOFILL}
           disabled={disabled}
           readOnly={readOnly}
           placeholder={placeholder}

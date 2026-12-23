@@ -2,6 +2,7 @@ import { KeyboardEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useS
 import { createPortal } from 'react-dom';
 import { rank } from '../lib/search';
 import Highlight from './Highlight';
+import { NO_AUTOFILL } from '../lib/noAutofill';
 
 /** One choice in a Combobox. */
 export interface ComboOption {
@@ -210,6 +211,7 @@ export default function Combobox({
         aria-activedescendant={activeId}
         autoComplete="off"
         spellCheck={false}
+        {...NO_AUTOFILL}
         disabled={disabled}
         placeholder={placeholder}
         title={focused ? undefined : display}

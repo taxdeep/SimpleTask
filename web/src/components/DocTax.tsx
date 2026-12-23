@@ -29,7 +29,7 @@ export function lineAmount(qty: string, price: string): string {
  * invoice's figure; the server puts the difference on that code.
  */
 export default function DocTax({
-  companyID, date, currency, lines, overrides, onOverrides, onTotal,
+  companyID, date, currency, lines, overrides, onOverrides, onTotal, full,
 }: {
   companyID: string;
   date: string;
@@ -39,6 +39,8 @@ export default function DocTax({
   onOverrides?: (o: TaxOverrides) => void;
   /** The document total including tax (overrides applied), for the caller. */
   onTotal?: (total: string) => void;
+  /** Always show the block, with the subtotal and the total. */
+  full?: boolean;
 }) {
   const { t } = useLang();
   const [calc, setCalc] = useState<TaxCalc | null>(null);
@@ -78,16 +80,18 @@ export default function DocTax({
   }
 
   // Nothing taxed: the grid footer already shows the subtotal.
-  if (taxes.length === 0 && !error) return null;
+  if (taxes.length === 0 && !error && !full) return null;
   return (
     <div className="doc-tax">
+      {full && <div className="doc-tax-row"><span className="lbl">{t('doc.subtotal')}</span><span className="amt">{fmtUnits(subtotal)}</span></div>}
       {taxes.map((x) => {
-        const overridden = overrides?.[x.code] !== undefined;
+        const overridden = overrides?.[x.code] !== undefined && taxOf(x.code, x.amount) !== toUnits(x.amount);
         return (
           <div className="doc-tax-row" key={x.code}>
             <span className="lbl">
               {x.code}
-              {toUnits(x.recoverable) !== 0n && <span className="muted small"> · {t('doc.recoverable')} {fmtUnits(toUnits(x.recoverable))}</span>}
+              {/* Only a purchase recovers tax, and only a purchase can correct it. */}
+              {onOverrides && toUnits(x.recoverable) !== 0n && <span className="muted small"> · {t('doc.recoverable')} {fmtUnits(toUnits(x.recoverable) === toUnits(x.amount) ? taxOf(x.code, x.amount) : toUnits(x.recoverable))}</span>}
             </span>
             {onOverrides ? (
               <span className="amt">
@@ -109,9 +113,10 @@ export default function DocTax({
         );
       })}
       {error && <div className="error small">{error}</div>}
-      {taxes.length > 1 && (
+      {taxes.length > 1 && !full && (
         <div className="doc-tax-row total"><span className="lbl">{t('doc.taxTotal')}</span><b className="amt">{fmtUnits(taxTotal)} {currency}</b></div>
       )}
+      {full && <div className="doc-tax-row total"><span className="lbl">{t('doc.total')}</span><b className="amt">{fmtUnits(total)} {currency}</b></div>}
       {onOverrides && taxes.length > 0 && <div className="muted small">{t('doc.taxAdjustHint')}</div>}
     </div>
   );

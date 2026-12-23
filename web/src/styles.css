@@ -815,7 +815,8 @@ table.stmt.aging tr.aging-doc td:first-child { padding-left: 32px; }
 .journal-filters .journal-account { min-width: 220px; }
 table.journal.stale { opacity: 0.6; }
 .je-page { max-width: 1300px; }
-.je-grid { overflow-x: auto; }
+/* The padding keeps the fill handle of the last row from adding a scrollbar. */
+.je-grid { overflow-x: auto; padding-bottom: 4px; }
 .je-grid table.lines.grid { width: 100%; min-width: 960px; }
 .je-date { width: 140px; }
 .entry-head .fld .ui-datepicker-anchor svg { width: 15px; height: 15px; }
@@ -1084,3 +1085,49 @@ input.w-180, select.w-180 { width: 190px; }
 .cmp-panel small { display: block; font-size: 12px; color: var(--muted); }
 .cmp-check { flex: none; width: 16px; color: var(--accent); }
 .cmp-panel .cmp-clear { margin-top: 6px; padding-left: 34px; border-top: 1px solid var(--border); color: var(--accent); }
+
+/* ── Accounts receivable (v0.26): list, forms, document ─────────────────── */
+.ar-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.ar-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 16px; text-align: left; cursor: pointer; color: var(--text); font: inherit; }
+.ar-stat:hover, .ar-stat.on { border-color: var(--accent); }
+.ar-stat.on { box-shadow: inset 0 0 0 1px var(--accent); }
+.ar-stat-label { font-size: 13px; color: var(--muted); }
+.ar-stat-amount { display: flex; flex-wrap: wrap; gap: 0 16px; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ar-stat.late .ar-stat-amount, .ar-late { color: #b42318; }
+.ar-list { overflow-x: auto; }
+.ar-sort { display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.ar-sort:hover { color: var(--accent); }
+.ar-head { gap: 12px; align-items: flex-start; }
+/* Inside the shell a page is as tall as its content, not the window plus the toolbar. */
+.shell-content > .page { min-height: 0; }
+.ar-form .ar-f { width: 150px; }
+.ar-form .ar-cur { width: 100px; }
+.ar-form .ar-ref { width: 260px; }
+.ar-form .ar-head .fld input { width: 100%; }
+.ar-note { padding: 8px 12px; }
+.ar-under { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-top: 10px; }
+.ar-under > div:first-child { display: flex; align-items: center; gap: 12px; }
+.ar-under .doc-tax { margin: 0; flex: none; }
+.ar-actions { position: sticky; bottom: 0; z-index: 5; }
+.ar-open-head { margin: 16px 0 6px; }
+.ar-open-tools { display: flex; gap: 8px; }
+.ar-check { width: 32px; text-align: center; }
+.ar-check input { width: auto; height: auto; }
+.ar-form input.invalid { border-color: #d1242f; background: #fff1f0; }
+.ar-figures { display: flex; gap: 40px; margin: 0 0 14px; padding: 10px 14px; background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; }
+.ar-figures dt { font-size: 12px; color: var(--muted); }
+.ar-figures dd { margin: 2px 0 0; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ar-figures small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.ar-memo { margin: 12px 0 0; }
+.ar-doc a { color: var(--accent); text-decoration: none; }
+.ar-doc a:hover { text-decoration: underline; }
+.ar-doc a.btn-primary-link { color: #fff; }
+.ar-doc .page-head a.act, .ar-doc .page-head a.back-link { color: var(--text); }
+.ar-doc > .card { margin-bottom: 14px; }
+.ar-block h3 { margin: 0 0 8px; }
+.ar-entry + .ar-entry { margin-top: 14px; }
+.ar-entry p { margin: 0 0 4px; }
+@media (max-width: 700px) {
+  .ar-stats { grid-template-columns: 1fr; }
+  .ar-under { flex-direction: column; }
+}

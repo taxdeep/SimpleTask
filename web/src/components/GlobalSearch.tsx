@@ -221,7 +221,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
           group: 'invoices', id: i.id,
           title: i.invoice_no,
           subtitle: [i.contact_name, i.issue_date, `${fmtUnits(toUnits(i.total))} ${i.currency}`, i.status].filter(Boolean).join(' · '),
-          to: `/c/${cid}/ar?q=${encodeURIComponent(i.invoice_no)}`,
+          to: `/c/${cid}/ar/invoices/${i.id}`,
           fields: [i.invoice_no, i.contact_name, i.issue_date, i.total, i.status],
         });
       }
@@ -229,9 +229,9 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
         out.push({
           group: 'bills', id: b.id,
           title: b.bill_no,
-          subtitle: [b.vendor_name, b.bill_date, `${fmtUnits(toUnits(b.total))} ${b.currency}`, b.status].filter(Boolean).join(' · '),
-          to: `/c/${cid}/ap?q=${encodeURIComponent(b.bill_no)}`,
-          fields: [b.bill_no, b.vendor_name, b.bill_date, b.total, b.status],
+          subtitle: [b.vendor_name, b.vendor_ref, b.bill_date, `${fmtUnits(toUnits(b.total))} ${b.currency}`, b.status].filter(Boolean).join(' · '),
+          to: `/c/${cid}/ap/bills/${b.id}`,
+          fields: [b.bill_no, b.vendor_ref, b.vendor_name, b.bill_date, b.total, b.status],
         });
       }
       for (const r of data.receipts) {
@@ -239,7 +239,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
           group: 'receipts', id: r.id,
           title: r.payment_no,
           subtitle: [r.contact_name, r.payment_date, `${fmtUnits(toUnits(r.amount))} ${r.currency}`].filter(Boolean).join(' · '),
-          to: `/c/${cid}/ar?q=${encodeURIComponent(r.payment_no)}`,
+          to: `/c/${cid}/ar/receipts/${r.id}`,
           fields: [r.payment_no, r.contact_name, r.payment_date, r.amount],
         });
       }
@@ -248,7 +248,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
           group: 'payments', id: p.id,
           title: p.payment_no,
           subtitle: [p.vendor_name, p.payment_date, `${fmtUnits(toUnits(p.amount))} ${p.currency}`].filter(Boolean).join(' · '),
-          to: `/c/${cid}/ap?q=${encodeURIComponent(p.payment_no)}`,
+          to: `/c/${cid}/ap/payments/${p.id}`,
           fields: [p.payment_no, p.vendor_name, p.payment_date, p.amount],
         });
       }

@@ -167,13 +167,21 @@ func TestTransfer(t *testing.T) {
 func TestDeposit(t *testing.T) {
 	f := newRecFixture(t)
 	ctx := context.Background()
+	if err := bank.Module().Register(nil); err != nil { // the reversal guard
+		t.Fatal(err)
+	}
 	acc := f.account("Chequing", "CAD", "0")
+	var receipts []string
 	for i, amt := range []string{"120", "80.50"} {
 		f.must(f.tx(func(tx platform.Tx) error {
-			_, err := f.ar.RecordReceipt(ctx, tx, ar.PaymentInput{PaymentNo: "R-" + amt, Currency: "CAD",
+			p, err := f.ar.RecordReceipt(ctx, tx, ar.PaymentInput{PaymentNo: "R-" + amt, Currency: "CAD",
 				PaymentDate: platform.Date("2026-04-0" + string(rune('1'+i))), Amount: rm(amt), IdemKey: "r" + amt})
+			receipts = append(receipts, p.ID)
 			return err
 		}))
+	}
+	voidReceipt := func(id string) error {
+		return f.tx(func(tx platform.Tx) error { return f.ar.VoidReceipt(ctx, tx, id, "test") })
 	}
 	wantMoney(t, "undeposited funds 1050", f.baseBal("1050"), "200.50")
 	wantMoney(t, "cash 1000 untouched", f.baseBal("1000"), "0")
@@ -217,6 +225,7 @@ func TestDeposit(t *testing.T) {
 	}
 	_, err = deposit(acc, "d2", items[0].LineID)
 	wantBankCode(t, "deposit twice", err, "bank.deposit_item_unavailable")
+	wantBankCode(t, "void a deposited receipt", voidReceipt(receipts[0]), "bank.receipt_deposited")
 
 	f.usdRate("2026-04-04", "1.35")
 	usd := f.account("US Dollar", "USD", "0")
@@ -233,6 +242,9 @@ func TestDeposit(t *testing.T) {
 		t.Fatalf("redeposit after void: %v", err)
 	}
 	wantMoney(t, "bank after redeposit", f.balance(acc), "80.50")
+	// Its deposit voided, the other receipt may be voided.
+	f.must(voidReceipt(receipts[0]))
+	wantMoney(t, "1050 after voiding the receipt", f.baseBal("1050"), "0")
 }
 
 // TestChartRenameShows: a bank account renamed in the chart of accounts

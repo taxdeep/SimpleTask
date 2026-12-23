@@ -95,8 +95,8 @@ export default function DashboardPage() {
         <h1 className="dash-greeting">{t('dash.greeting')}{t(greet)}</h1>
 
         <div className="dash-actions">
-          <Link to={`${base}/ar`} className="pill">{t('dash.actions.invoice')} +</Link>
-          <Link to={`${base}/ap`} className="pill">{t('dash.actions.bill')} +</Link>
+          <Link to={`${base}/ar/invoices/new?new=invoice`} className="pill">{t('dash.actions.invoice')} +</Link>
+          <Link to={`${base}/ap/bills/new?new=bill`} className="pill">{t('dash.actions.bill')} +</Link>
           <Link to={`${base}/entries/new`} className="pill">{t('dash.actions.entry')} +</Link>
         </div>
 

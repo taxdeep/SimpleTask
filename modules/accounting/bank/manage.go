@@ -32,12 +32,31 @@ func refuse(code, format string, args ...any) error {
 // in the books would leave them silently apart from the bank. Undo the
 // reconciliation first. A tick in a reconciliation still in progress does
 // not block: that statement is not settled yet.
+//
+// It also refuses an entry whose receipt was moved from undeposited funds to
+// the bank by a deposit that still stands: reversing the receipt alone would
+// leave undeposited funds short. Void the deposit first.
 func reconciledGuard(ctx context.Context, tx platform.Tx, entryID string) error {
 	if ok, err := glapi.TableExists(ctx, tx, "bank.cleared_lines"); err != nil || !ok {
 		return err
 	}
-	var date, name string
+	var deposited string
 	err := tx.QueryRowContext(ctx, `
+		SELECT t.tx_date::text
+		FROM bank.deposit_items d
+		JOIN gl.journal_lines l ON l.id = d.journal_line_id
+		JOIN bank.transactions t ON t.id = d.transaction_id
+		WHERE l.entry_id = $1::uuid AND NOT d.released
+		LIMIT 1`, entryID).Scan(&deposited)
+	if err == nil {
+		return refuse("receipt_deposited",
+			"this receipt is part of the bank deposit of %s; void that deposit first", deposited)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("bank: deposited check: %w", err)
+	}
+	var date, name string
+	err = tx.QueryRowContext(ctx, `
 		SELECT r.statement_date::text,
 		       COALESCE((SELECT g.name FROM gl.accounts g WHERE g.id = ba.gl_account_id), ba.name)
 		FROM bank.cleared_lines c

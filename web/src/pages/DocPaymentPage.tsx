@@ -1,0 +1,336 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
+import { listParties } from '../lib/api';
+import { COLL, CREATE, nextNumber, openDocs, postPayment, useDocText, type DocRow, type Mod } from '../lib/docs';
+import { cashAccounts, payFromAccounts, roleAccount, useChartAccounts } from '../lib/accounts';
+import { useCompanyCurrencies } from '../lib/currencies';
+import { todayStr } from '../lib/fiscalYear';
+import { useLang, type TKey } from '../lib/i18n';
+import { useLeaveGuard } from '../lib/leaveGuard';
+import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { NO_AUTOFILL } from '../lib/noAutofill';
+import { usePageTitle } from '../lib/pageTitle';
+import { partyOptions } from '../lib/partyLabel';
+import type { Party } from '../lib/types';
+import { useCompany } from '../lib/useCompany';
+import { Combobox, DatePicker, Select, toast } from '../ui';
+
+const METHODS = ['', 'cash', 'cheque', 'transfer', 'card', 'other'] as const;
+
+/** Receive or make a payment and apply it to invoices or bills (?doc=<id> starts with one ticked). */
+export default function DocPaymentPage({ mod }: { mod: Mod }) {
+  const { companyID = '' } = useParams();
+  const [params] = useSearchParams();
+  const m = useDocText(mod);
+  const { company } = useCompany(companyID);
+  const [round, setRound] = useState(0);
+  const invoice = params.get('doc') ?? '';
+  usePageTitle(m('new.payments'), company?.Name);
+  return (
+    <div className="page">
+      <main className="content je-page ar-form">
+        <header className="page-head">
+          <Link className="ghost back-link" to={`/c/${companyID}/${mod}`}><ArrowLeft size={14} /> {m('back')}</Link>
+          <h1>{m('new.payments')}</h1>
+        </header>
+        <Form key={`${invoice}|${round}`} mod={mod} companyID={companyID} invoice={round === 0 ? invoice : ''} onAnother={() => setRound((n) => n + 1)} />
+      </main>
+    </div>
+  );
+}
+
+function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: string; invoice: string; onAnother: () => void }) {
+  const { t } = useLang();
+  const m = useDocText(mod);
+  const navigate = useNavigate();
+  const chart = useChartAccounts(companyID);
+  const cur = useCompanyCurrencies(companyID);
+  const [customers, setCustomers] = useState<Party[]>([]);
+  const [open, setOpen] = useState<DocRow[] | null>(null);
+  const [suggested, setSuggested] = useState('');
+
+  const [contact, setContact] = useState('');
+  const [no, setNo] = useState('');
+  const [date, setDate] = useState(todayStr);
+  const [currencyPick, setCurrency] = useState('');
+  const [accountPick, setAccount] = useState('');
+  const [method, setMethod] = useState('');
+  const [reference, setReference] = useState('');
+  const [memo, setMemo] = useState('');
+  /** null: the sum of what is applied below. */
+  const [typed, setTyped] = useState<string | null>(null);
+  const [applied, setApplied] = useState<Record<string, string>>({});
+  const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const idemKey = useRef(`web:${mod}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`);
+  const release = useLeaveGuard(touched && !busy);
+
+  useEffect(() => {
+    let live = true;
+    const fail = (e: unknown) => live && setError(e instanceof Error ? e.message : t('common.loadFailed'));
+    listParties(companyID, mod === 'ar' ? 'customer' : 'vendor').then((x) => live && setCustomers(x ?? [])).catch(fail);
+    nextNumber(companyID, mod, 'payments').then((n) => live && setSuggested(n)).catch(() => {});
+    openDocs(companyID, mod).then((list) => {
+      if (!live) return;
+      setOpen(list);
+      const first = list.find((i) => i.id === invoice);
+      if (!first) return;
+      setContact(first.party_id);
+      setCurrency(first.currency);
+      setApplied({ [first.id]: plainUnits(toUnits(first.left)) });
+    }).catch(fail);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyID, invoice]);
+
+  const customer = customers.find((p) => p.id === contact);
+  const mine = useMemo(() => (open ?? []).filter((i) => !contact || i.party_id === contact), [open, contact]);
+  // Without a choice: the currency the customer owes in, else the customer's own.
+  const currency = currencyPick
+    || (contact && mine.length > 0 && !mine.some((i) => i.currency === cur.base) ? mine[0].currency : '')
+    || (contact && mine.length === 0 && customer && cur.codes.includes(customer.currency) ? customer.currency : '')
+    || cur.base;
+  const docs = useMemo(() => mine.filter((i) => i.currency === currency)
+    .sort((a, b) => (a.due_date || a.date).localeCompare(b.due_date || b.date) || a.no.localeCompare(b.no)), [mine, currency]);
+  const sum = docs.reduce((s, d) => s + toUnits(applied[d.id]), 0n);
+  const amount = typed === null ? sum : toUnits(typed);
+  const left = amount - sum;
+  const accounts = (mod === 'ar' ? cashAccounts : payFromAccounts)(chart.accounts, currency, cur.base);
+  const usual = roleAccount(chart.accounts, mod === 'ar' ? 'undeposited_funds' : 'default_cash');
+  const account = accounts.some((a) => a.code === accountPick) ? accountPick : usual;
+  const customerOpts = useMemo(() => partyOptions(customers, t('party.bothMark')), [customers, t]);
+
+  function pickCustomer(id: string) {
+    setTouched(true);
+    setContact(id);
+    setCurrency('');
+    setApplied({});
+  }
+
+  /** Tick an invoice: pay it in full, or with what is left of a typed amount. */
+  function toggle(d: DocRow, on: boolean) {
+    setTouched(true);
+    if (on && !contact && d.party_id) {
+      setContact(d.party_id);
+      setCurrency(d.currency);
+    }
+    setApplied((prev) => {
+      const next = { ...prev };
+      if (!on) {
+        delete next[d.id];
+        return next;
+      }
+      const bal = toUnits(d.left);
+      const amt = typed === null || left <= 0n || left > bal ? bal : left;
+      next[d.id] = plainUnits(amt);
+      return next;
+    });
+  }
+
+  /** Spread the typed amount over the invoices, oldest due first; else pay them all. */
+  function fill() {
+    setTouched(true);
+    let rest = typed === null ? null : toUnits(typed);
+    const next: Record<string, string> = {};
+    for (const d of docs) {
+      const bal = toUnits(d.left);
+      const amt = rest === null || bal < rest ? bal : rest;
+      if (amt <= 0n) break;
+      next[d.id] = plainUnits(amt);
+      if (rest !== null) rest -= amt;
+    }
+    setApplied(next);
+  }
+
+  function problem(): string {
+    if (!date) return m('err.date');
+    if (amount <= 0n || (typed !== null && !/^\s*\d*[\d,]*\.?\d*\s*$/.test(typed))) return m('err.amount');
+    const over = docs.find((d) => toUnits(applied[d.id]) > toUnits(d.left) || toUnits(applied[d.id]) < 0n);
+    if (over) return m('overOpen').replace('{no}', over.no);
+    if (left < 0n) return m('overApplied').replace('{x}', fmtUnits(-left));
+    return '';
+  }
+
+  async function post(another: boolean) {
+    if (busy) return;
+    const p = problem();
+    setError(p);
+    if (p) return;
+    setBusy(true);
+    try {
+      const allocations = docs.filter((d) => toUnits(applied[d.id]) > 0n)
+        .map((d) => ({ doc_id: d.id, amount: plainUnits(toUnits(applied[d.id]), 4) }));
+      const res = await postPayment(companyID, mod, {
+        no: no.trim(),
+        party_id: contact,
+        currency,
+        date,
+        amount: plainUnits(amount, 4),
+        allocations,
+        account_code: account,
+        method,
+        reference: reference.trim(),
+        memo: memo.trim(),
+        idempotency_key: idemKey.current,
+      });
+      release();
+      toast.success(m('posted.payments').replace('{no}', res.no).replace('{amt}', `${fmtUnits(toUnits(res.total))} ${currency}`));
+      if (another) onAnother();
+      else navigate(`/c/${companyID}/${mod}/${COLL[mod].payments}/${res.id}`, { replace: true });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('common.postFailed'));
+      setBusy(false);
+    }
+  }
+
+  const postRef = useRef(post);
+  postRef.current = post;
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    (document.activeElement as HTMLElement | null)?.blur();
+    const another = e.shiftKey;
+    setTimeout(() => postRef.current(another), 0);
+  }
+  const text = (set: (v: string) => void) => (e: { target: { value: string } }) => {
+    set(e.target.value);
+    setTouched(true);
+  };
+  const all = docs.length > 0 && docs.every((d) => toUnits(applied[d.id]) > 0n);
+
+  return (
+    <section className="card entry-card" data-create={CREATE[mod].payments} onKeyDownCapture={onKey} onInput={() => setError('')}>
+      <div className="entry-head ar-head">
+        <div className="fld grow">
+          <span>{t(mod === 'ar' ? 'party.customer' : 'party.vendor')}</span>
+          <Combobox value={contact} onChange={pickCustomer} options={customerOpts} emptyLabel={m('noParty')}
+            placeholder={t('search.typeParty')} ariaLabel={t(mod === 'ar' ? 'party.customer' : 'party.vendor')} />
+        </div>
+        <div className="fld ar-f">
+          <span>{m('no.payments')}</span>
+          <input value={no} onChange={text(setNo)} placeholder={suggested || m('autoNo')} aria-label={m('no.payments')} autoComplete="off" {...NO_AUTOFILL} />
+        </div>
+        <div className="fld ar-f">
+          <span>{m('payDate')}</span>
+          <DatePicker value={date} onChange={setDate} ariaLabel={m('payDate')} />
+        </div>
+        <div className="fld ar-f">
+          <span>{m('amountPaid')}</span>
+          <input className="num" inputMode="decimal" placeholder="0.00" aria-label={m('amountPaid')} autoComplete="off"
+            value={typed ?? (sum > 0n ? plainUnits(sum) : '')}
+            onChange={(e) => { setTouched(true); setTyped(e.target.value === '' ? null : e.target.value); }} />
+        </div>
+        <div className="fld ar-cur">
+          <span>{t('ledger.currency')}</span>
+          <Select value={currency} onChange={(v) => { setCurrency(v); setApplied({}); }} ariaLabel={t('ledger.currency')} disabled={cur.codes.length <= 1}
+            options={(cur.codes.includes(currency) ? cur.codes : [currency, ...cur.codes]).map((c) => ({ value: c, label: c }))} />
+        </div>
+      </div>
+      <div className="entry-head ar-head">
+        <div className="fld ar-ref">
+          <span>{m('cashAcct')}</span>
+          <Select value={account} onChange={setAccount} ariaLabel={m('cashAcct')}
+            options={accounts.map((a) => ({ value: a.code, label: `${a.code} · ${a.name}${a.currency !== cur.base ? ` (${a.currency})` : ''}` }))} />
+        </div>
+        <div className="fld ar-f">
+          <span>{m('method')}</span>
+          <Select value={method} onChange={setMethod} ariaLabel={m('method')}
+            options={METHODS.map((m) => ({ value: m, label: t(`ar.method.${m || 'none'}` as TKey) }))} />
+        </div>
+        <div className="fld ar-f">
+          <span>{m('refNo')}</span>
+          <input value={reference} onChange={text(setReference)} aria-label={m('refNo')} autoComplete="off" {...NO_AUTOFILL} />
+        </div>
+        <div className="fld grow">
+          <span>{m('memo')}</span>
+          <input value={memo} onChange={text(setMemo)} aria-label={m('memo')} autoComplete="off" />
+        </div>
+      </div>
+
+      <div className="list-head ar-open-head">
+        <h3>{m('outstanding')}</h3>
+        {docs.length > 0 && (
+          <span className="ar-open-tools">
+            <button className="ghost" onClick={fill} disabled={typed !== null && toUnits(typed) <= 0n}>{t('alloc.auto')}</button>
+            <button className="ghost" onClick={() => setApplied({})} disabled={sum === 0n}>{t('alloc.clear')}</button>
+          </span>
+        )}
+      </div>
+      {!contact && docs.length > 0 && <p className="muted small">{m('pickParty')}</p>}
+      <table className="report journal">
+        <thead>
+          <tr>
+            <th className="ar-check">
+              <input type="checkbox" checked={all} disabled={!contact || docs.length === 0} aria-label={m('selectAll')} title={m('selectAll')}
+                onChange={(e) => { setTouched(true); setApplied(e.target.checked ? Object.fromEntries(docs.map((d) => [d.id, plainUnits(toUnits(d.left))])) : {}); }} />
+            </th>
+            <th>{m('no.docs')}</th>
+            {!contact && <th>{t(mod === 'ar' ? 'party.customer' : 'party.vendor')}</th>}
+            <th>{t('doc.date')}</th>
+            <th>{t('doc.due')}</th>
+            <th className="num">{m('original')}</th>
+            <th className="num">{m('openBalance')}</th>
+            <th className="num">{m('payment')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {docs.length === 0 && <tr><td colSpan={8} className="muted">{open === null ? t('common.loading') : m('noOutstanding')}</td></tr>}
+          {docs.map((d) => {
+            const on = toUnits(applied[d.id]) !== 0n;
+            const over = toUnits(applied[d.id]) > toUnits(d.left);
+            return (
+              <tr key={d.id} className={on ? 'row-active' : ''}>
+                <td className="ar-check"><input type="checkbox" checked={on} aria-label={d.no} onChange={(e) => toggle(d, e.target.checked)} /></td>
+                <td><Link to={`/c/${companyID}/${mod}/${COLL[mod].docs}/${d.id}`}>{d.no}</Link>{mod === 'ap' && d.reference && <span className="muted small"> · {d.reference}</span>}</td>
+                {!contact && <td>{d.party_name || '—'}</td>}
+                <td>{d.date}</td>
+                <td className={d.due_date && d.due_date < todayStr() ? 'ar-late' : ''}>{d.due_date || '—'}</td>
+                <td className="num">{fmtUnits(toUnits(d.total))}</td>
+                <td className="num">{fmtUnits(toUnits(d.left))}</td>
+                <td className="num">
+                  <input className={`num w-120 ${over ? 'invalid' : ''}`} inputMode="decimal" placeholder="0.00" autoComplete="off"
+                    aria-label={`${d.no} ${m('payment')}`} title={over ? t('alloc.overBalance') : undefined}
+                    value={applied[d.id] ?? ''}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setTouched(true);
+                      if (!contact && d.party_id && toUnits(v) > 0n) {
+                        setContact(d.party_id);
+                        setCurrency(d.currency);
+                      }
+                      setApplied((prev) => ({ ...prev, [d.id]: v }));
+                    }} />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      <div className="ar-under">
+        <span />
+        <div className="doc-tax">
+          <div className="doc-tax-row"><span className="lbl">{m('toApply')}</span><span className="amt">{fmtUnits(sum)}</span></div>
+          {left > 0n && <div className="doc-tax-row"><span className="lbl">{m('toCredit')}</span><span className="amt">{fmtUnits(left)}</span></div>}
+          {left < 0n && <div className="doc-tax-row ar-late">{m('overApplied').replace('{x}', fmtUnits(-left))}</div>}
+        </div>
+      </div>
+
+      {error && <div className="error" role="alert">{error}</div>}
+      <div className="entry-actions ar-actions">
+        <Link className="ghost" to={invoice ? `/c/${companyID}/${mod}/${COLL[mod].docs}/${invoice}` : `/c/${companyID}/${mod}`}>{t('common.cancel')}</Link>
+        <div className="totals">
+          <span className="lbl">{m('amountPaid')}</span>
+          <b>{fmtUnits(amount)} {currency}</b>
+        </div>
+        <button onClick={() => post(true)} disabled={busy} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>
+        <button className="primary" onClick={() => post(false)} disabled={busy} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : 'ledger.post')}</button>
+      </div>
+    </section>
+  );
+}
