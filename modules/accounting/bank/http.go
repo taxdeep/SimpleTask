@@ -14,6 +14,8 @@ import (
 	"citus/core/contracts"
 	gl_domain "citus/core/gl/domain"
 	"citus/core/platform"
+	"citus/modules/accounting/bizdoc"
+	"citus/modules/accounting/purchase"
 )
 
 // Server holds the bank service and the transaction entry point.
@@ -39,6 +41,9 @@ func (s *Server) Register(r chi.Router) {
 		r.Get("/accounts/{accountID}/transactions", s.listTransactions)
 		r.Post("/transactions", s.postTransaction)
 		r.Post("/transactions/{txID}/void", s.voidTransaction)
+		r.Post("/cheques", s.writeCheque)
+		r.Get("/cheques/{txID}", s.getCheque)
+		r.Get("/cheques/{txID}/gl", s.chequeEntries)
 		r.Get("/transfers", s.listTransfers)
 		r.Post("/transfers", s.postTransfer)
 		r.Get("/undeposited", s.listUndeposited)
@@ -403,6 +408,71 @@ func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, out)
+}
+
+func (s *Server) writeCheque(w http.ResponseWriter, req *http.Request) {
+	var body struct {
+		AccountID   string `json:"account_id"`
+		Date        string `json:"date"`
+		PayeeID     string `json:"payee_id"`
+		Payee       string `json:"payee"`
+		ChequeNo    string `json:"cheque_no"`
+		Memo        string `json:"memo"`
+		TaxIncluded bool   `json:"tax_included"`
+		Lines       []struct {
+			Account     string `json:"account_code"`
+			Description string `json:"description"`
+			Amount      string `json:"amount"`
+			TaxCode     string `json:"tax_code"`
+		} `json:"lines"`
+		TaxOverrides []struct {
+			Code   string `json:"code"`
+			Amount string `json:"amount"`
+		} `json:"tax_overrides"`
+		IdemKey string `json:"idempotency_key"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	in := ChequeInput{AccountID: body.AccountID, Date: platform.Date(body.Date), PayeeID: body.PayeeID, Payee: body.Payee,
+		Number: body.ChequeNo, Memo: body.Memo, TaxIncluded: body.TaxIncluded, IdemKey: body.IdemKey}
+	for i, l := range body.Lines {
+		a, ok := money(l.Amount)
+		if !ok {
+			badRequest(w, fmt.Sprintf("line %d: invalid amount", i+1))
+			return
+		}
+		in.Lines = append(in.Lines, ChequeLine{Account: l.Account, Description: l.Description, Amount: a, TaxCode: l.TaxCode})
+	}
+	for _, o := range body.TaxOverrides {
+		a, ok := platform.NewMoneyFromString(strings.TrimSpace(o.Amount))
+		if !ok {
+			badRequest(w, "tax amount "+o.Amount+" is not a number")
+			return
+		}
+		in.Overrides = append(in.Overrides, purchase.TaxOverride{Code: strings.TrimSpace(o.Code), Amount: a.RoundToMinorUnits(2)})
+	}
+	s.recTx(w, req, http.StatusCreated, func(tx platform.Tx) (any, error) {
+		return s.svc.WriteCheque(req.Context(), tx, in)
+	})
+}
+
+func (s *Server) getCheque(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		return s.svc.Cheque(req.Context(), tx, chi.URLParam(req, "txID"))
+	})
+}
+
+// chequeEntries is the journal entry of a cheque, and its reversal once void.
+func (s *Server) chequeEntries(w http.ResponseWriter, req *http.Request) {
+	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
+		out, err := bizdoc.GLEntries(req.Context(), tx, "bank.transactions", chi.URLParam(req, "txID"))
+		if errors.Is(err, bizdoc.ErrDocNotFound) {
+			return nil, refuse("cheque_not_found", "cheque not found")
+		}
+		return out, err
+	})
 }
 
 func (s *Server) postTransfer(w http.ResponseWriter, req *http.Request) {

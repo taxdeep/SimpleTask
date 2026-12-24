@@ -29,7 +29,7 @@ export function lineAmount(qty: string, price: string): string {
  * invoice's figure; the server puts the difference on that code.
  */
 export default function DocTax({
-  companyID, date, currency, lines, overrides, onOverrides, onTotal, full,
+  companyID, date, currency, lines, overrides, onOverrides, onTotal, full, inclusive = false,
 }: {
   companyID: string;
   date: string;
@@ -41,18 +41,20 @@ export default function DocTax({
   onTotal?: (total: string) => void;
   /** Always show the block, with the subtotal and the total. */
   full?: boolean;
+  /** The line amounts include their tax: the total is their sum. */
+  inclusive?: boolean;
 }) {
   const { t } = useLang();
   const [calc, setCalc] = useState<TaxCalc | null>(null);
   const [error, setError] = useState('');
-  const key = JSON.stringify([date, lines]);
+  const key = JSON.stringify([date, lines, inclusive]);
 
   useEffect(() => {
     const taxed = lines.filter((l) => l.tax_code && toUnits(l.amount) !== 0n);
     if (taxed.length === 0) { setCalc(null); setError(''); return; }
     let live = true;
     const h = setTimeout(() => {
-      calculateTax(companyID, date, taxed)
+      calculateTax(companyID, date, taxed, inclusive)
         .then((r) => { if (live) { setCalc(r); setError(''); } })
         .catch((e) => { if (live) { setCalc(null); setError(e instanceof Error ? e.message : String(e)); } });
     }, 250);
@@ -60,13 +62,14 @@ export default function DocTax({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, key]);
 
-  const subtotal = lines.reduce((s, l) => s + toUnits(l.amount), 0n);
+  const entered = lines.reduce((s, l) => s + toUnits(l.amount), 0n);
   const taxes = calc?.taxes ?? [];
   const taxOf = (code: string, computed: string) => {
     const o = overrides?.[code];
     return o !== undefined && o !== '' ? toUnits(o) : toUnits(computed);
   };
   const taxTotal = taxes.reduce((s, x) => s + taxOf(x.code, x.amount), 0n);
+  const subtotal = inclusive ? entered - taxTotal : entered;
   const total = subtotal + taxTotal;
 
   useEffect(() => { onTotal?.(plainUnits(total)); }, [total]); // eslint-disable-line react-hooks/exhaustive-deps

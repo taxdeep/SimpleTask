@@ -31,13 +31,18 @@ func takeNumber(ctx context.Context, tx platform.Tx, kind string, date platform.
 	if err != nil {
 		return "", err
 	}
+	return no, sentOnce(ctx, tx, idemKey)
+}
+
+// sentOnce refuses a request that was already recorded.
+func sentOnce(ctx context.Context, tx platform.Tx, idemKey string) error {
 	var twice bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM bank.transactions
 		WHERE company_id = $1 AND idempotency_key = $2)`, string(tx.CompanyID()), idemKey).Scan(&twice); err != nil {
-		return "", fmt.Errorf("bank: check request: %w", err)
+		return fmt.Errorf("bank: check request: %w", err)
 	}
 	if twice {
-		return "", errDuplicate
+		return errDuplicate
 	}
-	return no, nil
+	return nil
 }

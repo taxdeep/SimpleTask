@@ -99,7 +99,7 @@ export default function ChequesPage() {
   function link(c: Cheque): string {
     if (c.source === 'ap') return `/c/${companyID}/ap/payments/${c.doc_id}`;
     if (c.source === 'payroll') return isAdmin ? `/c/${companyID}/payroll?run=${c.doc_id}` : '';
-    return c.entry_id ? `/c/${companyID}/entries/${c.entry_id}` : '';
+    return c.source === 'bank' ? `/c/${companyID}/cheques/${c.doc_id}` : '';
   }
 
   return (
@@ -109,6 +109,7 @@ export default function ChequesPage() {
           <h2>{t('nav.cheques')}</h2>
           <div className="grow" />
           {canWrite && book && <Button onClick={() => open('spoil')}>{t('cheque.spoil')}</Button>}
+          {canWrite && book?.is_active && <Link className="btn-primary-link" to={`/c/${companyID}/cheques/new?account=${encodeURIComponent(account)}&new=cheque`}>{t('chq.write')}</Link>}
         </div>
         {error && <div className="error" role="alert">{error}</div>}
         {!books && !error && <p className="muted">{t('common.loading')}</p>}

@@ -144,12 +144,14 @@ type calcResult struct {
 	TaxTotal platform.Money `json:"tax_total"`
 }
 
-// calculate previews the tax of a document's lines (pre-tax amounts), per
+// calculate previews the tax of a document's lines (before tax, unless inclusive), per
 // line and per component, as posting will compute it.
 func (s *Server) calculate(w http.ResponseWriter, req *http.Request) {
 	var body struct {
 		Date  string     `json:"date"`
 		Lines []calcLine `json:"lines"`
+		// Inclusive says the amounts include their tax.
+		Inclusive bool `json:"inclusive"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		badRequest(w, err)
@@ -165,7 +167,7 @@ func (s *Server) calculate(w http.ResponseWriter, req *http.Request) {
 				continue
 			}
 			res, err := s.calc.Calculate(req.Context(), tx, contracts.TaxRequest{
-				Amount: amt.RoundToMinorUnits(2), TaxCodeID: l.TaxCode, Date: platform.Date(body.Date)})
+				Amount: amt.RoundToMinorUnits(2), TaxCodeID: l.TaxCode, Date: platform.Date(body.Date), Inclusive: body.Inclusive})
 			if err != nil {
 				return err
 			}

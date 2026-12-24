@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Ban, Copy, FileMinus } from 'lucide-react';
+import { ArrowLeft, Ban, Copy, FileMinus, Printer } from 'lucide-react';
 import { unallocate } from '../lib/api';
 import {
   COLL, getDoc, getDocEntries, openDocs, useDocText, voidDoc, type Doc, type DocEntry, type DocKind, type DocRow, type Mod,
 } from '../lib/docs';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
-import { entryNo } from '../lib/journal';
 import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
 import { useCompany } from '../lib/useCompany';
+import { printPath } from '../lib/cheques';
 import AllocationPanel, { type OpenDoc } from '../components/AllocationPanel';
+import DocEntries from '../components/DocEntries';
 import { AllocStatusBadge, DocStatusBadge } from '../components/StatusBadge';
 import { confirm, Dialog, toast } from '../ui';
 
@@ -126,6 +127,9 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
           <Link className="ghost back-link" to={`${base}${inv ? '' : `?tab=${COLL[mod][kind]}`}`}><ArrowLeft size={14} /> {m('back')}</Link>
           <div className="grow" />
           {act && <button className="ghost act" onClick={() => { setReason(''); setVoidError(''); setVoiding(true); }}><Ban size={14} /> {m('void')}</button>}
+          {d && !isVoid && mod === 'ap' && kind === 'payments' && d.method === 'cheque' && d.reference && (
+            <Link className="ghost act" to={printPath(companyID, 'ap', d.id)}><Printer size={14} /> {t('chq.print')}</Link>
+          )}
           {d && canPost && inv && <Link className="ghost act" to={`${docsBase}/new?copy=${d.id}`}><Copy size={14} /> {m('copy')}</Link>}
           {act && inv && <Link className="ghost act" to={`${base}/credits/new?from=${d.id}`}><FileMinus size={14} /> {m('giveCredit')}</Link>}
           {act && inv && owing && <Link className="btn-primary-link" to={`${base}/${COLL[mod].payments}/new?doc=${d.id}`}>{m('pay')}</Link>}
@@ -241,31 +245,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
           />
         )}
 
-        {entries.length > 0 && d && (
-          <section className="card ar-block">
-            <h3>{m('entries')}{foreign && <span className="muted small"> ({company?.BaseCurrency})</span>}</h3>
-            {entries.map((e) => (
-              <div key={e.entry_id} className="ar-entry">
-                <p>
-                  {t(`ar.entry.${e.kind}` as TKey)} · <Link to={`/c/${companyID}/entries/${e.entry_id}`}>{entryNo(e)}</Link>
-                  <span className="muted"> · {e.date}</span>
-                </p>
-                <table className="report">
-                  <thead><tr><th>{t('ledger.account')}</th><th className="num">{t('ledger.debit')}</th><th className="num">{t('ledger.credit')}</th></tr></thead>
-                  <tbody>
-                    {e.lines.map((l, i) => (
-                      <tr key={i}>
-                        <td>{l.account_code} · {l.account_name}</td>
-                        <td className="num">{toUnits(l.base_debit) ? amt(l.base_debit) : ''}</td>
-                        <td className="num">{toUnits(l.base_credit) ? amt(l.base_credit) : ''}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ))}
-          </section>
-        )}
+        {d && <DocEntries companyID={companyID} entries={entries} base={foreign ? company?.BaseCurrency : undefined} />}
 
         <Dialog open={voiding} title={m('voidTitle').replace('{no}', no)} size="sm" busy={busy} error={voidError || undefined}
           onClose={() => !busy && setVoiding(false)}

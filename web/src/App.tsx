@@ -25,6 +25,9 @@ import ReportsPage from './pages/ReportsPage';
 import PeriodsPage from './pages/PeriodsPage';
 import MembersPage from './pages/MembersPage';
 import ProfilePage from './pages/ProfilePage';
+import ChequeDetailPage from './pages/ChequeDetailPage';
+import ChequeFormPage from './pages/ChequeFormPage';
+import ChequePrintPage from './pages/ChequePrintPage';
 import ChequesPage from './pages/ChequesPage';
 import NumberCheckPage from './pages/NumberCheckPage';
 import NumberingPage from './pages/NumberingPage';
@@ -282,6 +285,30 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
             <ChequesPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/cheques/new"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <ChequeFormPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/cheques/print"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <ChequePrintPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/cheques/:docID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <ChequeDetailPage />
           </CompanyRoute>
         }
       />

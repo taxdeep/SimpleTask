@@ -29,6 +29,12 @@ export interface ComboboxProps {
    * may legitimately be outside the list.
    */
   freeText?: boolean;
+  /**
+   * With freeText: Enter and Tab keep what was typed unless an option was
+   * reached with the arrow keys — for a name that need not be in the list,
+   * where the closest match may be someone else.
+   */
+  keepTyped?: boolean;
   /** An extra first option that sets the value to "" (e.g. "No tax"). */
   emptyLabel?: string;
   /** ArrowDown opens the menu when closed. Forced off inside a grid. */
@@ -80,6 +86,7 @@ export function Combobox({
   options,
   placeholder,
   freeText = false,
+  keepTyped = false,
   emptyLabel,
   arrowOpens = true,
   maxItems = 60,
@@ -181,7 +188,7 @@ export function Combobox({
       case 'ArrowUp':
         if (open) {
           e.preventDefault();
-          setActive((a) => (shown.length ? (a - 1 + shown.length) % shown.length : 0));
+          setActive((a) => (shown.length ? (Math.max(a, 0) - 1 + shown.length) % shown.length : 0));
         }
         return;
       case 'PageDown':
@@ -291,7 +298,7 @@ export function Combobox({
             const v = e.target.value;
             setQuery(v);
             setDirty(true);
-            setActive(0);
+            setActive(keepTyped ? -1 : 0);
             setOpen(true);
             if (freeText) onChange(v);
             else if (v === '' && !required && value !== '') onChange('');

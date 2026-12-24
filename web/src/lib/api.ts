@@ -285,6 +285,11 @@ const BANK_ERRORS: Record<string, [string, string]> = {
   bad_statement_day: ['结单日应为每月 1–31 日', 'The statement day is a day of the month (1–31)'],
   no_undeposited_account: ['科目表中没有"未存入款项"科目', 'The chart has no undeposited funds account'],
   cheque_deposit: ['只有支出才能填支票号', 'Only a withdrawal can have a cheque number'],
+  payee_required: ['请填写收款人', 'Enter who the cheque is made out to'],
+  payee_unknown: ['收款人不是这个账套的客户或供应商，请重新选择', 'The payee is not a customer or vendor of this company; choose again'],
+  cheque_number_required: ['请填写支票号', 'Enter the cheque number'],
+  cheque_not_positive: ['支票金额必须大于 0', 'A cheque must be for more than zero'],
+  cheque_not_found: ['找不到这张支票', 'Cheque not found'],
   duplicate: ['该交易已登记过（重复提交）', 'This transaction was already recorded'],
   receipt_deposited: ['这笔收款已存入银行；请先在银行页面作废那笔存款，再作废收款', 'This receipt is part of a bank deposit; void that deposit on the bank page first'],
   entry_reconciled: ['该分录已在完成的对账中勾对；需先撤销那次对账，才能作废或冲销', 'This entry is reconciled on a completed statement; reopen that reconciliation before voiding or reversing it'],
@@ -866,9 +871,9 @@ export interface TaxCalc {
   tax_total: string;
 }
 
-/** POST /api/c/{companyID}/tax/calculate — the tax of draft lines (pre-tax amounts). */
-export async function calculateTax(companyID: string, date: string, lines: { amount: string; tax_code: string }[]): Promise<TaxCalc> {
-  return request(`/c/${companyID}/tax/calculate`, json('POST', { date, lines }));
+/** POST /api/c/{companyID}/tax/calculate — the tax of draft lines (amounts before tax, or with it when inclusive). */
+export async function calculateTax(companyID: string, date: string, lines: { amount: string; tax_code: string }[], inclusive = false): Promise<TaxCalc> {
+  return request(`/c/${companyID}/tax/calculate`, json('POST', { date, lines, inclusive }));
 }
 
 // ── Sales tax returns ─────────────────────────────────────────────────────────

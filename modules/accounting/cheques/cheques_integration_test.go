@@ -28,6 +28,8 @@ import (
 	"citus/modules/accounting/bank"
 	bankmig "citus/modules/accounting/bank/migrations"
 	"citus/modules/accounting/cheques"
+	"citus/modules/accounting/tax"
+	tax_store "citus/modules/accounting/tax/store"
 	"citus/modules/payroll"
 )
 
@@ -55,7 +57,7 @@ func newEnv(t *testing.T) *env {
 	}
 	store := gl_store.New()
 	eng := engine.New(db, engine.WithGLPoster(gl_service.NewService(store)), engine.WithGLReports(store),
-		engine.WithCurrency(currencytest.Identity{}))
+		engine.WithCurrency(currencytest.Identity{}), engine.WithTax(tax.NewCalculator(tax_store.New())))
 	log := audit.NewService(platform_store.New())
 	r := chi.NewRouter()
 	parties.NewServer(parties.NewService(), db).Register(r)

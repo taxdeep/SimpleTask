@@ -747,7 +747,7 @@ button.link.stmt-drill:hover { color: var(--accent, #2563eb); text-decoration: u
 .chart-sub td:nth-child(2)::before { content: '└ '; color: var(--muted, #9ca3af); }
 
 @media print {
-  .shell-rail, .shell-toolbar, .no-print { display: none !important; }
+  .shell-rail, .shell-toolbar, .ui-toast-stack, .no-print { display: none !important; }
   .shell-main, .shell-content, .content, .page { margin: 0 !important; padding: 0 !important; overflow: visible !important; height: auto !important; }
   .report-sheet { border: 0; box-shadow: none; max-width: none; padding: 0; }
   table.stmt { font-size: 11px; }
@@ -1180,4 +1180,71 @@ input.w-180, select.w-180 { width: 190px; }
 @media (max-width: 700px) {
   .ar-stats { grid-template-columns: 1fr; }
   .ar-under { flex-direction: column; }
+}
+
+/* ── Write cheque ─────────────────────────────────────────────────────── */
+.ar-form .chq-account { width: 280px; }
+.chq-write .fld small { font-size: 12px; }
+.chq-write .ui-messagebar { margin: 0 0 12px; }
+.chq-words { margin: 12px 0 0; padding: 8px 12px; border: 1px dashed var(--border); border-radius: 6px; font-size: 13px; }
+
+/* ── Print cheque: a letter page, placed in inches ────────────────────── */
+.chq-print { max-width: none; }
+.chq-print .page-head .primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chq-print-body { display: flex; align-items: flex-start; gap: 20px; }
+.chq-setup { flex: none; width: 270px; display: flex; flex-direction: column; gap: 10px; }
+.chq-setup h3 { margin: 6px 0 0; font-size: 13px; }
+.chq-setup p { margin: 0; }
+.chq-setup .fld { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 12px; color: var(--muted); }
+.chq-setup label.ui-checkbox { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; }
+.chq-nudge { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.chq-nudge input { width: 100%; }
+.chq-sheet { flex: none; width: 8.5in; height: 11in; overflow: hidden; background: #fff; box-shadow: 0 1px 6px rgba(15, 23, 42, 0.18); color: #000; font: 10pt/1.25 Arial, Helvetica, sans-serif; }
+.chq-face { position: relative; height: 3.5in; }
+.cq { position: absolute; white-space: pre-wrap; }
+.cq-company { left: 0.4in; top: 0.3in; width: 3.6in; font-size: 9pt; }
+.cq-company b { font-size: 11pt; }
+.cq-number { right: 0.45in; top: 0.28in; font-weight: 700; }
+.cq-date { right: 0.45in; top: 0.6in; }
+.cq-digits, .cq-marks { display: flex; gap: 0.08in; }
+.cq-digits > span, .cq-marks > span { display: flex; }
+.cq-date i { display: block; width: 0.15in; text-align: center; font-style: normal; }
+.cq-digits { font-size: 11pt; line-height: 1.1; }
+.cq-marks { font-size: 6.5pt; line-height: 1.1; }
+/* The amount area ends 2.65in from the right edge and 1.2–2.75in from the bottom one (Standard 006). */
+.cq-amount { right: 0.45in; top: 1.2in; width: 1.25in; text-align: right; font-size: 11pt; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cq-payee { left: 1in; top: 1.21in; width: 5.3in; font-size: 11pt; white-space: nowrap; }
+.cq-words { left: 0.5in; top: 1.54in; width: 6.4in; }
+.cq-address { left: 1in; top: 1.9in; width: 3.6in; max-height: 0.72in; overflow: hidden; font-size: 9pt; line-height: 1.15; }
+.cq-memo { left: 0.8in; top: 2.64in; width: 3.8in; white-space: nowrap; overflow: hidden; }
+.cq-sign { right: 0.45in; top: 2.5in; width: 2.6in; height: 0.3in; }
+.cq-void { left: 0; right: 0; top: 0.08in; text-align: center; }
+/* What the paper has on it: shown on screen, printed only on a sample. */
+.cq-guide { color: #7c8aa0; font-size: 6pt; line-height: 1; }
+.cq > .cq-guide { position: absolute; left: 0; bottom: -8pt; white-space: nowrap; }
+.cq-date > .cq-guide { left: -0.35in; bottom: auto; top: 3pt; }
+.cq-amount > .cq-guide { left: -0.12in; bottom: auto; top: 0; font-size: 11pt; }
+.cq-words > .cq-guide { left: auto; right: 0; }
+.cq-payee, .cq-words, .cq-memo, .cq-sign { border-bottom: 1px solid #b9c3d2; }
+.cq-memo { min-height: 13pt; }
+.chq-face, .chq-stub:not(:last-child) { border-bottom: 1px dashed #b9c3d2; }
+.cq-void { display: none; }
+.chq-sheet.sample .cq-void { display: block; font-size: 9pt; }
+.chq-stub { height: 3.5in; box-sizing: border-box; padding: 0.3in 0.45in; display: flex; flex-direction: column; font-size: 9pt; }
+.chq-face { box-sizing: border-box; }
+.chq-stub header { display: flex; gap: 0.3in; }
+.chq-stub header b { flex: 1; }
+.chq-stub p { margin: 3pt 0 6pt; }
+.chq-stub table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+.chq-stub th, .chq-stub td { padding: 1.5pt 8pt 1.5pt 0; border: 0; background: none; color: #000; text-align: left; white-space: nowrap; font-size: inherit; }
+.chq-stub th { border-bottom: 1px solid #000; font-weight: 700; }
+.chq-stub td.desc { width: 99%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chq-stub .num { text-align: right; padding-right: 0; padding-left: 10pt; }
+.chq-stub footer { margin-top: auto; display: flex; justify-content: space-between; gap: 0.3in; border-top: 1px solid #000; padding-top: 3pt; }
+@media (max-width: 1180px) { .chq-print-body { flex-direction: column; } }
+@media print {
+  .chq-print-body { display: block; }
+  .chq-sheet { box-shadow: none; height: 10.98in; }
+  .chq-sheet:not(.sample) .cq-guide { display: none; }
+  .chq-sheet:not(.sample) :is(.cq-payee, .cq-words, .cq-memo, .cq-sign, .chq-face, .chq-stub) { border-color: transparent; }
 }

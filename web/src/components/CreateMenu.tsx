@@ -77,16 +77,16 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
 
   const banking: Item[] = [];
   if (anyAcc) {
-    banking.push(
-      { key: 'create.bankTx', to: `${base}/bank?account=${q(anyAcc.id)}&new=bank_tx` },
-      { key: 'create.split', to: `${base}/bank?account=${q(anyAcc.id)}&new=split` },
-    );
+    if (bankAcc) banking.push({ key: 'create.cheque', to: `${base}/cheques/new?account=${q(bankAcc.gl_code)}&new=cheque` });
+    banking.push({ key: 'create.bankTx', to: `${base}/bank?account=${q(anyAcc.id)}&new=bank_tx` });
     if (bankAcc) banking.push({ key: 'create.deposit', to: `${base}/bank?account=${q(bankAcc.id)}&new=deposit` });
     if (active.length > 1) banking.push({ key: 'create.transfer', to: `${base}/bank/transfer` });
     if (card) banking.push({ key: 'create.cardPay', to: `${base}/bank/transfer?to=${q(card.id)}` });
     banking.push({ key: 'create.reconcile', to: `${base}/reconcile?account=${q(anyAcc.id)}` });
+  } else {
+    // Nothing can be entered before the first account; later ones are added on the bank page.
+    banking.push({ key: 'create.bankAccount', to: `${base}/bank?new=bank_account` });
   }
-  banking.push({ key: 'create.bankAccount', to: `${base}/bank?new=bank_account` });
 
   const columns: Column[] = [
     { key: 'create.group.sales', items: [

@@ -12,8 +12,6 @@ package bank
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"io/fs"
 	"strconv"
@@ -502,26 +500,11 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 		}
 	}
 
-	// Resolve the bank account's GL asset code and currency.
-	if !isUUID(in.AccountID) {
-		return Transaction{}, refuse("account_not_found", "bank account %s not found", in.AccountID)
-	}
-	var bankCode, currency string
-	var active bool
-	err = tx.QueryRowContext(ctx, `
-		SELECT acc.code, acc.currency, ba.is_active FROM gl.accounts acc
-		JOIN bank.accounts ba ON ba.gl_account_id = acc.id
-		WHERE ba.id = $1::uuid AND ba.company_id = $2`,
-		in.AccountID, string(tx.CompanyID())).Scan(&bankCode, &currency, &active)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Transaction{}, refuse("account_not_found", "bank account %s not found", in.AccountID)
-	}
+	acc, err := postingAccount(ctx, tx, in.AccountID)
 	if err != nil {
-		return Transaction{}, fmt.Errorf("bank: resolve account: %w", err)
+		return Transaction{}, err
 	}
-	if !active {
-		return Transaction{}, refuse("account_inactive", "this bank account is inactive; reactivate it first")
-	}
+	bankCode, currency := acc.code, acc.currency
 	// A foreign-currency account posts at the day's rate, like AR / AP.
 	rate, err := s.rate(ctx, tx, currency, in.Date)
 	if err != nil {

@@ -268,6 +268,10 @@ func (s *Server) Register(r chi.Router) {
 		}
 		return s.svc.SetNext(q.Context(), tx, chi.URLParam(q, "account"), in.Next)
 	}))
+	r.Get("/api/c/{companyID}/cheques/print", s.handle(func(q *http.Request, tx platform.Tx) (any, error) {
+		v := q.URL.Query()
+		return s.svc.Print(q.Context(), tx, Doc{Source: v.Get("source"), ID: v.Get("doc")})
+	}))
 	r.Get("/api/c/{companyID}/cheques", s.handle(func(q *http.Request, tx platform.Tx) (any, error) {
 		v := q.URL.Query()
 		f := Filter{Query: v.Get("q"), Status: v.Get("status")}

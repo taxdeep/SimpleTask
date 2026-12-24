@@ -180,12 +180,12 @@ export default function BankPage() {
   }, [companyID, selectedId]);
 
   // "＋ New" menu: open the asked-for form.
-  useCreateIntent(['bank_account', 'bank_tx', 'split', 'deposit'], (n) => {
+  useCreateIntent(['bank_account', 'bank_tx', 'deposit'], (n) => {
     if (n === 'bank_account') setShowNew(true);
     else if (n === 'deposit') setTab('deposit');
     else {
       setTab('add');
-      setAddMode(n === 'split' ? 'split' : 'batch');
+      setAddMode('batch');
     }
   });
 
@@ -780,7 +780,7 @@ export default function BankPage() {
                   <button type="button" className={`pill ${addMode === 'split' ? 'active' : ''}`} onClick={() => setAddMode('split')}>{t('bank.modeSplit')}</button>
                 </div>
                 {addMode === 'split' ? (
-                <form onSubmit={handlePostSplit} data-create="split">
+                <form onSubmit={handlePostSplit}>
                   <div className="form-row">
                     <label>
                       {t('bank.date')}
