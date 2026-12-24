@@ -72,6 +72,12 @@ export default function Backups() {
               ))}
             </tbody>
           </table>
+          {b.uploads?.files > 0 && (
+            <p className="muted small">
+              {t('backup.uploads').replace('{n}', String(b.uploads.files)).replace('{s}', bytes(b.uploads.size))}{' '}
+              <a href={backupURL('files.tar')} download="citus-files.tar">{t('backup.uploadsGet')}</a>
+            </p>
+          )}
           <p className="muted small">{t('backup.warning').replace('{d}', b.dir)}</p>
         </>
       )}

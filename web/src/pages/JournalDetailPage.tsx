@@ -4,6 +4,7 @@ import { ArrowLeft, Copy, PencilLine, Printer, Undo2 } from 'lucide-react';
 import { getJournalEntry, listParties, listPeriods, reverseEntry, type JournalEntryDetail } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
+import { entrySources } from '../lib/intake';
 import { entryNo, entrySource, isEditableContent, linkedNo, sourceNo } from '../lib/journal';
 import { fmtUnits, toUnits } from '../lib/money';
 import { useCompany } from '../lib/useCompany';
@@ -22,6 +23,7 @@ export default function JournalDetailPage() {
   const base = `/c/${companyID}/entries`;
   const [d, setD] = useState<JournalEntryDetail | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
+  const [sources, setSources] = useState<{ document_id: string; file_name: string }[]>([]);
   const [error, setError] = useState('');
   const [reversing, setReversing] = useState(false);
   const [revDate, setRevDate] = useState('');
@@ -31,6 +33,8 @@ export default function JournalDetailPage() {
   useEffect(() => {
     let live = true;
     setD(null);
+    setSources([]);
+    entrySources(companyID, entryID).then((x) => live && setSources(x ?? [])).catch(() => {});
     setError('');
     setReversing(false);
     setReason('');
@@ -141,6 +145,12 @@ export default function JournalDetailPage() {
                 <div><dt>{t('ledger.date')}</dt><dd>{d.entry_date}</dd></div>
                 <div><dt>{t('ledger.entryType')}</dt><dd>{t(`journal.type.${d.entry_type}`)}</dd></div>
                 <div><dt>{t('journal.source')}</dt><dd>{entrySource(d, t)} {sourceNo(d)}</dd></div>
+                {sources.length > 0 && (
+                  <div>
+                    <dt>{t('intake.source')}</dt>
+                    <dd>{sources.map((s) => <Link key={s.document_id} to={`/c/${companyID}/intake/${s.document_id}?entry=${d.id}`}>{s.file_name}</Link>)}</dd>
+                  </div>
+                )}
               </dl>
             </header>
 

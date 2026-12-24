@@ -62,6 +62,7 @@ export default function AppShell({
       { to: `${base}/reconcile`, key: 'nav.reconcile' },
       { to: `${base}/bank/transfer`, key: 'nav.transfer' },
       { to: `${base}/cheques`, key: 'nav.cheques' },
+      { to: `${base}/intake`, key: 'nav.intake' },
     ] },
     { id: 'accounting', key: 'nav.group.accounting', icon: BookOpen, open: true, items: [
       { to: `${base}/entries`, key: 'nav.entries' },
@@ -119,7 +120,7 @@ export default function AppShell({
       .catch(() => {});
   }, []);
 
-  const active = (to: string) => !!to && (location.pathname === to || (/\/(entries|ar|ap|numbering)$/.test(to) && location.pathname.startsWith(`${to}/`)));
+  const active = (to: string) => !!to && (location.pathname === to || (/\/(entries|ar|ap|numbering|intake)$/.test(to) && location.pathname.startsWith(`${to}/`)));
 
   return (
     <div className="shell">

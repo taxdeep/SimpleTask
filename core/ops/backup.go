@@ -26,6 +26,9 @@ type BackupConfig struct {
 	DSN string
 	// PgDump is the program; pg_restore is looked for beside it.
 	PgDump string
+	// Files is the folder of uploaded files, copied along with each backup;
+	// empty when there is none.
+	Files string
 }
 
 const (
@@ -63,13 +66,15 @@ type Backup struct {
 
 // Backups is the list, the newest first.
 type Backups struct {
-	Enabled bool       `json:"enabled"`
-	Running bool       `json:"running"`
-	Keep    int        `json:"keep"`
-	Dir     string     `json:"dir"`
-	Error   string     `json:"error"` // of the latest attempt, if it failed
-	ErrorAt *time.Time `json:"error_at"`
-	Files   []Backup   `json:"files"`
+	Enabled bool   `json:"enabled"`
+	Running bool   `json:"running"`
+	Keep    int    `json:"keep"`
+	Dir     string `json:"dir"`
+	Error   string `json:"error"` // of the latest attempt, if it failed
+	// Uploads are the copies of the uploaded files, kept beside the backups.
+	Uploads Attachments `json:"uploads"`
+	ErrorAt *time.Time  `json:"error_at"`
+	Files   []Backup    `json:"files"`
 }
 
 type backupState struct {
@@ -122,7 +127,8 @@ func (s *Service) ListBackups() (Backups, error) {
 		out.Files = append(out.Files, Backup{Name: e.Name(), Kind: m[2], At: at, Size: fi.Size()})
 	}
 	slices.SortFunc(out.Files, func(x, y Backup) int { return y.At.Compare(x.At) })
-	return out, nil
+	out.Uploads, err = countFiles(s.filesDir())
+	return out, err
 }
 
 // OpenBackup opens a backup for download.
@@ -219,6 +225,10 @@ func (s *Service) makeBackup(ctx context.Context, kind string) (out Backup, err 
 	}
 	_ = f.Close()
 	if err := dump(ctx, b.cfg, part); err != nil {
+		return out, err
+	}
+	// After the dump: every file it knows of is there by then.
+	if err := copyFiles(ctx, b.cfg.Files, s.filesDir(), time.Now()); err != nil {
 		return out, err
 	}
 	fi, err := os.Stat(part)

@@ -1,7 +1,7 @@
 # Citus
 
 Citus 是一套多公司的业务系统：一个核心（Core）加若干可按公司开关的功能模块。
-目前包含会计模块（含银行、信用卡、支票、销售税、报表）和工资模块（payroll）；库存（inventory）将作为新模块加入。
+目前包含会计模块（含银行、信用卡、支票、销售税、报表）、工资模块（payroll）和智能录入模块（intake）；库存（inventory）将作为新模块加入。
 
 设计依据见 [docs/accounting-system-tech-decisions.md](docs/accounting-system-tech-decisions.md)（ADR）。
 
@@ -17,14 +17,16 @@ core/                  平台层，所有模块共用（不 import 任何功能�
   parties/             往来单位（客户 / 供应商），各模块共用的主数据
   engine/ engineapi/   引擎装配，以及模块依赖的能力面和 Module / Registrar 契约
   fieldcrypt/          敏感字段加密（员工 SIN），密钥来自 CITUS_FIELD_KEY
-  ops/                 服务器运行情况、数据库备份
+  attachments/         上传文件的存储
+  ops/                 服务器运行情况、数据库与上传文件的备份
   contracts/           扩展点接口（由模块提供实现）
   migrate/ provision/ setup/ audit/ outbox/ testdb/
 modules/
   accounting/          会计模块：ar 应收、ap 应付、settle 核销、bank 银行账户、信用卡与对账、
                        cheques 支票号登记与打印、tax 税、fx 汇率抓取与外币重估、reporting 报表、
                        numcheck 编号检查；bizdoc 单据列表与编号、purchase 采购行与税额
-                       （后两个是共用代码）
+                       （后两个是共用代码）；books 供 intake 使用的接口实现
+  intake/              智能录入：对账单上传、识别、查重、审核、过账（docs/intake.md）
   payroll/             工资模块（加拿大，魁北克除外）：员工、工资单，定稿时经 Poster 过账
     calc/              纯计算：CPP/CPP2/EI、联邦/省所得税，按 CRA T4127 各版扣缴表
 cmd/
@@ -66,7 +68,8 @@ DATABASE_URL=postgres://... LISTEN_ADDR=:8081 WEB_DIST=web/dist go run ./cmd/cit
 ```
 
 其他环境变量都可不设：`CITUS_FIELD_KEY`（保存员工 SIN 必需，丢失后已存的 SIN 无法恢复）；
-`BACKUP_DIR`、`BACKUP_DATABASE_URL`、`PG_DUMP`（数据库备份，见 [docs/server-ops.md](docs/server-ops.md)）。
+`BACKUP_DIR`、`BACKUP_DATABASE_URL`、`PG_DUMP`（备份，见 [docs/server-ops.md](docs/server-ops.md)）；
+`ATTACHMENTS_DIR`、`AI_*`、`PDFTOTEXT`、`PDFTOPPM`（智能录入，见 [docs/intake.md](docs/intake.md)）。
 
 `GET /api/version` 返回当前版本，`GET /healthz` 用于健康检查。
 

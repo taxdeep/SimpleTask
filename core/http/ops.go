@@ -54,6 +54,20 @@ func (s *Server) UseOps(r chi.Router, svc *ops.Service) {
 		log.Printf("backup by user %s: %s (%d bytes)", uid, b.Name, b.Size)
 		list(w)
 	})
+	r.Get("/api/admin/backups/files.tar", func(w http.ResponseWriter, req *http.Request) {
+		uid, ok := s.requireSysadmin(w, req)
+		if !ok {
+			return
+		}
+		log.Printf("copies of uploaded files downloaded by user %s", uid)
+		w.Header().Set("Content-Type", "application/x-tar")
+		w.Header().Set("Content-Disposition", `attachment; filename="citus-files.tar"`)
+		w.Header().Set("Cache-Control", "no-store")
+		if err := svc.WriteFiles(req.Context(), w); err != nil {
+			log.Printf("copies of uploaded files: %v", err)
+			panic(http.ErrAbortHandler) // a cut off download must not look complete
+		}
+	})
 	r.Get("/api/admin/backups/{name}", func(w http.ResponseWriter, req *http.Request) {
 		uid, ok := s.requireSysadmin(w, req)
 		if !ok {

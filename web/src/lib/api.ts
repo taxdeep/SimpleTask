@@ -58,7 +58,8 @@ function detail(body: Partial<ApiError>): string {
   return (body.message ?? '').replace(/^\w+: /, '');
 }
 
-function friendlyError(body: Partial<ApiError>): string {
+/** The text of an API error code in the user's language, '' for an unknown one. */
+export function friendlyError(body: Partial<ApiError>): string {
   const zh = (document.documentElement.lang || 'zh') !== 'en';
   switch (body.code) {
     case 'auth.insufficient_role': {
@@ -262,6 +263,10 @@ function friendlyError(body: Partial<ApiError>): string {
       const chq = /^cheque\.(\w+)$/.exec(body.code ?? '')?.[1];
       const cmsg = chq ? CHEQUE_ERRORS[chq] : undefined;
       if (cmsg) return `${zh ? cmsg[0] : cmsg[1]}${chq === 'number_taken' ? chequeUsedBy(body.message ?? '', zh) : ''}`;
+      const ink = /^intake\.(\w+)$/.exec(body.code ?? '')?.[1];
+      const imsg = ink ? INTAKE_ERRORS[ink] : undefined;
+      // Only what the provider or the posting said adds to the summary.
+      if (imsg) return `${zh ? imsg[0] : imsg[1]}${body.message && INTAKE_DETAIL.includes(ink!) ? ` (${body.message})` : ''}`;
       const rule = /^a[rp]\.alloc\.(\w+)$/.exec(body.code ?? '')?.[1];
       const msg = rule ? ALLOC_ERRORS[rule] : undefined;
       if (!msg) return '';
@@ -452,6 +457,53 @@ const TAX_ERRORS: Record<string, [string, string]> = {
   return_paid: ['该申报已付款，不能撤销', 'The return is paid and cannot be withdrawn'],
   return_not_latest: ['只能撤销同一申报表最近一次的申报', 'Only the latest return of the form can be withdrawn'],
   bad_payment_account: ['付款账户须为启用、可过账、非控制的资产科目（银行/现金）', 'Pay from an active, postable, non-control asset account (bank / cash)'],
+};
+
+const INTAKE_DETAIL = ['ai_failed', 'ai_model', 'post_failed', 'failed'];
+const INTAKE_ERRORS: Record<string, [string, string]> = {
+  off: ['本公司尚未启用智能录入', 'Smart entry is not switched on for this company'],
+  not_found: ['记录不存在（可能已被删除）', 'Not found (already removed?)'],
+  busy: ['文件正在识别，请稍候再操作', 'The file is being read; try again in a moment'],
+  bad_request: ['请求内容不完整', 'The request is incomplete'],
+  bad_account: ['请选择一个启用中的银行账户或信用卡', 'Choose an active bank account or credit card'],
+  has_posted: ['该文件已有过账的行，请先撤销过账', 'Lines of this file are posted; take them back first'],
+  line_posted: ['该行已过账，请先撤销', 'The line is posted; take it back first'],
+  bad_amount: ['金额格式不正确（不能为 0，最多两位小数）', 'Not a valid amount (not zero, two decimals at most)'],
+  bad_date: ['日期不正确', 'Not a valid date'],
+  bad_action: ['入账方式不正确', 'Unknown kind of posting'],
+  bad_layout: ['请指定日期、摘要和金额所在的列', 'Choose the columns of the date, the description and the amount'],
+  bad_limit: ['每月上限不正确', 'Not a valid monthly limit'],
+  file_exists: ['这个文件已经上传过', 'This file was uploaded before'],
+  nothing_chosen: ['没有勾选可过账的行', 'No line is ticked'],
+  not_pending: ['该行已不是待确认状态，请刷新', 'The line is no longer waiting; reload'],
+  not_posted: ['该行没有过账', 'The line is not posted'],
+  already_booked: ['账上已有对应的分录，未重复过账', 'An entry for it is already in the books; it was not posted again'],
+  no_bank_account: ['请先选择对账单所属的账户', 'Choose the account of the statement first'],
+  no_account: ['请选择科目', 'Choose an account'],
+  incomplete: ['入账信息不完整', 'The posting is incomplete'],
+  split_mismatch: ['拆分合计与金额不一致', 'The split does not add up to the amount'],
+  ai_off: ['服务器尚未配置 AI 模型：PDF 和图片暂时不能识别，CSV / OFX 可以照常使用', 'No AI model is configured on the server: PDFs and pictures cannot be read; CSV and OFX files work'],
+  ai_auth: ['AI 接口拒绝了密钥，请管理员检查服务器配置', 'The AI service refused the key; have the server settings checked'],
+  ai_quota: ['AI 账户额度不足或被限额', 'The AI account is out of credit or over its quota'],
+  ai_model: ['AI 接口不认识所配置的模型', 'The AI service does not know the configured model'],
+  ai_busy: ['AI 接口繁忙或连接不上，请稍后重试', 'The AI service is busy or cannot be reached; try again later'],
+  ai_no_vision: ['所配置的模型不能看图，扫描件和照片无法识别', 'The configured model cannot read pictures, so scans and photos cannot be read'],
+  ai_failed: ['AI 接口出错', 'The AI service failed'],
+  ai_bad_answer: ['AI 返回的内容无法使用，请重试', 'The AI answer could not be used; try again'],
+  limit_reached: ['本月的 AI 用量已到上限，管理员可在智能录入设置中调整', 'The monthly AI limit is reached; an admin can change it in the smart entry settings'],
+  no_storage: ['服务器尚未配置附件目录（ATTACHMENTS_DIR）', 'The server has no folder for uploaded files (ATTACHMENTS_DIR)'],
+  too_large: ['文件超过 20 MB', 'The file is larger than 20 MB'],
+  empty: ['文件是空的', 'The file is empty'],
+  bad_type: ['不支持这种文件，请上传 PDF、JPG、PNG、WebP、CSV、OFX、QFX 或 QBO', 'This kind of file is not supported; upload a PDF, JPG, PNG, WebP, CSV, OFX, QFX or QBO file'],
+  file_missing: ['服务器上找不到原件', 'The original is missing on the server'],
+  no_pdf_tools: ['服务器尚未安装 PDF 工具（poppler-utils）', 'The server has no PDF tools (poppler-utils)'],
+  pdf_locked: ['PDF 有密码保护，请另存为无密码的文件再上传', 'The PDF is protected by a password; save it without one and upload that'],
+  unreadable: ['文件无法读取，可能已损坏', 'The file cannot be read; it may be damaged'],
+  too_long: ['文件太长，请拆成几份上传', 'The file is too long; split it up'],
+  no_lines: ['没有找到交易', 'No transactions were found'],
+  many_accounts: ['文件里有多个账户，请从网银逐个账户导出', 'The file holds several accounts; export them one at a time'],
+  failed: ['处理失败', 'Something went wrong'],
+  post_failed: ['过账失败', 'Posting failed'],
 };
 
 const ALLOC_ERRORS: Record<string, [string, string]> = {

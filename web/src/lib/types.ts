@@ -1045,6 +1045,8 @@ export interface Backups {
   error: string;
   error_at: string | null;
   files: { name: string; kind: 'auto' | 'manual'; at: string; size: number }[];
+  /** Copies of the uploaded files, kept beside the backups. */
+  uploads: { files: number; size: number };
 }
 
 /** The newest rate of an enabled currency; empty strings when there is none. */

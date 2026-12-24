@@ -83,6 +83,7 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
     if (active.length > 1) banking.push({ key: 'create.transfer', to: `${base}/bank/transfer` });
     if (card) banking.push({ key: 'create.cardPay', to: `${base}/bank/transfer?to=${q(card.id)}` });
     banking.push({ key: 'create.reconcile', to: `${base}/reconcile?account=${q(anyAcc.id)}` });
+    banking.push({ key: 'create.intake', to: `${base}/intake` });
   } else {
     // Nothing can be entered before the first account; later ones are added on the bank page.
     banking.push({ key: 'create.bankAccount', to: `${base}/bank?new=bank_account` });

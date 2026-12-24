@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver
 
+	"citus/core/attachments"
 	"citus/core/audit"
 	"citus/core/currency"
 	currency_store "citus/core/currency/store"
@@ -44,12 +46,14 @@ import (
 	"citus/modules/accounting/ar"
 	"citus/modules/accounting/bank"
 	"citus/modules/accounting/bizdoc"
+	"citus/modules/accounting/books"
 	"citus/modules/accounting/cheques"
 	"citus/modules/accounting/fx"
 	"citus/modules/accounting/numcheck"
 	"citus/modules/accounting/reporting"
 	"citus/modules/accounting/tax"
 	tax_store "citus/modules/accounting/tax/store"
+	"citus/modules/intake"
 	"citus/modules/payroll"
 )
 
@@ -130,10 +134,10 @@ func main() {
 	)
 
 	// Register functional modules: reporting, ar, ap, tax, parties, bank, fx
-	// (accounting) and payroll. The engine refuses to start if a required
+	// (accounting), payroll and intake. The engine refuses to start if a required
 	// extension point is missing.
 	if err := eng.Use(reporting.Module(), ar.Module(), ap.Module(), tax.Module(),
-		parties.Module(), bank.Module(), fx.Module(), payroll.Module()); err != nil {
+		parties.Module(), bank.Module(), fx.Module(), payroll.Module(), intake.Module()); err != nil {
 		log.Fatalf("register modules: %v", err)
 	}
 	if err := eng.Start(); err != nil {
@@ -145,6 +149,13 @@ func main() {
 	apSvc := ap.NewService(eng)
 	bankSvc := bank.NewService(eng)
 	payrollSvc := payroll.NewService(eng, auditSvc, fieldCipher())
+	files := attachments.NewStore(os.Getenv("ATTACHMENTS_DIR"))
+	if !files.Enabled() {
+		log.Printf("ATTACHMENTS_DIR not set: documents cannot be uploaded")
+	}
+	intakeSvc := intake.NewService(db, books.New(eng, arSvc, apSvc, bankSvc), files, auditSvc, aiConfig(),
+		intake.Tools{PDFToText: os.Getenv("PDFTOTEXT"), PDFToPPM: os.Getenv("PDFTOPPM")})
+	go intakeSvc.Run(context.Background())
 
 	// ── HTTP routes ───────────────────────────────────────────────────────────
 	setupSvc := setup.NewService(pool)
@@ -162,7 +173,8 @@ func main() {
 	})
 	httpSrv.Register(r)
 	opsSvc := ops.NewService(pool, Version, ops.BackupConfig{
-		Dir: os.Getenv("BACKUP_DIR"), DSN: os.Getenv("BACKUP_DATABASE_URL"), PgDump: os.Getenv("PG_DUMP")})
+		Dir: os.Getenv("BACKUP_DIR"), DSN: os.Getenv("BACKUP_DATABASE_URL"), PgDump: os.Getenv("PG_DUMP"),
+		Files: files.Dir()})
 	httpSrv.UseOps(r, opsSvc)
 	go opsSvc.KeepBackups(context.Background())
 	currency.NewServer(currencySvc, db).Register(r)
@@ -187,6 +199,7 @@ func main() {
 	bank.NewServer(bankSvc, db).Register(r)
 	cheques.NewServer(cheques.NewService(auditSvc), db).Register(r)
 	payroll.NewServer(payrollSvc, db).Register(r)
+	intake.NewServer(intakeSvc, db).Register(r)
 	// Module routes are mounted via each module's Register(Routes) in a fuller
 	// assembly; here we expose auth/me/companies, gl journal posting and the
 	// reporting queries.
@@ -218,6 +231,24 @@ func main() {
 
 	// Keep references so the compiler doesn't drop the service wiring.
 	_ = eng
+}
+
+// aiConfig is the model that reads documents. The key lives in the server's
+// environment only.
+func aiConfig() intake.AIConfig {
+	price := func(name string) float64 {
+		v, err := strconv.ParseFloat(os.Getenv(name), 64)
+		if err != nil || v < 0 {
+			return 0
+		}
+		return v
+	}
+	c := intake.AIConfig{BaseURL: os.Getenv("AI_BASE_URL"), Key: os.Getenv("AI_API_KEY"), Model: os.Getenv("AI_MODEL"),
+		PriceIn: price("AI_PRICE_INPUT"), PriceOut: price("AI_PRICE_OUTPUT")}
+	if !c.Enabled() {
+		log.Printf("AI_BASE_URL and AI_MODEL not set: only CSV and OFX statements can be read")
+	}
+	return c
 }
 
 // fieldCipher builds the cipher for encrypted columns (SINs) from the

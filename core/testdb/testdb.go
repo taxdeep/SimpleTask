@@ -16,14 +16,23 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"net/url"
 	"os"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver
 
 	"citus/core/migrate"
 )
+
+// templateBusy: the template database is in use (object_in_use).
+func templateBusy(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "55006"
+}
 
 // Fresh returns a connection to a new, fully migrated database.
 func Fresh(t *testing.T) *sql.DB {
@@ -43,7 +52,17 @@ func Fresh(t *testing.T) *sql.DB {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
 	name := "acc_test_" + hex.EncodeToString(b[:])
-	if _, err := admin.ExecContext(ctx, `CREATE DATABASE `+name); err != nil {
+	_, err = admin.ExecContext(ctx, `CREATE DATABASE `+name)
+	// Another package is creating its own at this moment: wait for it rather
+	// than leave the test out.
+	for i := 0; i < 100 && templateBusy(err); i++ {
+		time.Sleep(100 * time.Millisecond)
+		_, err = admin.ExecContext(ctx, `CREATE DATABASE `+name)
+	}
+	if templateBusy(err) {
+		t.Fatalf("testdb: create database: %v", err)
+	}
+	if err != nil {
 		t.Skipf("testdb: cannot create database (need CREATEDB): %v", err)
 	}
 
