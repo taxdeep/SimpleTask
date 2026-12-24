@@ -5,7 +5,9 @@
 - **审阅设计的人**：从 [00-Design-Principles.md](00-Design-Principles.md) 与 [01-UI-Audit.md](01-UI-Audit.md) 开始，再看 [14-Design-Decisions.md](14-Design-Decisions.md)（决策、例外、待确认事项）。
 - **实现设计的开发 AI**：**先读 [AI-IMPLEMENTATION-RULES.md](AI-IMPLEMENTATION-RULES.md)**，然后只读被分配任务指定的文档（任务在 [12-Implementation-Guide.md](12-Implementation-Guide.md) §6）。
 
-本规范只描述设计；仓库中没有任何与之对应的实现改动。
+> **与现状的差异（2026-12-24，v0.31）**：规范以 v0.04 为基线，之后界面已多次改动。
+> 应收应付已合并为共用的列表、表单和详情页（v0.27），另有报表、凭证、工资、编号、支票等新页面。
+> 文中的「现有源文件」「现有行为」和任务状态可能已过时，**以源码为准**；设计原则、Token 和组件规则仍可参考。
 
 ## 范围
 

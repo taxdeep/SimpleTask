@@ -1,7 +1,10 @@
 # 会计软件前端技术决策
 
 - **日期**：2026-12-14
-- **状态**：草稿，待确认
+- **状态**：早期草稿，只供参考。原则（F1、金额用字符串、公司 ID 在路由里、双语）仍然有效；
+  第二、三、八、十节的分包结构、OpenAPI 生成、TanStack Query、`react-hook-form`、`react-i18next`、
+  Vitest / Playwright 等**没有采用**。实际依赖只有 React、React Router 和 Lucide 图标，
+  接口在 `web/src/lib/api.ts` 手写，文案在 `web/src/lib/i18n.tsx`（2026-12-24 注）
 - **适用**：新会计系统的 TypeScript 前端
 - **关系**：本文件是《会计软件技术决策记录（ADR）》的前端部分。后端契约、状态、权限以 [ADR](accounting-system-tech-decisions.md) 为准；本文件只规定前端怎么做。
 
