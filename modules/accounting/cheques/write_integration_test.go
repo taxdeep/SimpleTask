@@ -2,6 +2,7 @@ package cheques_test
 
 import (
 	"fmt"
+	"net/url"
 	"sort"
 	"testing"
 )
@@ -62,6 +63,9 @@ func TestWriteCheque(t *testing.T) {
 	}
 	r := e.wantStatus(code, "000100", "issued")
 	same(t, "register", []any{r["payee"], r["amount"], r["memo"], r["doc_id"], r["source"]}, []any{"Paper Co", "155.0000", "March", id, "bank"})
+	for q, want := range map[string]int{"155.00": 1, "$155": 1, "55": 0} {
+		same(t, "register search "+q, len(e.ok("GET", "/cheques?account="+code+"&q="+url.QueryEscape(q), nil)["items"].([]any)), want)
+	}
 	e.refused("bank.duplicate", "POST", path, first)
 	e.refused("cheque.number_taken", "POST", path, cheque("100", nil, line("6000", "10", "")))
 

@@ -78,7 +78,8 @@ func entryNumber(q string) (year, no int) {
 	return year, no
 }
 
-// ListEntries returns posted entries, newest first.
+// ListEntries returns posted entries, newest first. A query that is an amount
+// also finds the entries with that total or with a line of it.
 func (s *Store) ListEntries(ctx context.Context, tx platform.Tx, f glapi.JournalFilter) (glapi.JournalPage, error) {
 	if f.Limit <= 0 || f.Limit > 500 {
 		f.Limit = 100
@@ -100,7 +101,13 @@ func (s *Store) ListEntries(ctx context.Context, tx platform.Tx, f glapi.Journal
 		  AND ($6::text = '' OR (e.entry_no = $11::bigint AND $12::int IN (0, e.fiscal_year))
 		       OR e.memo ILIKE '%' || $6::text || '%' OR e.source_id ILIKE '%' || $6::text || '%'
 		       OR EXISTS (SELECT 1 FROM gl.journal_lines l WHERE l.company_id = e.company_id
-		                  AND l.entry_id = e.id AND l.memo ILIKE '%' || $6::text || '%'))
+		                  AND l.entry_id = e.id AND l.memo ILIKE '%' || $6::text || '%')
+		       OR ($13::text <> '' AND (EXISTS (
+		             SELECT 1 FROM gl.journal_lines l WHERE l.company_id = e.company_id AND l.entry_id = e.id
+		             AND NULLIF($13::text, '')::numeric IN (l.debit, l.credit, l.base_debit, l.base_credit)
+		             AND NULLIF($13::text, '')::numeric <> 0)
+		           OR (SELECT SUM(l.base_debit) FROM gl.journal_lines l
+		               WHERE l.company_id = e.company_id AND l.entry_id = e.id) = NULLIF($13::text, '')::numeric)))
 		  AND ($9::text = '' OR e.entry_type::text = $9::text)
 		  AND ($10::text = ''
 		       OR ($10::text = 'manual' AND e.source_module IN ('', 'gl') AND e.entry_type <> 'closing')
@@ -109,7 +116,7 @@ func (s *Store) ListEntries(ctx context.Context, tx platform.Tx, f glapi.Journal
 		ORDER BY e.entry_date DESC, e.fiscal_year DESC, e.entry_no DESC
 		LIMIT $7 OFFSET $8`,
 		string(tx.CompanyID()), f.FiscalYear, f.From, f.To, strings.TrimSpace(f.Account), q, f.Limit, f.Offset,
-		string(f.Type), f.Source, no, year)
+		string(f.Type), f.Source, no, year, platform.SearchAmount(q))
 	if err != nil {
 		return glapi.JournalPage{}, fmt.Errorf("gl: list entries: %w", err)
 	}

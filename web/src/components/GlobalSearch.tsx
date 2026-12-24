@@ -2,13 +2,17 @@ import { KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'reac
 import { useNavigate } from 'react-router-dom';
 import {
   listAPBills,
+  listAPCredits,
   listAPPayments,
+  listARCredits,
   listARInvoices,
   listARReceipts,
   listBankAccounts,
   listChartAccounts,
+  listJournal,
   listParties,
   myCompanies,
+  type JournalEntry,
 } from '../lib/api';
 import type {
   BankAccount,
@@ -21,7 +25,8 @@ import type {
   ReceiptListItem,
 } from '../lib/types';
 import { useLang, type TKey } from '../lib/i18n';
-import { matchScore } from '../lib/search';
+import { entryNo, entrySource } from '../lib/journal';
+import { amountQuery, matchScore, queryAmount } from '../lib/search';
 import Highlight from './Highlight';
 import { fmtUnits, toUnits } from '../lib/money';
 
@@ -33,7 +38,7 @@ export interface SearchPage {
   icon: string;
 }
 
-type Group = 'pages' | 'accounts' | 'parties' | 'invoices' | 'bills' | 'receipts' | 'payments' | 'bank' | 'companies';
+type Group = 'pages' | 'accounts' | 'parties' | 'invoices' | 'bills' | 'receipts' | 'payments' | 'credits' | 'vendorCredits' | 'entries' | 'bank' | 'companies';
 
 interface Hit {
   group: Group;
@@ -44,6 +49,8 @@ interface Hit {
   icon?: string;
   /** Searched fields; the first is the primary one (ranked higher). */
   fields: (string | undefined)[];
+  /** Matched as a number. */
+  amount?: string;
 }
 
 /** Everything searchable in one company. Fetched once and cached briefly. */
@@ -54,13 +61,15 @@ interface CompanyData {
   receipts: ReceiptListItem[];
   bills: BillListItem[];
   payments: PaymentListItem[];
+  credits: Awaited<ReturnType<typeof listARCredits>>;
+  vendorCredits: Awaited<ReturnType<typeof listAPCredits>>;
   banks: BankAccount[];
 }
 
 // Refetched on focus once older than this, so a just-posted invoice shows up.
 const TTL_MS = 15_000;
 const PER_GROUP = 5;
-const GROUP_ORDER: Group[] = ['pages', 'invoices', 'bills', 'parties', 'accounts', 'receipts', 'payments', 'bank', 'companies'];
+const GROUP_ORDER: Group[] = ['pages', 'invoices', 'bills', 'parties', 'accounts', 'receipts', 'payments', 'credits', 'vendorCredits', 'entries', 'bank', 'companies'];
 
 // Module-level cache: the shell remounts on every route change, so caching
 // here keeps typing instant after the first load.
@@ -83,12 +92,27 @@ function loadCompany(cid: string): Promise<CompanyData> {
     soft(listARReceipts(cid)),
     soft(listAPBills(cid)),
     soft(listAPPayments(cid)),
+    soft(listARCredits(cid)),
+    soft(listAPCredits(cid)),
     soft(listBankAccounts(cid)),
-  ]).then(([accounts, parties, invoices, receipts, bills, payments, banks]) => ({
-    accounts, parties, invoices, receipts, bills, payments, banks,
+  ]).then(([accounts, parties, invoices, receipts, bills, payments, credits, vendorCredits, banks]) => ({
+    accounts, parties, invoices, receipts, bills, payments, credits, vendorCredits, banks,
   }));
   companyCache.set(cid, { at: Date.now(), data });
   return data;
+}
+
+/**
+ * Entries that are no document of their own list — cheques, other bank
+ * transactions, manual entries — of an amount, or with a line of it.
+ */
+async function entriesOf(cid: string, amount: string): Promise<JournalEntry[]> {
+  const pages = await Promise.all(['bank', 'manual'].map((source) =>
+    soft(listJournal(cid, { q: amount, source, limit: 20 }).then((p) => p.items))));
+  const u = toUnits(amount);
+  return pages.flat()
+    .filter((e) => e.entry_type !== 'reversal' && !e.reversed_by_id)
+    .sort((a, b) => Number(toUnits(b.total) === u) - Number(toUnits(a.total) === u) || b.entry_date.localeCompare(a.entry_date));
 }
 
 function loadCompanies(): Promise<Company[]> {
@@ -128,6 +152,9 @@ const GROUP_LABEL: Record<Group, TKey> = {
   bills: 'search.g.bills',
   receipts: 'search.g.receipts',
   payments: 'search.g.payments',
+  credits: 'ar.tab.credits',
+  vendorCredits: 'ap.tab.credits',
+  entries: 'search.g.entries',
   bank: 'search.g.bank',
   companies: 'search.g.companies',
 };
@@ -136,7 +163,8 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 
 /**
  * GlobalSearch — the toolbar search box. Finds pages, accounts, customers /
- * vendors, invoices, bills, receipts, payments, bank accounts and companies,
+ * vendors, invoices, bills, receipts, payments, credits, bank accounts and
+ * companies — and by amount also cheques, bank transactions and journal entries —
  * and jumps to the matching screen (pre-filtered via `?q=` where the target is
  * a list).
  *
@@ -190,8 +218,31 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
     Promise.all(jobs).finally(() => setLoading(false));
   }
 
+  // Entries are too many to load up front: an amount is looked up as typed.
+  const amount = queryAmount(query);
+  const [entries, setEntries] = useState<{ amount: string; items: JournalEntry[] } | null>(null);
+  const looking = !!companyID && amount !== '' && entries?.amount !== amount;
+  useEffect(() => {
+    if (!companyID || !amount) {
+      setEntries(null);
+      return;
+    }
+    let live = true;
+    const h = setTimeout(() => {
+      entriesOf(companyID, amount).then((items) => live && setEntries({ amount, items }));
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(h);
+    };
+  }, [companyID, amount]);
+
   const hits = useMemo<Hit[]>(() => {
     const out: Hit[] = [];
+    const voided = (status: string) => (status === 'void' ? t('status.void') : '');
+    // As the document lists word it.
+    const docStatus = (status: string) =>
+      status === 'posted' || status === 'partial' || status === 'paid' ? t(`status.doc.${status}`) : voided(status);
     for (const p of pages) {
       const label = t(p.key as TKey);
       out.push({ group: 'pages', id: p.to, title: label, to: p.to, icon: p.icon, fields: [label, PAGE_KEYWORDS[p.key]] });
@@ -222,37 +273,56 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
         out.push({
           group: 'invoices', id: i.id,
           title: i.invoice_no,
-          subtitle: [i.contact_name, i.issue_date, `${fmtUnits(toUnits(i.total))} ${i.currency}`, i.status].filter(Boolean).join(' · '),
+          subtitle: [i.contact_name, i.issue_date, `${fmtUnits(toUnits(i.total))} ${i.currency}`, docStatus(i.status)].filter(Boolean).join(' · '),
           to: `/c/${cid}/ar/invoices/${i.id}`,
-          fields: [i.invoice_no, i.contact_name, i.issue_date, i.total, i.status],
+          fields: [i.invoice_no, i.contact_name, i.issue_date, i.currency, i.status, docStatus(i.status)],
+          amount: i.total,
         });
       }
       for (const b of data.bills) {
         out.push({
           group: 'bills', id: b.id,
           title: b.bill_no,
-          subtitle: [b.vendor_name, b.vendor_ref, b.bill_date, `${fmtUnits(toUnits(b.total))} ${b.currency}`, b.status].filter(Boolean).join(' · '),
+          subtitle: [b.vendor_name, b.vendor_ref, b.bill_date, `${fmtUnits(toUnits(b.total))} ${b.currency}`, docStatus(b.status)].filter(Boolean).join(' · '),
           to: `/c/${cid}/ap/bills/${b.id}`,
-          fields: [b.bill_no, b.vendor_ref, b.vendor_name, b.bill_date, b.total, b.status],
+          fields: [b.bill_no, b.vendor_ref, b.vendor_name, b.bill_date, b.currency, b.status, docStatus(b.status)],
+          amount: b.total,
         });
       }
       for (const r of data.receipts) {
         out.push({
           group: 'receipts', id: r.id,
           title: r.payment_no,
-          subtitle: [r.contact_name, r.payment_date, `${fmtUnits(toUnits(r.amount))} ${r.currency}`].filter(Boolean).join(' · '),
+          subtitle: [r.contact_name, r.payment_date, `${fmtUnits(toUnits(r.amount))} ${r.currency}`, voided(r.status)].filter(Boolean).join(' · '),
           to: `/c/${cid}/ar/receipts/${r.id}`,
-          fields: [r.payment_no, r.contact_name, r.payment_date, r.amount],
+          fields: [r.payment_no, r.contact_name, r.payment_date, r.currency],
+          amount: r.amount,
         });
       }
       for (const p of data.payments) {
         out.push({
           group: 'payments', id: p.id,
           title: p.payment_no,
-          subtitle: [p.vendor_name, p.payment_date, `${fmtUnits(toUnits(p.amount))} ${p.currency}`].filter(Boolean).join(' · '),
+          subtitle: [p.vendor_name, p.payment_date, `${fmtUnits(toUnits(p.amount))} ${p.currency}`, voided(p.status)].filter(Boolean).join(' · '),
           to: `/c/${cid}/ap/payments/${p.id}`,
-          fields: [p.payment_no, p.vendor_name, p.payment_date, p.amount],
+          fields: [p.payment_no, p.vendor_name, p.payment_date, p.currency],
+          amount: p.amount,
         });
+      }
+      for (const [group, mod, list] of [
+        ['credits', 'ar', data.credits.map((x) => ({ ...x, party: x.contact_name }))],
+        ['vendorCredits', 'ap', data.vendorCredits.map((x) => ({ ...x, party: x.vendor_name }))],
+      ] as const) {
+        for (const x of list) {
+          out.push({
+            group, id: x.id,
+            title: x.credit_no,
+            subtitle: [x.party, x.issue_date, `${fmtUnits(toUnits(x.total))} ${x.currency}`, voided(x.status)].filter(Boolean).join(' · '),
+            to: `/c/${cid}/${mod}/credits/${x.id}`,
+            fields: [x.credit_no, x.party, x.issue_date, x.currency, voided(x.status)],
+            amount: x.total,
+          });
+        }
       }
       for (const b of data.banks) {
         out.push({
@@ -285,18 +355,28 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
     const byGroup = new Map<Group, { hit: Hit; s: number }[]>();
     for (const hit of hits) {
       if (!q && hit.group !== 'pages') continue;
-      const s = matchScore(q, hit.fields);
+      const s = matchScore(q, hit.fields, hit.amount);
       if (s <= 0) continue;
       const arr = byGroup.get(hit.group) ?? [];
       arr.push({ hit, s });
       byGroup.set(hit.group, arr);
+    }
+    // Already matched and ordered; a line's amount does not show in the total.
+    if (companyID && entries && entries.items.length > 0 && entries.amount === queryAmount(q)) {
+      byGroup.set('entries', entries.items.map((e, i) => ({
+        s: entries.items.length - i,
+        hit: {
+          group: 'entries', id: e.id, title: entryNo(e), to: `/c/${companyID}/entries/${e.id}`, fields: [],
+          subtitle: [entrySource(e, t), e.memo || e.line_memo, e.entry_date, fmtUnits(toUnits(e.total))].filter(Boolean).join(' · '),
+        },
+      })));
     }
     return GROUP_ORDER.filter((g) => byGroup.has(g)).map((g) => {
       const all = byGroup.get(g)!;
       if (q) all.sort((a, b) => b.s - a.s);
       return { group: g, total: all.length, hits: (q ? all.slice(0, PER_GROUP) : all).map((x) => x.hit) };
     });
-  }, [hits, query]);
+  }, [hits, query, entries, companyID, t]);
 
   const flat = useMemo(() => groups.flatMap((g) => g.hits), [groups]);
 
@@ -337,6 +417,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
 
   let idx = -1;
   const q = query.trim();
+  const marked = amountQuery(q);
 
   return (
     <div className="gsearch">
@@ -372,7 +453,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
           onMouseDown={(e) => e.preventDefault()}
         >
           {groups.length === 0 && (
-            <div className="gsearch-empty">{loading ? t('common.loading') : t('search.noResults')}</div>
+            <div className="gsearch-empty">{loading || looking ? t('common.loading') : t('search.noResults')}</div>
           )}
           {groups.map((g) => (
             <div key={g.group} className="gsearch-group">
@@ -395,9 +476,9 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
                     onClick={() => go(hit)}
                   >
                     {hit.icon && <span className="gsearch-icon">{hit.icon}</span>}
-                    <span className="gsearch-title"><Highlight text={hit.title} query={q} /></span>
+                    <span className="gsearch-title"><Highlight text={hit.title} query={marked} /></span>
                     {hit.subtitle && (
-                      <span className="gsearch-sub"><Highlight text={hit.subtitle} query={q} /></span>
+                      <span className="gsearch-sub"><Highlight text={hit.subtitle} query={marked} /></span>
                     )}
                   </div>
                 );

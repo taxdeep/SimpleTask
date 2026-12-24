@@ -785,6 +785,7 @@ interface CreditBase {
   currency: string;
   issue_date: string;
   status: string;
+  total: string;
   /** Not yet applied to an invoice or bill. */
   unallocated: string;
 }

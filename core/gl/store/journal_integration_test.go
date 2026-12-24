@@ -229,6 +229,11 @@ func TestJournalListAndDetail(t *testing.T) {
 			t.Errorf("search %q: %d entries, want %d", q, len(ids), want)
 		}
 	}
+	for q, want := range map[string]int{"40": 1, "$40.00": 1, "100.00": 1, "4": 0, "100.01": 0} {
+		if ids := list(glapi.JournalFilter{Query: q}); len(ids) != want {
+			t.Errorf("amount %q: %d entries, want %d", q, len(ids), want)
+		}
+	}
 	if ids := list(glapi.JournalFilter{Query: "1"}); len(ids) != 1 || ids[0] != a.EntryID {
 		t.Fatalf("entry number search: %v", ids)
 	}

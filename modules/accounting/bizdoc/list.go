@@ -135,7 +135,7 @@ type Spec struct {
 	Total     string   // amount summed into totals[].total
 	Balance   string   // amount summed into totals[].balance
 	Status    string   // display status expression
-	Search    []string // text expressions matched by q (ILIKE)
+	Search    []string // text expressions matched by q (ILIKE); q also finds Total when it is an amount
 	Sorts     map[string]string
 	SortDef   string            // default sort key, e.g. "-date"
 	Statuses  []string          // display statuses always present in status_counts
@@ -204,6 +204,11 @@ func (s Spec) filter(companyID platform.CompanyID, q Query) *where {
 		args := make([]any, len(parts))
 		for i := range args {
 			args[i] = pat
+		}
+		// An amount also finds the documents of exactly that total.
+		if amount := platform.SearchAmount(q.Q); amount != "" {
+			parts = append(parts, s.Total+" = ?::numeric")
+			args = append(args, amount)
 		}
 		w.add("("+strings.Join(parts, " OR ")+")", args...)
 	}

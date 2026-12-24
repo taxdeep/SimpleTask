@@ -7,6 +7,8 @@
 // The first field is the primary one (code / number / name): hits there rank
 // higher, and an exact or prefix hit ranks highest.
 
+import { fmtUnits, plainUnits, toUnits } from './money';
+
 /** Lower-case and trim; tolerant of null/undefined fields. */
 export function norm(s: string | null | undefined): string {
   return (s ?? '').toLowerCase().trim();
@@ -17,12 +19,45 @@ export function tokens(query: string): string[] {
   return norm(query).split(/\s+/).filter(Boolean);
 }
 
+/** A token as a plain amount ("$1,234.5" → "1234.5"); "" when it is not one. */
+function amountToken(tok: string): string {
+  return /^[$€£¥]?\d[\d,]*(\.\d*)?$/.test(tok) ? tok.replace(/[$€£¥,]/g, '') : '';
+}
+
+/** The query as one amount for the server to look up; "" when it is not one. */
+export function queryAmount(query: string): string {
+  const toks = tokens(query);
+  return toks.length === 1 ? amountToken(toks[0]).replace(/\.$/, '') : '';
+}
+
+/** The query with its amounts as they are shown ("1234.5" → "1,234.5"), for highlighting. */
+export function amountQuery(query: string): string {
+  return tokens(query).map((tok) => {
+    const a = amountToken(tok);
+    if (!a) return tok;
+    const [int, frac] = a.split('.');
+    return fmtUnits(toUnits(int), 0) + (frac === undefined ? '' : `.${frac}`);
+  }).join(' ');
+}
+
+/** Exactly this amount, or one that starts with it while it is being typed. */
+function amountScore(tok: string, amount: string): number {
+  const a = amountToken(tok);
+  if (!a) return 0;
+  const units = toUnits(amount);
+  if (toUnits(a) === units) return 80;
+  return plainUnits(units).startsWith(a) ? 5 : 0;
+}
+
 /**
  * Score how well `fields` match `query`. Returns 0 for no match (some token
  * missing), otherwise a positive score — higher is better. An empty query
  * matches everything with score 1.
+ *
+ * `amount` is matched as a number, not as text: "100.52" finds 100.52 but not
+ * 1,100.52, however either is written.
  */
-export function matchScore(query: string, fields: (string | null | undefined)[]): number {
+export function matchScore(query: string, fields: (string | null | undefined)[], amount?: string): number {
   const toks = tokens(query);
   if (toks.length === 0) return 1;
   const normed = fields.map(norm);
@@ -30,11 +65,14 @@ export function matchScore(query: string, fields: (string | null | undefined)[])
   const all = normed.join(' ');
   let score = 0;
   for (const tok of toks) {
-    if (!all.includes(tok)) return 0;
-    if (primary === tok) score += 100;
-    else if (primary.startsWith(tok)) score += 50;
-    else if (primary.includes(tok)) score += 20;
-    else score += 5;
+    const text = !all.includes(tok) ? 0
+      : primary === tok ? 100
+        : primary.startsWith(tok) ? 50
+          : primary.includes(tok) ? 20
+            : 5;
+    const best = Math.max(text, amount ? amountScore(tok, amount) : 0);
+    if (best === 0) return 0;
+    score += best;
   }
   // Prefer shorter primaries on ties ("4000" before "40001").
   return score + 1 / (1 + primary.length);

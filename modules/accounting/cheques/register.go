@@ -146,7 +146,7 @@ func (s *Service) SetNext(ctx context.Context, tx platform.Tx, code, number stri
 
 // Filter narrows a register.
 type Filter struct {
-	Query         string // part of the number, the payee or the memo
+	Query         string // part of the number, the payee or the memo, or the amount
 	Status        string // "" | issued | void
 	Limit, Offset int
 }
@@ -168,9 +168,11 @@ func (s *Service) Register(ctx context.Context, tx platform.Tx, code string, f F
 		WHERE c.company_id = $1 AND a.code = $2
 		  AND ($3 = '' OR c.status = $3)
 		  AND ($4 = '' OR strpos(c.number, $4) > 0 OR strpos(lower(c.payee), lower($4)) > 0
-		       OR strpos(lower(c.memo), lower($4)) > 0)
+		       OR strpos(lower(c.memo), lower($4)) > 0
+		       OR (c.source <> 'payroll' AND c.amount = NULLIF($7, '')::numeric))
 		ORDER BY c.number_no DESC LIMIT $5 OFFSET $6`,
-		string(tx.CompanyID()), code, f.Status, strings.TrimSpace(f.Query), f.Limit, f.Offset)
+		string(tx.CompanyID()), code, f.Status, strings.TrimSpace(f.Query), f.Limit, f.Offset,
+		platform.SearchAmount(f.Query))
 	if err != nil {
 		return p, fmt.Errorf("cheques: register: %w", err)
 	}

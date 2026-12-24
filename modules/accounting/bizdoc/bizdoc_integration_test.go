@@ -300,6 +300,23 @@ func seedAR(e *env) arData {
 	return d
 }
 
+// countTotal counts the invoices of exactly this total, over the whole list.
+func countTotal(e *env, total string) int {
+	e.t.Helper()
+	want, _ := platform.NewMoneyFromString(total)
+	items, _ := e.list("/ar/invoices?limit=100")
+	n := 0
+	for _, it := range items {
+		if m, _ := platform.NewMoneyFromString(it.(map[string]any)["total"].(string)); m.Equal(want) {
+			n++
+		}
+	}
+	if n == 0 {
+		e.t.Fatalf("no invoice of %s to search for", total)
+	}
+	return n
+}
+
 func TestInvoiceListFilters(t *testing.T) {
 	e := setup(t)
 	d := seedAR(e)
@@ -345,6 +362,9 @@ func TestInvoiceListFilters(t *testing.T) {
 		"q=po-77":                         1,
 		"q=ALPHA":                         1,
 		"q=100%25":                        0,
+		"q=1,000.00":                      countTotal(e, "1000"),
+		"q=%24200":                        countTotal(e, "200"),
+		"q=100.52":                        0,
 		"party=" + d.beta:                 2,
 		"currency=usd":                    1,
 		"from=2026-02-01&to=2026-03-01":   2,
@@ -412,6 +432,10 @@ func TestInvoiceListFilters(t *testing.T) {
 		t.Fatalf("ap bills q: %v", page)
 	}
 	count(t, "ap overdue", page["status_counts"].(map[string]any)["overdue"], 1)
+	for q, want := range map[string]int{"80": 1, "80.00": 1, "%2480": 1, "80.01": 0, "180": 0} {
+		_, page = e.list("/ap/bills?limit=10&q=" + q)
+		count(t, "ap bills of "+q, page["total_count"], want)
+	}
 }
 
 func TestDetails(t *testing.T) {
