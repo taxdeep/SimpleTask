@@ -123,6 +123,8 @@ type creditJSON struct {
 	Lines             []billLineJSON `json:"lines"`
 	// TaxOverrides: the credit note's tax per component, where it differs.
 	TaxOverrides []taxOverrideJSON `json:"tax_overrides"`
+	// ExchangeRate is the rate of a foreign document; "" is the day's own.
+	ExchangeRate string `json:"exchange_rate"`
 }
 
 func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
@@ -143,6 +145,11 @@ func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "tax.bad_override", err.Error())
 		return
 	}
+	rate, err := bizdoc.ParseRate(body.ExchangeRate)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "gl.bad_rate", err.Error())
+		return
+	}
 	var out Credit
 	err = s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var e error
@@ -150,7 +157,7 @@ func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
 			TaxOverrides: ovr,
 			CreditNo:     body.CreditNo, ContinueNumbering: body.ContinueNumbering, VendorID: body.VendorID, Currency: body.Currency,
 			IssueDate: platform.Date(body.IssueDate), IdemKey: body.IdemKey, Lines: lines,
-			VendorRef: body.VendorRef, Memo: body.Memo, SourceID: body.SourceID,
+			VendorRef: body.VendorRef, Memo: body.Memo, SourceID: body.SourceID, Rate: rate,
 		})
 		return e
 	})

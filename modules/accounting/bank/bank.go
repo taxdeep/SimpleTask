@@ -22,6 +22,7 @@ import (
 	gl_domain "citus/core/gl/domain"
 	"citus/core/platform"
 	bankmig "citus/modules/accounting/bank/migrations"
+	"citus/modules/accounting/bizdoc"
 	"citus/modules/accounting/cheques"
 )
 
@@ -188,6 +189,8 @@ type TransactionInput struct {
 	// ChequeNo is the number of the cheque a withdrawal was paid with; it
 	// also is the reference when none is given.
 	ChequeNo string
+	// Rate is the exchange rate on a foreign account; zero is the day's own.
+	Rate platform.Money
 }
 
 // CreateAccount creates a bank account together with its own GL asset account.
@@ -275,7 +278,7 @@ func (s *Service) CreateAccount(ctx context.Context, tx platform.Tx, in AccountI
 		if e != nil {
 			return Account{}, e
 		}
-		rate, e := s.rate(ctx, tx, cur, platform.Date(openDate))
+		rate, e := s.rate(ctx, tx, cur, platform.Date(openDate), platform.ZeroMoney())
 		if e != nil {
 			return Account{}, e
 		}
@@ -505,8 +508,9 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 		return Transaction{}, err
 	}
 	bankCode, currency := acc.code, acc.currency
-	// A foreign-currency account posts at the day's rate, like AR / AP.
-	rate, err := s.rate(ctx, tx, currency, in.Date)
+	// A foreign-currency account posts at the rate given or the day's own,
+	// like AR / AP.
+	rate, err := s.rate(ctx, tx, currency, in.Date, in.Rate)
 	if err != nil {
 		return Transaction{}, err
 	}
@@ -574,11 +578,12 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 }
 
 // rate is the base-currency rate of the account currency on a date (1 for
-// the base currency); a foreign currency without a rate is refused.
-func (s *Service) rate(ctx context.Context, tx platform.Tx, currency string, on platform.Date) (platform.Money, error) {
-	_, r, err := s.eng.Currency().Rates().ConvertToBase(ctx, tx, currency, platform.NewMoneyFromInt(1), on)
+// the base currency) unless one is given; a foreign currency without a rate
+// is refused.
+func (s *Service) rate(ctx context.Context, tx platform.Tx, currency string, on platform.Date, given platform.Money) (platform.Money, error) {
+	r, err := bizdoc.DocRate(ctx, tx, s.eng.Currency().Rates(), currency, on, given)
 	if err != nil {
-		return platform.Money{}, fmt.Errorf("bank: no %s exchange rate for %s: %w", currency, on, err)
+		return platform.Money{}, fmt.Errorf("bank: %w", err)
 	}
 	return r, nil
 }

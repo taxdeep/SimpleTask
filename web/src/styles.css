@@ -1248,3 +1248,30 @@ input.w-180, select.w-180 { width: 190px; }
   .chq-sheet:not(.sample) .cq-guide { display: none; }
   .chq-sheet:not(.sample) :is(.cq-payee, .cq-words, .cq-memo, .cq-sign, .chq-face, .chq-stub) { border-color: transparent; }
 }
+
+/* ── Exchange rate field, period-end revaluation ───────────────────────── */
+.fx-rate { width: 210px; }
+.fx-rate input { width: 100%; }
+.fx-rate small { font-size: 12px; }
+.fx-rate small .link { font-size: inherit; }
+.fx-rate input.invalid { border-color: #d1242f; background: #fff1f0; }
+.form-row > .fx-rate { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.rv-page { max-width: 1120px; }
+.rv-intro { margin: 0; max-width: 860px; }
+.rv-head { align-items: flex-start; margin-bottom: 12px; }
+.rv-page .ui-messagebar { margin: 0 0 12px; }
+.rv-scroll { overflow-x: auto; }
+.rv-lines td { vertical-align: top; }
+.rv-open { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.rv-open:hover { color: var(--accent); }
+.rv-doc td { background: #fbfcfe; font-size: 12px; }
+.rv-doc td:nth-child(2) { padding-left: 26px; }
+.rv-out td { color: var(--muted); }
+.rv-out .ar-late, .rv-out .rv-gain { color: inherit; }
+.rv-gain { color: var(--ok); }
+.rv-foot { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin: 10px 0; }
+.rv-foot > p { margin: 0; max-width: 520px; }
+.rv-foot .doc-tax { margin: 0; flex: none; }
+.rv-page a { color: var(--accent); text-decoration: none; }
+.rv-links a { margin-right: 8px; }
+.rv-page .entry-actions > span { margin-right: auto; }

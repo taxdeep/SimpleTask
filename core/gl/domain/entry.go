@@ -37,10 +37,11 @@ func ValidateBalanced(lines []Line) error {
 
 // ValidateLineSides checks that each line has exactly one non-zero side, in both
 // original and base currency. This mirrors the database CHECK constraints so the
-// application can return a friendly error before hitting the DB.
-func ValidateLineSides(lines []Line) error {
+// application can return a friendly error before hitting the DB. With baseOnly
+// (an exchange revaluation) a line may have no original amount at all.
+func ValidateLineSides(lines []Line, baseOnly bool) error {
 	for i, l := range lines {
-		if (l.Debit.IsZero() && l.Credit.IsZero()) || (!l.Debit.IsZero() && !l.Credit.IsZero()) {
+		if (l.BaseOnly() && !baseOnly) || (!l.Debit.IsZero() && !l.Credit.IsZero()) {
 			return &InputError{Code: "gl.line_sides", Msg: fmt.Sprintf("gl: line %d must have exactly one non-zero side", i+1)}
 		}
 		if (l.BaseDebit.IsZero() && l.BaseCredit.IsZero()) || (!l.BaseDebit.IsZero() && !l.BaseCredit.IsZero()) {
@@ -136,6 +137,10 @@ type Line struct {
 	ContactID   string
 	TaxCodeID   string
 }
+
+// BaseOnly reports a line without an original amount: it changes only the
+// base-currency value of a foreign balance.
+func (l Line) BaseOnly() bool { return l.Debit.IsZero() && l.Credit.IsZero() }
 
 // Entry is the domain aggregate for a journal entry.
 type Entry struct {

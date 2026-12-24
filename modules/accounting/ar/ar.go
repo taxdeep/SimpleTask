@@ -116,6 +116,8 @@ type InvoiceInput struct {
 	// Reference is the customer's PO or other reference; Memo is free text.
 	Reference string
 	Memo      string
+	// Rate is the exchange rate of a foreign invoice; zero is the day's own.
+	Rate platform.Money
 	// SourceType / SourceID link the invoice to the document it was
 	// converted from (quote, so); stored only, no conversion logic yet.
 	SourceType string
@@ -161,9 +163,11 @@ type PaymentInput struct {
 	// setting default_bank_account, else the undeposited funds account
 	// (deposited to a bank later in a bank deposit).
 	AccountCode string
-	Reference   string // cheque or transfer number
-	Method      string // cash | cheque | transfer | card | other, or empty
-	Memo        string
+	// Rate is the exchange rate of a foreign receipt; zero is the day's own.
+	Rate      platform.Money
+	Reference string // cheque or transfer number
+	Method    string // cash | cheque | transfer | card | other, or empty
+	Memo      string
 	// CreditApplications apply credit notes to invoices in the same
 	// transaction. With Amount 0 the request only applies credits: no
 	// receipt is created.

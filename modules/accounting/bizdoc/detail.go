@@ -159,6 +159,10 @@ func DocDetail(ctx context.Context, tx platform.Tx, s DocSpec, statusSQL, id str
 	if err != nil {
 		return nil, err
 	}
+	rate, err := PostedRate(ctx, tx, glEntry, currency)
+	if err != nil {
+		return nil, err
+	}
 	var source *SourceRef
 	if srcType != "" {
 		source = &SourceRef{Type: srcType, ID: srcID}
@@ -171,7 +175,7 @@ func DocDetail(ctx context.Context, tx platform.Tx, s DocSpec, statusSQL, id str
 	}
 	return map[string]any{
 		"id": docID, s.NumberKey: number, s.PartyKey: party, s.PartyName: partyName,
-		"currency": currency, s.DateKey: date, "due_date": due, "status": status, "overdue": overdue,
+		"currency": currency, "exchange_rate": rate, s.DateKey: date, "due_date": due, "status": status, "overdue": overdue,
 		s.RefKey: ref, "memo": memo,
 		"lines": lines, "subtotal": subtotal, "tax_total": taxTotal, "tax_breakdown": taxes,
 		"total": total, "amount_paid": paid, "balance": balance,
@@ -233,9 +237,13 @@ func PaymentDetail(ctx context.Context, tx platform.Tx, s PaymentSpec, id string
 	if err != nil {
 		return nil, err
 	}
+	rate, err := PostedRate(ctx, tx, glEntry, currency)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"id": payID, "payment_no": number, s.PartyKey: party, s.PartyName: partyName,
-		"currency": currency, "payment_date": date, "status": status, "amount": amount,
+		"currency": currency, "exchange_rate": rate, "payment_date": date, "status": status, "amount": amount,
 		"allocated": allocated, "unallocated": unallocated,
 		"account_code": account, "account_name": accountName, "reference": ref, "method": method, "memo": memo,
 		"gl_entry_id": glEntry, "created_at": createdAt.UTC().Format(time.RFC3339),

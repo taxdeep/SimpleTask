@@ -36,6 +36,8 @@ type CreditInput struct {
 	Lines             []BillLineInput
 	VendorRef         string
 	Memo              string
+	// Rate is the exchange rate of a foreign vendor credit; zero is the day's own.
+	Rate platform.Money
 	// SourceID is the bill the credit is issued against: the credit is
 	// allocated to it at once, up to its open balance. Vendor and currency
 	// default to the bill's and must match it.
@@ -102,7 +104,7 @@ func (s *Service) PostCredit(ctx context.Context, tx platform.Tx, in CreditInput
 		return Credit{}, cerr
 	}
 	in.Currency = cur
-	rate, err := s.resolveRate(ctx, tx, in.Currency, in.IssueDate)
+	rate, err := s.resolveRate(ctx, tx, in.Currency, in.IssueDate, in.Rate)
 	if err != nil {
 		return Credit{}, err
 	}

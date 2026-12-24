@@ -111,6 +111,8 @@ type BillInput struct {
 	// VendorRef is the vendor's own invoice number; Memo is free text.
 	VendorRef string
 	Memo      string
+	// Rate is the exchange rate of a foreign bill; zero is the day's own.
+	Rate platform.Money
 	// SourceType / SourceID link the bill to the document it was converted
 	// from (po); stored only, no conversion logic yet.
 	SourceType string
@@ -157,9 +159,11 @@ type PaymentInput struct {
 	// AccountCode is the bank / cash account credited; empty means
 	// DefaultCashAccount (1000), as before.
 	AccountCode string
-	Reference   string // cheque or transfer number
-	Method      string // cash | cheque | transfer | card | other, or empty
-	Memo        string
+	// Rate is the exchange rate of a foreign payment; zero is the day's own.
+	Rate      platform.Money
+	Reference string // cheque or transfer number
+	Method    string // cash | cheque | transfer | card | other, or empty
+	Memo      string
 	// CreditApplications apply vendor credits to bills in the same
 	// transaction. With Amount 0 the request only applies credits: no
 	// payment is created.
@@ -202,13 +206,9 @@ func (s *Service) PostBill(ctx context.Context, tx platform.Tx, b BillInput) (Bi
 		return Bill{}, &bizdoc.NumberTakenError{Number: no}
 	}
 
-	// Resolve the base-currency rate once for the whole bill. Each line shares
-	// the bill currency, so a single conversion factor applies. The previous
-	// day's closing rate is used (ADR 2.10: a bill dated D posts at the D-1
-	// close); ConvertToBase also handles the base-currency identity (rate 1)
-	// and backfills a missing rate from the fx source. A missing rate is a
-	// hard error: a foreign bill is refused rather than posted at rate 1.
-	rate, err := s.resolveRate(ctx, tx, b.Currency, b.BillDate)
+	// One rate for the whole bill: the one given, or the previous day's close
+	// (ADR 2.10: a bill dated D posts at the D-1 close).
+	rate, err := s.resolveRate(ctx, tx, b.Currency, b.BillDate, b.Rate)
 	if err != nil {
 		return Bill{}, err
 	}
@@ -310,7 +310,7 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 		return Payment{}, &bizdoc.NumberTakenError{Number: no}
 	}
 
-	rate, err := s.resolveRate(ctx, tx, p.Currency, p.PaymentDate)
+	rate, err := s.resolveRate(ctx, tx, p.Currency, p.PaymentDate, p.Rate)
 	if err != nil {
 		return Payment{}, err
 	}
@@ -414,21 +414,8 @@ func registerCheque(ctx context.Context, tx platform.Tx, p PaymentInput, payID, 
 	}, []cheques.Item{{Number: p.Reference, Payee: payee, Amount: p.Amount}})
 }
 
-// resolveRate returns the base-currency amount and rate for a foreign-currency
-// amount dated on. It uses the previous day's closing rate via the currency
-// engine (which backfills a missing rate from the fx source), and returns
-// amount/1 unchanged when currency is the base currency. A foreign amount with
-// no obtainable rate is a hard error (never post at rate 1).
-func (s *Service) resolveRate(ctx context.Context, tx platform.Tx, currency string, on platform.Date) (platform.Money, error) {
-	// The actual amount is applied per line; here we only need to confirm a
-	// rate is resolvable. We resolve against a 1-unit amount and return the
-	// rate; callers multiply line amounts by this rate for Base*.
-	if currency == "" {
-		return platform.NewMoneyFromInt(1), nil
-	}
-	_, rate, err := s.eng.Currency().Rates().ConvertToBase(ctx, tx, currency, platform.NewMoneyFromInt(1), on)
-	if err != nil {
-		return platform.ZeroMoney(), fmt.Errorf("ap: resolve rate for %s on %s: %w", currency, on, err)
-	}
-	return rate, nil
+// resolveRate is the rate a document posts at: the one given, or the day's
+// own (bizdoc.DocRate). Callers multiply line amounts by it.
+func (s *Service) resolveRate(ctx context.Context, tx platform.Tx, currency string, on platform.Date, given platform.Money) (platform.Money, error) {
+	return bizdoc.DocRate(ctx, tx, s.eng.Currency().Rates(), currency, on, given)
 }

@@ -118,11 +118,15 @@ type Account struct {
 // owned by the bank module (it is created and maintained there) but open to
 // every source, as in QuickBooks / Sage: a manual entry may record a
 // shareholder loan deposited or a transfer, and reconciliation reads the
-// ledger lines whatever their source. Keep in step with
-// gl.fn_check_control_account (migration 0006).
+// ledger lines whatever their source. The one exception is a revaluation line
+// (SourceFX). Keep in step with gl.fn_check_control_account (migration 0011).
 func RestrictsPosting(module string) bool {
 	return module != "" && module != "bank"
 }
+
+// SourceFX is the source module of exchange revaluations, the only one whose
+// lines may have a base amount without an original amount.
+const SourceFX = "fx"
 
 // AccountType is one of five account categories (ADR 2.1).
 type AccountType string

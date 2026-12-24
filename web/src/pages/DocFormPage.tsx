@@ -18,6 +18,7 @@ import { useCompany } from '../lib/useCompany';
 import Combobox from '../components/Combobox';
 import { DocNumberField } from '../components/DocNumberField';
 import DocTax, { lineAmount, type TaxOverrides } from '../components/DocTax';
+import { RateField, useExchangeRate } from '../components/ExchangeRate';
 import LineGrid from '../components/LineGrid';
 import { Combobox as PartyBox, confirm, DatePicker, Select, toast } from '../ui';
 
@@ -149,6 +150,7 @@ function Form({ mod, kind, companyID, from, list, onAnother }: {
   const customerOpts = useMemo(() => partyOptions(customers, t('party.bothMark')), [customers, t]);
   const customer = customers.find((p) => p.id === contact);
   const currency = currencyPick || (customer && cur.codes.includes(customer.currency) ? customer.currency : '') || cur.base;
+  const fx = useExchangeRate(companyID, currency, cur.base, date);
   const accountOpts = useMemo(() => postableOptions(chart.accounts, mod === 'ar'
     ? { types: ['income', 'expense'], bank: false }
     : { types: ['expense', 'asset'], currency, base: cur.base, bank: false }), [chart.accounts, mod, currency, cur.base]);
@@ -223,7 +225,7 @@ function Form({ mod, kind, companyID, from, list, onAnother }: {
       if (l.qty.trim() && !isNumber(l.qty)) return m('err.qty').replace('{n}', n);
       if (!isNumber(l.unit_price)) return m('err.price').replace('{n}', n);
     }
-    return any ? '' : m('err.lines');
+    return any ? fx.problem : m('err.lines');
   }
 
   /** A bill's number is ours, so entering one vendor invoice twice is caught by the vendor's number. */
@@ -255,6 +257,7 @@ function Form({ mod, kind, companyID, from, list, onAnother }: {
         goOn: number.goOn,
         party_id: contact,
         currency,
+        exchange_rate: fx.value,
         date,
         due_date: credit ? undefined : due,
         source_id: against?.id,
@@ -331,6 +334,7 @@ function Form({ mod, kind, companyID, from, list, onAnother }: {
           <span>{m('memo')}</span>
           <input value={memo} onChange={(e) => { setMemo(e.target.value); setTouched(true); }} aria-label={m('memo')} autoComplete="off" />
         </div>
+        <RateField fx={fx} onTouched={() => setTouched(true)} />
       </div>
 
       <div className="je-grid">
@@ -380,6 +384,7 @@ function Form({ mod, kind, companyID, from, list, onAnother }: {
         <div className="totals">
           <span className="lbl">{t('doc.grandTotal')}</span>
           <b>{fmtUnits(toUnits(gross))} {currency}</b>
+          {fx.foreign && <span className="muted small">≈ {fx.inBase(toUnits(gross)) || '—'}</span>}
         </div>
         {!against && <button onClick={() => post(true)} disabled={busy} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>}
         <button className="primary" onClick={() => post(false)} disabled={busy} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : 'ledger.post')}</button>

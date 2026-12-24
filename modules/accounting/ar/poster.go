@@ -41,7 +41,7 @@ func (s *Service) postInvoice(ctx context.Context, tx platform.Tx, inv InvoiceIn
 		return Invoice{}, &bizdoc.NumberTakenError{Number: no}
 	}
 
-	rate, err := s.resolveRate(ctx, tx, inv.Currency, inv.IssueDate)
+	rate, err := s.resolveRate(ctx, tx, inv.Currency, inv.IssueDate, inv.Rate)
 	if err != nil {
 		return Invoice{}, err
 	}
@@ -141,7 +141,7 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 		return Payment{}, &bizdoc.NumberTakenError{Number: no}
 	}
 
-	rate, err := s.resolveRate(ctx, tx, pay.Currency, pay.PaymentDate)
+	rate, err := s.resolveRate(ctx, tx, pay.Currency, pay.PaymentDate, pay.Rate)
 	if err != nil {
 		return Payment{}, err
 	}
@@ -235,17 +235,8 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 	}, nil
 }
 
-// resolveRate returns the base-currency rate for a foreign-currency document
-// dated on, using the previous day's closing rate via the currency engine
-// (which backfills a missing rate from the fx source). An empty/base currency
-// returns rate 1; a foreign amount with no obtainable rate is a hard error.
-func (s *Service) resolveRate(ctx context.Context, tx platform.Tx, currency string, on platform.Date) (platform.Money, error) {
-	if currency == "" {
-		return platform.NewMoneyFromInt(1), nil
-	}
-	_, rate, err := s.eng.Currency().Rates().ConvertToBase(ctx, tx, currency, platform.NewMoneyFromInt(1), on)
-	if err != nil {
-		return platform.ZeroMoney(), fmt.Errorf("ar: resolve rate for %s on %s: %w", currency, on, err)
-	}
-	return rate, nil
+// resolveRate is the rate a document posts at: the one given, or the day's
+// own (bizdoc.DocRate).
+func (s *Service) resolveRate(ctx context.Context, tx platform.Tx, currency string, on platform.Date, given platform.Money) (platform.Money, error) {
+	return bizdoc.DocRate(ctx, tx, s.eng.Currency().Rates(), currency, on, given)
 }

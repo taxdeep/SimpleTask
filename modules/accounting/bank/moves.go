@@ -251,11 +251,11 @@ func (s *Service) Transfer(ctx context.Context, tx platform.Tx, in TransferInput
 		return Transaction{}, refuse("to_amount_required", "enter the %s amount received", to.Currency)
 	}
 
-	rateFrom, err := s.rate(ctx, tx, from.Currency, in.Date)
+	rateFrom, err := s.rate(ctx, tx, from.Currency, in.Date, platform.ZeroMoney())
 	if err != nil {
 		return Transaction{}, err
 	}
-	rateTo, err := s.rate(ctx, tx, to.Currency, in.Date)
+	rateTo, err := s.rate(ctx, tx, to.Currency, in.Date, platform.ZeroMoney())
 	if err != nil {
 		return Transaction{}, err
 	}

@@ -4,6 +4,7 @@ import { listPeriods, setPeriodStatus, yearEndClose, monthEndClose, openFiscalYe
 import { useFiscalYear } from '../lib/useFiscalYear';
 import { useLang } from '../lib/i18n';
 import { entryNo } from '../lib/journal';
+import { revaluationDue } from '../lib/revaluation';
 import type { PeriodInfo } from '../lib/types';
 import { confirm } from '../ui';
 
@@ -70,9 +71,16 @@ export default function PeriodsPage() {
     }
   }
 
+  /** What closing on a date should be reminded of; the close itself is not held up. */
+  async function withReminder(what: string, date?: string): Promise<string> {
+    const due = date ? await revaluationDue(companyID, date).catch(() => '' as const) : '';
+    return due ? `${what} — ${t(`reval.due.${due}`).replace('{date}', date!)}` : what;
+  }
+
   async function handleYearEnd() {
     const year = closeYear ?? currentYear;
-    if (!(await confirm({ title: `${t('period.yearEnd')}?`, body: String(year), confirmLabel: t('period.yearEnd') }))) return;
+    const end = periods.filter((p) => p.fiscal_year === year && p.status === 'open').map((p) => p.end_date).sort().pop();
+    if (!(await confirm({ title: `${t('period.yearEnd')}?`, body: await withReminder(String(year), end), confirmLabel: t('period.yearEnd') }))) return;
     setError(''); setOk(''); setBusy(true);
     try {
       const res = await yearEndClose(companyID, year);
@@ -86,7 +94,7 @@ export default function PeriodsPage() {
   }
 
   async function handleMonthClose(p: PeriodInfo) {
-    if (!(await confirm({ title: `${t('period.monthClose')}?`, body: `${p.fiscal_year}-P${p.period_no}`, confirmLabel: t('period.monthClose') }))) return;
+    if (!(await confirm({ title: `${t('period.monthClose')}?`, body: await withReminder(`${p.fiscal_year}-P${p.period_no}`, p.end_date), confirmLabel: t('period.monthClose') }))) return;
     setError(''); setOk(''); setBusy(true);
     try {
       const res = await monthEndClose(companyID, p.id);

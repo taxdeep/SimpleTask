@@ -83,6 +83,8 @@ export interface WrittenCheque {
   lines: { account_code: string; account_name: string; description: string; tax_code: string; amount: string }[];
   taxes: { code: string; name: string; amount: string; recoverable: string }[];
   created_by_name: string;
+  /** Base currency per unit; "" when it has no entry. */
+  exchange_rate?: string;
 }
 
 export interface ChequeInput {
@@ -95,6 +97,8 @@ export interface ChequeInput {
   tax_included: boolean;
   lines: { account_code: string; description: string; amount: string; tax_code: string }[];
   tax_overrides: { code: string; amount: string }[];
+  /** Left out: the published rate of the date. */
+  exchange_rate?: string;
   idempotency_key: string;
 }
 

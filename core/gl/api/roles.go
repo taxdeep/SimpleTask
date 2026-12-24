@@ -23,7 +23,10 @@ const (
 	RoleRetainedEarnings Role = "retained_earnings"
 	RoleOpeningEquity    Role = "opening_equity"
 	RoleFXGainLoss       Role = "fx_gain_loss"
-	RoleDefaultCash      Role = "default_cash"
+	// RoleFXUnrealized takes the period-end revaluation of open foreign
+	// balances, apart from RoleFXGainLoss (realized differences).
+	RoleFXUnrealized Role = "fx_unrealized"
+	RoleDefaultCash  Role = "default_cash"
 	// RoleUndepositedFunds holds receipts until they are deposited to a bank
 	// account in one batch (bank deposit), so a deposit slip of several
 	// cheques is one line on the bank statement and in the books.
@@ -57,6 +60,7 @@ var Roles = []RoleSpec{
 	{RoleRetainedEarnings, "3200", "Retained Earnings", AccountEquity, false, false},
 	{RoleOpeningEquity, "3900", "Opening Balance Equity", AccountEquity, true, true},
 	{RoleFXGainLoss, "7900", "Exchange Gain or Loss", AccountExpense, true, true},
+	{RoleFXUnrealized, "7910", "Unrealized Exchange Gain or Loss", AccountExpense, true, true},
 	{RoleDefaultCash, "1000", "Cash", AccountAsset, false, true},
 	{RoleUndepositedFunds, "1050", "Undeposited Funds", AccountAsset, true, true},
 	{RoleSalesTax, "2200", "GST/HST Collected", AccountLiability, false, true},

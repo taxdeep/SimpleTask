@@ -355,6 +355,8 @@ type txJSON struct {
 		TaxCode string `json:"tax_code"`
 		Memo    string `json:"memo"`
 	} `json:"lines"`
+	// ExchangeRate is the rate on a foreign account; "" is the day's own.
+	ExchangeRate string `json:"exchange_rate"`
 }
 
 // money parses an optional wire amount: "" is zero.
@@ -383,6 +385,11 @@ func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
 		badRequest(w, "invalid amount")
 		return
 	}
+	rate, err := bizdoc.ParseRate(body.ExchangeRate)
+	if err != nil {
+		writeBankErr(w, err)
+		return
+	}
 	var lines []SplitLine
 	for i, l := range body.Lines {
 		a, ok := money(l.Amount)
@@ -393,13 +400,13 @@ func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
 		lines = append(lines, SplitLine{Account: l.Account, Amount: a, TaxCode: l.TaxCode, Memo: l.Memo})
 	}
 	var out Transaction
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+	err = s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var e error
 		out, e = s.svc.PostTransaction(req.Context(), tx, TransactionInput{
 			AccountID: body.AccountID, Date: platform.Date(body.Date),
 			Description: body.Description, Amount: amt,
 			CounterAccount: body.CounterAccount, TaxCode: body.TaxCode, IdemKey: body.IdemKey,
-			Lines: lines, Reference: body.Reference, ChequeNo: body.ChequeNo,
+			Lines: lines, Reference: body.Reference, ChequeNo: body.ChequeNo, Rate: rate,
 		})
 		return e
 	})
@@ -429,13 +436,19 @@ func (s *Server) writeCheque(w http.ResponseWriter, req *http.Request) {
 			Code   string `json:"code"`
 			Amount string `json:"amount"`
 		} `json:"tax_overrides"`
-		IdemKey string `json:"idempotency_key"`
+		ExchangeRate string `json:"exchange_rate"`
+		IdemKey      string `json:"idempotency_key"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		badRequest(w, err.Error())
 		return
 	}
-	in := ChequeInput{AccountID: body.AccountID, Date: platform.Date(body.Date), PayeeID: body.PayeeID, Payee: body.Payee,
+	rate, err := bizdoc.ParseRate(body.ExchangeRate)
+	if err != nil {
+		writeBankErr(w, err)
+		return
+	}
+	in := ChequeInput{Rate: rate, AccountID: body.AccountID, Date: platform.Date(body.Date), PayeeID: body.PayeeID, Payee: body.Payee,
 		Number: body.ChequeNo, Memo: body.Memo, TaxIncluded: body.TaxIncluded, IdemKey: body.IdemKey}
 	for i, l := range body.Lines {
 		a, ok := money(l.Amount)

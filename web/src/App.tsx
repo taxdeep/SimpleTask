@@ -36,6 +36,7 @@ import ReconcilePage from './pages/ReconcilePage';
 import PayrollPage from './pages/PayrollPage';
 import TaxPage from './pages/TaxPage';
 import RatesPage from './pages/RatesPage';
+import RevaluationPage from './pages/RevaluationPage';
 
 const IS_DEV = (import.meta as ImportMeta & { env: { DEV: boolean } }).env.DEV;
 const UiShowcasePage = IS_DEV
@@ -413,6 +414,14 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
             <RatesPage />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/revaluation"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <RevaluationPage />
           </CompanyRoute>
         }
       />

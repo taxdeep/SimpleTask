@@ -120,6 +120,8 @@ type creditJSON struct {
 	Memo              string     `json:"memo"`
 	SourceID          string     `json:"source_id"`
 	Lines             []lineJSON `json:"lines"`
+	// ExchangeRate is the rate of a foreign document; "" is the day's own.
+	ExchangeRate string `json:"exchange_rate"`
 }
 
 func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
@@ -135,13 +137,18 @@ func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
 			Qty: mustMoney(l.Qty), UnitPrice: mustMoney(l.UnitPrice), TaxCodeID: l.TaxCodeID,
 			SourceLineID: l.SourceLineID})
 	}
+	rate, err := bizdoc.ParseRate(body.ExchangeRate)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "gl.bad_rate", err.Error())
+		return
+	}
 	var out Credit
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+	err = s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var e error
 		out, e = s.svc.PostCredit(req.Context(), tx, CreditInput{
 			CreditNo: body.CreditNo, ContinueNumbering: body.ContinueNumbering, ContactID: body.ContactID, Currency: body.Currency,
 			IssueDate: platform.Date(body.IssueDate), IdemKey: body.IdemKey, Lines: lines,
-			Reference: body.Reference, Memo: body.Memo, SourceID: body.SourceID,
+			Reference: body.Reference, Memo: body.Memo, SourceID: body.SourceID, Rate: rate,
 		})
 		return e
 	})

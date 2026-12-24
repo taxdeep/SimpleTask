@@ -69,6 +69,7 @@ export default function AppShell({
       { to: `${base}/periods`, key: 'nav.periods' },
       { to: `${base}/tax`, key: 'nav.tax' },
       { to: `${base}/rates`, key: 'nav.rates' },
+      { to: `${base}/revaluation`, key: 'nav.revaluation' },
     ] },
     { to: `${base}/reports`, key: 'nav.reports', icon: BarChart3 },
     { to: `${base}/payroll`, key: 'nav.payroll', icon: Banknote, show: seesPayroll },

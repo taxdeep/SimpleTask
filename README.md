@@ -22,7 +22,7 @@ core/                  平台层，所有模块共用（不 import 任何功能�
   migrate/ provision/ setup/ audit/ outbox/ testdb/
 modules/
   accounting/          会计模块：ar 应收、ap 应付、settle 核销、bank 银行账户、信用卡与对账、
-                       cheques 支票号登记与打印、tax 税、fx 汇率抓取、reporting 报表、
+                       cheques 支票号登记与打印、tax 税、fx 汇率抓取与外币重估、reporting 报表、
                        numcheck 编号检查；bizdoc 单据列表与编号、purchase 采购行与税额
                        （后两个是共用代码）
   payroll/             工资模块（加拿大，魁北克除外）：员工、工资单，定稿时经 Poster 过账

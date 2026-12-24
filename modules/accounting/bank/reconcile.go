@@ -382,6 +382,7 @@ func (s *Service) SetCleared(ctx context.Context, tx platform.Tx, id string, lin
 		FROM gl.journal_lines l
 		JOIN gl.journal_entries e ON e.id = l.entry_id
 		WHERE l.id = ANY($2::uuid[]) AND l.account_id = $3::uuid
+		  AND (l.debit <> 0 OR l.credit <> 0)
 		  AND e.status = 'posted' AND e.entry_date <= $4::date
 		ON CONFLICT (journal_line_id) DO NOTHING`,
 		id, lineIDs, gl, r.StatementDate, string(tx.UserID())); err != nil {
@@ -448,7 +449,7 @@ func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id
 	var rate platform.Money
 	if !r.ServiceCharge.IsZero() || !r.InterestEarned.IsZero() {
 		var err error
-		if rate, err = s.rate(ctx, tx, currency, platform.Date(r.StatementDate)); err != nil {
+		if rate, err = s.rate(ctx, tx, currency, platform.Date(r.StatementDate), platform.ZeroMoney()); err != nil {
 			return Reconciliation{}, recFail("adjustment_post_failed", "%v", err)
 		}
 	}
@@ -683,6 +684,8 @@ func (s *Service) ReconciliationReport(ctx context.Context, tx platform.Tx, id s
 		LEFT JOIN bank.reconciliations rr ON rr.id = c.reconciliation_id
 		WHERE l.account_id = $1::uuid
 		  AND (c.reconciliation_id = $2::uuid OR e.entry_date <= $3::date)
+		  -- An exchange revaluation moves no money (gl migration 0011).
+		  AND (l.debit <> 0 OR l.credit <> 0)
 		  -- A voided bank transaction and its reversal cancel out: neither
 		  -- is an outstanding item (a void is refused once reconciled).
 		  AND NOT EXISTS (SELECT 1 FROM bank.transactions bt

@@ -16,6 +16,7 @@ import {
 import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
 import type { BankAccount, RegisterLine, UndepositedItem } from '../lib/types';
+import { RateField, useExchangeRate } from '../components/ExchangeRate';
 import LineGrid, { parseAmount } from '../components/LineGrid';
 import Combobox from '../components/Combobox';
 import { entryNo, MODULE_LABEL, sourceNo } from '../lib/journal';
@@ -43,10 +44,12 @@ interface DraftTx {
   tax: string;
   /** Cheque number of a withdrawal. */
   cheque: string;
+  /** Exchange rate of a foreign account's line; empty: the published one of the date. */
+  rate: string;
 }
 let nextTxId = 1;
 function mkTx(date: string): DraftTx {
-  return { id: nextTxId++, date, desc: '', dir: 'in', amount: '', counter: '', tax: '', cheque: '' };
+  return { id: nextTxId++, date, desc: '', dir: 'in', amount: '', counter: '', tax: '', cheque: '', rate: '' };
 }
 
 /** One counter line of a split transaction. */
@@ -212,6 +215,10 @@ export default function BankPage() {
   const selected = accounts.find((a) => a.id === selectedId);
   const card = isCard(selected);
   const chequeNext = nextCheque(books, selected?.gl_code ?? '');
+  const foreign = !!selected && !!cur.base && selected.currency !== cur.base;
+  /** Where the grid shows the exchange rate, after the cheque number. */
+  const rateCol = !foreign ? -1 : card ? 6 : 7;
+  const spFx = useExchangeRate(companyID, selected?.currency ?? '', cur.base, spDate);
   const activeBanks = accounts.filter((a) => a.is_active && !isCard(a));
   const activeCards = accounts.filter((a) => a.is_active && isCard(a));
   const inactive = accounts.filter((a) => !a.is_active);
@@ -341,7 +348,9 @@ export default function BankPage() {
         }
         if (rowVals[4] !== undefined) target.counter = rowVals[4].trim();
         if (rowVals[5] !== undefined) target.tax = rowVals[5].trim();
-        if (rowVals[6] !== undefined && !card) target.cheque = rowVals[6].trim();
+        const rest = rowVals.slice(6);
+        if (!card && rest[0] !== undefined) target.cheque = rest.shift()!.trim();
+        if (foreign && rest[0] !== undefined) target.rate = rest[0].trim();
       });
       return next;
     });
@@ -361,6 +370,7 @@ export default function BankPage() {
         else if (col === 3) next[i] = { ...l, dir: 'out' as const, amount: value };
         else if (col === 4) next[i] = { ...l, counter: value };
         else if (col === 5) next[i] = { ...l, tax: value };
+        else if (col === rateCol) next[i] = { ...l, rate: value };
         else if (col === 6) next[i] = { ...l, cheque: chequeNumbers(value, i - startRow + 1)[i - startRow] ?? '' };
       }
       return next;
@@ -380,6 +390,10 @@ export default function BankPage() {
       setError(t('cheque.withdrawalOnly'));
       return;
     }
+    if (foreign && valid.some((l) => l.rate.trim() && !(Number(l.rate) > 0))) {
+      setError(t('rate.bad'));
+      return;
+    }
     setBusy(true);
     let done = 0;
     const numbers: string[] = [];
@@ -396,6 +410,7 @@ export default function BankPage() {
           counter_account: l.counter,
           tax_code: l.tax || undefined,
           cheque_no: (!card && l.cheque.trim()) || undefined,
+          exchange_rate: (foreign && l.rate.trim()) || undefined,
           idempotency_key: `bank:web:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
         });
         posted.add(l.id);
@@ -430,6 +445,10 @@ export default function BankPage() {
       setError(t('bank.errEmpty'));
       return;
     }
+    if (spFx.problem) {
+      setError(spFx.problem);
+      return;
+    }
     setBusy(true);
     try {
       await postBankTransaction(companyID, {
@@ -439,13 +458,14 @@ export default function BankPage() {
         amount: '',
         reference: spRef || undefined,
         cheque_no: (!card && spCheque.trim()) || undefined,
+        exchange_rate: spFx.value || undefined,
         lines: valid.map((l) => {
           const n = parseAmount(l.amount);
           return { account: l.account, memo: l.memo, tax_code: l.tax || undefined, amount: (l.dir === 'in' ? n : -n).toFixed(2) };
         }),
         idempotency_key: `bank:split:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
       });
-      setSpLines([mkSplit(), mkSplit()]); setSpDesc(''); setSpRef(''); setSpCheque('');
+      setSpLines([mkSplit(), mkSplit()]); setSpDesc(''); setSpRef(''); setSpCheque(''); spFx.setTyped(null);
       reloadBooks();
       setOk(t('bank.splitPosted'));
       setTab('register');
@@ -801,6 +821,7 @@ export default function BankPage() {
                           onChange={(e) => setSpCheque(e.target.value)} />
                       </label>
                     )}
+                    <RateField fx={spFx} />
                   </div>
                   <LineGrid
                     rows={spLines}
@@ -890,12 +911,14 @@ export default function BankPage() {
                         ),
                       },
                       ...(card ? [] : [{ title: t('cheque.number'), width: 90, get: (l: DraftTx) => l.cheque, set: (l: DraftTx, v: string) => updateTx(l.id, { cheque: v }), kind: 'text' as const }]),
+                      ...(foreign ? [{ title: t('ledger.rate'), className: 'num', width: 90, get: (l: DraftTx) => l.rate, set: (l: DraftTx, v: string) => updateTx(l.id, { rate: v }), kind: 'text' as const, placeholder: t('rate.autoShort') }] : []),
                     ]}
                   />
                   <div className="entry-actions">
                     <button className="ghost" type="button" onClick={addTx}>+ {t('doc.addLine')}</button>
                     <span className="muted small">{t('common.pasteHint')} · {t('bank.taxHint')}
-                      {!card && chequeNext && ` · ${t('cheque.nextIs').replace('{no}', chequeNext)}`}</span>
+                      {!card && chequeNext && ` · ${t('cheque.nextIs').replace('{no}', chequeNext)}`}
+                      {foreign && ` · ${t('rate.gridHint')}`}</span>
                     <div className="totals">
                       <span className="lbl">{inLabel}</span>
                       <b>{txLines.filter((l) => l.dir === 'in').reduce((s, l) => s + parseAmount(l.amount), 0).toFixed(2)}</b>

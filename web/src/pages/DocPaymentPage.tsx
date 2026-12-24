@@ -16,6 +16,7 @@ import { partyOptions } from '../lib/partyLabel';
 import type { Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
 import { DocNumberField } from '../components/DocNumberField';
+import { RateField, useExchangeRate } from '../components/ExchangeRate';
 import { Combobox, DatePicker, Select, toast } from '../ui';
 
 const METHODS = ['', 'cash', 'cheque', 'transfer', 'card', 'other'] as const;
@@ -96,6 +97,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
     || (contact && mine.length > 0 && !mine.some((i) => i.currency === cur.base) ? mine[0].currency : '')
     || (contact && mine.length === 0 && customer && cur.codes.includes(customer.currency) ? customer.currency : '')
     || cur.base;
+  const fx = useExchangeRate(companyID, currency, cur.base, date);
   const docs = useMemo(() => mine.filter((i) => i.currency === currency)
     .sort((a, b) => (a.due_date || a.date).localeCompare(b.due_date || b.date) || a.no.localeCompare(b.no)), [mine, currency]);
   const sum = docs.reduce((s, d) => s + toUnits(applied[d.id]), 0n);
@@ -157,7 +159,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
     const over = docs.find((d) => toUnits(applied[d.id]) > toUnits(d.left) || toUnits(applied[d.id]) < 0n);
     if (over) return m('overOpen').replace('{no}', over.no);
     if (left < 0n) return m('overApplied').replace('{x}', fmtUnits(-left));
-    return '';
+    return fx.problem;
   }
 
   async function post(another: boolean) {
@@ -174,6 +176,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
         goOn: number.goOn,
         party_id: contact,
         currency,
+        exchange_rate: fx.value,
         date,
         amount: plainUnits(amount, 4),
         allocations,
@@ -255,6 +258,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
           <span>{m('memo')}</span>
           <input value={memo} onChange={text(setMemo)} aria-label={m('memo')} autoComplete="off" />
         </div>
+        <RateField fx={fx} onTouched={() => setTouched(true)} />
       </div>
 
       <div className="list-head ar-open-head">
@@ -332,6 +336,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
         <div className="totals">
           <span className="lbl">{m('amountPaid')}</span>
           <b>{fmtUnits(amount)} {currency}</b>
+          {fx.foreign && <span className="muted small">≈ {fx.inBase(amount) || '—'}</span>}
         </div>
         <button onClick={() => post(true)} disabled={busy} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>
         <button className="primary" onClick={() => post(false)} disabled={busy} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : 'ledger.post')}</button>

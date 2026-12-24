@@ -35,6 +35,8 @@ type CreditInput struct {
 	Lines             []InvoiceLineInput
 	Reference         string
 	Memo              string
+	// Rate is the exchange rate of a foreign credit note; zero is the day's own.
+	Rate platform.Money
 	// SourceID is the invoice the credit is issued against: the credit is
 	// allocated to it at once, up to its open balance. Customer and currency
 	// default to the invoice's and must match it.
@@ -99,7 +101,7 @@ func (s *Service) PostCredit(ctx context.Context, tx platform.Tx, in CreditInput
 		return Credit{}, cerr
 	}
 	in.Currency = cur
-	rate, err := s.resolveRate(ctx, tx, in.Currency, in.IssueDate)
+	rate, err := s.resolveRate(ctx, tx, in.Currency, in.IssueDate, in.Rate)
 	if err != nil {
 		return Credit{}, err
 	}

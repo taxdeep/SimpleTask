@@ -252,6 +252,8 @@ type billJSON struct {
 	SourceID   string `json:"source_id"`
 	// TaxOverrides: the vendor invoice's tax per component, where it differs.
 	TaxOverrides []taxOverrideJSON `json:"tax_overrides"`
+	// ExchangeRate is the rate of a foreign document; "" is the day's own.
+	ExchangeRate string `json:"exchange_rate"`
 }
 
 type taxOverrideJSON struct {
@@ -296,6 +298,11 @@ func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "tax.bad_override", err.Error())
 		return
 	}
+	rate, err := bizdoc.ParseRate(body.ExchangeRate)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "gl.bad_rate", err.Error())
+		return
+	}
 	var out Bill
 	err = s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var err error
@@ -310,6 +317,7 @@ func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
 			IdemKey:           body.IdemKey,
 			Lines:             lines,
 
+			Rate:       rate,
 			VendorRef:  body.VendorRef,
 			Memo:       body.Memo,
 			SourceType: body.SourceType,
@@ -353,6 +361,8 @@ type paymentJSON struct {
 	Reference   string `json:"reference"`
 	Method      string `json:"method"`
 	Memo        string `json:"memo"`
+	// ExchangeRate is the rate of a foreign document; "" is the day's own.
+	ExchangeRate string `json:"exchange_rate"`
 }
 
 func (s *Server) postPayment(w http.ResponseWriter, req *http.Request) {
@@ -383,8 +393,13 @@ func (s *Server) postPayment(w http.ResponseWriter, req *http.Request) {
 	if body.Amount == "" && len(apps) > 0 {
 		body.Amount = "0"
 	}
+	rate, err := bizdoc.ParseRate(body.ExchangeRate)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "gl.bad_rate", err.Error())
+		return
+	}
 	var out Payment
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+	err = s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var err error
 		out, err = s.svc.RecordPayment(req.Context(), tx, PaymentInput{
 			PaymentNo:         body.PaymentNo,
@@ -399,6 +414,7 @@ func (s *Server) postPayment(w http.ResponseWriter, req *http.Request) {
 			AccountCode:       body.AccountCode,
 			Reference:         body.Reference,
 			Method:            body.Method,
+			Rate:              rate,
 			Memo:              body.Memo,
 
 			CreditApplications: apps,

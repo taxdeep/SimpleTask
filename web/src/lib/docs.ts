@@ -89,6 +89,8 @@ export interface Doc extends DocRow {
   created_at: string;
   created_by_name: string;
   void_reason: string;
+  /** Base currency per unit, as posted. */
+  exchange_rate?: string;
 }
 
 /** One page of a list; totals leave out void documents. */
@@ -190,6 +192,8 @@ interface NewBase {
   goOn: boolean;
   party_id: string;
   currency: string;
+  /** Empty: the published rate of the date. */
+  exchange_rate: string;
   date: string;
   reference: string;
   memo: string;
@@ -199,6 +203,7 @@ interface NewBase {
 const base = (mod: Mod, b: NewBase) => ({
   [mod === 'ar' ? 'contact_id' : 'vendor_id']: b.party_id || undefined,
   currency: b.currency,
+  exchange_rate: b.exchange_rate || undefined,
   continue_numbering: (b.no !== '' && b.goOn) || undefined,
   memo: b.memo || undefined,
   idempotency_key: b.idempotency_key,

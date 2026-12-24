@@ -247,6 +247,8 @@ type invoiceJSON struct {
 	Memo       string `json:"memo"`
 	SourceType string `json:"source_type"`
 	SourceID   string `json:"source_id"`
+	// ExchangeRate is the rate of a foreign document; "" is the day's own.
+	ExchangeRate string `json:"exchange_rate"`
 }
 
 func (s *Server) postInvoice(w http.ResponseWriter, req *http.Request) {
@@ -268,8 +270,13 @@ func (s *Server) postInvoice(w http.ResponseWriter, req *http.Request) {
 			SourceLineID: l.SourceLineID,
 		})
 	}
+	rate, err := bizdoc.ParseRate(body.ExchangeRate)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "gl.bad_rate", err.Error())
+		return
+	}
 	var out Invoice
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+	err = s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var err error
 		out, err = s.svc.PostInvoice(req.Context(), tx, InvoiceInput{
 			InvoiceNo:         body.InvoiceNo,
@@ -281,6 +288,7 @@ func (s *Server) postInvoice(w http.ResponseWriter, req *http.Request) {
 			IdemKey:           body.IdemKey,
 			Lines:             lines,
 
+			Rate:       rate,
 			Reference:  body.Reference,
 			Memo:       body.Memo,
 			SourceType: body.SourceType,
@@ -324,6 +332,8 @@ type receiptJSON struct {
 	Reference   string `json:"reference"`
 	Method      string `json:"method"`
 	Memo        string `json:"memo"`
+	// ExchangeRate is the rate of a foreign document; "" is the day's own.
+	ExchangeRate string `json:"exchange_rate"`
 }
 
 func (s *Server) postReceipt(w http.ResponseWriter, req *http.Request) {
@@ -354,8 +364,13 @@ func (s *Server) postReceipt(w http.ResponseWriter, req *http.Request) {
 	if body.Amount == "" && len(apps) > 0 {
 		body.Amount = "0"
 	}
+	rate, err := bizdoc.ParseRate(body.ExchangeRate)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "gl.bad_rate", err.Error())
+		return
+	}
 	var out Payment
-	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
+	err = s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		var err error
 		out, err = s.svc.RecordReceipt(req.Context(), tx, PaymentInput{
 			PaymentNo:         body.PaymentNo,
@@ -370,6 +385,7 @@ func (s *Server) postReceipt(w http.ResponseWriter, req *http.Request) {
 			AccountCode:       body.AccountCode,
 			Reference:         body.Reference,
 			Method:            body.Method,
+			Rate:              rate,
 			Memo:              body.Memo,
 
 			CreditApplications: apps,

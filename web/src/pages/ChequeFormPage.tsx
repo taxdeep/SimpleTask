@@ -19,6 +19,7 @@ import { useCompany } from '../lib/useCompany';
 import Combobox from '../components/Combobox';
 import { lastBankKey } from '../components/CreateMenu';
 import DocTax, { type TaxOverrides } from '../components/DocTax';
+import { RateField, useExchangeRate } from '../components/ExchangeRate';
 import LineGrid from '../components/LineGrid';
 import { Combobox as PayeeBox, DatePicker, MessageBar, Select, toast } from '../ui';
 
@@ -139,6 +140,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
 
   const account = accounts.find((a) => a.id === accountID) ?? accounts[0];
   const currency = account.currency;
+  const fx = useExchangeRate(companyID, currency, cur.base, date);
   const number = numberTyped ?? nextCheque(books, account.gl_code);
   /** Names are unique among customers and vendors, so the name says who it is. */
   const party = parties.find((p) => sameName(p.name, payee));
@@ -228,7 +230,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
       if (!isNumber(l.amount)) return t('chq.err.amount').replace('{n}', n);
     }
     if (lines.every(isBlank)) return t('ar.err.lines');
-    return toUnits(gross) > 0n ? '' : t('chq.err.total');
+    return toUnits(gross) > 0n ? fx.problem : t('chq.err.total');
   }
 
   async function post(another: boolean) {
@@ -246,6 +248,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
         cheque_no: number.trim(),
         memo: memo.trim(),
         tax_included: included,
+        exchange_rate: fx.value || undefined,
         lines: lines.filter((l) => !isBlank(l)).map((l) => ({
           account_code: l.account, description: l.description.trim(), amount: l.amount.replace(/,/g, '').trim(), tax_code: l.tax,
         })),
@@ -310,6 +313,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
           <Select value={included ? 'in' : 'ex'} onChange={(v) => { setIncluded(v === 'in'); setTouched(true); }} ariaLabel={t('chq.amounts')}
             options={[{ value: 'ex', label: t('chq.beforeTax') }, { value: 'in', label: t('chq.withTax') }]} />
         </div>
+        <RateField fx={fx} onTouched={() => setTouched(true)} />
       </div>
       {open.length > 0 && (
         <MessageBar tone="warning">
@@ -364,6 +368,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
         <div className="totals">
           <span className="lbl">{t('doc.grandTotal')}</span>
           <b>{fmtUnits(toUnits(gross))} {currency}</b>
+          {fx.foreign && <span className="muted small">≈ {fx.inBase(toUnits(gross)) || '—'}</span>}
         </div>
         <button onClick={() => post(true)} disabled={busy} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>
         <button className="primary" onClick={() => post(false)} disabled={busy} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : 'ledger.post')}</button>

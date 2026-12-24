@@ -89,6 +89,9 @@ export default function ChequeDetailPage() {
                 <div><dt>{t('doc.date')}</dt><dd>{c.date}</dd></div>
                 <div><dt>{t('cheque.account')}</dt><dd>{c.account_code} · {c.account_name}</dd></div>
                 <div><dt>{t('chq.bankNo')}</dt><dd>{c.doc_no}</dd></div>
+                {c.exchange_rate && company && c.currency !== company.BaseCurrency && (
+                  <div><dt>{t('ledger.rate')}</dt><dd>1 {c.currency} = {c.exchange_rate} {company.BaseCurrency}</dd></div>
+                )}
               </dl>
             </header>
             <table className="stmt">

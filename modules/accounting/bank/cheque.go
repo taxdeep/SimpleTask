@@ -39,6 +39,8 @@ type ChequeInput struct {
 	Lines       []ChequeLine
 	Overrides   []purchase.TaxOverride
 	IdemKey     string
+	// Rate is the exchange rate on a foreign account; zero is the day's own.
+	Rate platform.Money
 }
 
 // WriteCheque pays for something straight from a bank account by cheque: the
@@ -97,7 +99,7 @@ func (s *Service) WriteCheque(ctx context.Context, tx platform.Tx, in ChequeInpu
 	if err := cheques.Check(ctx, tx, cheques.Doc{Source: cheques.SourceBank}, acc.code, []string{in.Number}); err != nil {
 		return ChequeDetail{}, err
 	}
-	if doc.Rate, err = s.rate(ctx, tx, acc.currency, in.Date); err != nil {
+	if doc.Rate, err = s.rate(ctx, tx, acc.currency, in.Date, in.Rate); err != nil {
 		return ChequeDetail{}, err
 	}
 	p, err := purchase.Build(ctx, tx, s.eng, doc)
@@ -206,9 +208,11 @@ type ChequeDetail struct {
 	AccountCode string `json:"account_code"`
 	AccountName string `json:"account_name"`
 	Currency    string `json:"currency"`
-	PayeeID     string `json:"payee_id"`
-	Payee       string `json:"payee"`
-	Memo        string `json:"memo"`
+	// ExchangeRate is the rate it was posted at (1 in the base currency).
+	ExchangeRate string `json:"exchange_rate"`
+	PayeeID      string `json:"payee_id"`
+	Payee        string `json:"payee"`
+	Memo         string `json:"memo"`
 	// TaxIncluded says the line amounts include their tax.
 	TaxIncluded bool `json:"tax_included"`
 	// Subtotal is "" when the tax of the lines was not recorded: a cheque
@@ -238,14 +242,14 @@ func (s *Service) Cheque(ctx context.Context, tx platform.Tx, id string) (Cheque
 		return ChequeDetail{}, notFound
 	}
 	d := ChequeDetail{Lines: []ChequeDetailLine{}, Taxes: []bizdoc.TaxRow{}}
-	var amount, createdBy string
+	var amount, createdBy, entry string
 	var created time.Time
 	var voided sql.NullTime
 	err := tx.QueryRowContext(ctx, `
 		SELECT t.id::text, t.doc_no, COALESCE(q.number, t.reference), t.tx_date::text, t.status, t.account_id::text,
 		       a.code, a.name, a.currency, COALESCE(t.payee_id::text, ''),
 		       COALESCE(NULLIF(t.payee, ''), NULLIF(q.payee, ''), t.description), t.memo, t.tax_included,
-		       (-t.amount)::text, t.created_at, COALESCE(t.created_by::text, ''), t.voided_at,
+		       COALESCE(t.gl_entry_id::text, ''), (-t.amount)::text, t.created_at, COALESCE(t.created_by::text, ''), t.voided_at,
 		       EXISTS (SELECT 1 FROM bank.cleared_lines cl
 		               JOIN bank.reconciliations r ON r.id = cl.reconciliation_id AND r.status = 'completed'
 		               JOIN gl.journal_lines l ON l.id = cl.journal_line_id
@@ -257,7 +261,7 @@ func (s *Service) Cheque(ctx context.Context, tx platform.Tx, id string) (Cheque
 		WHERE t.company_id = $1 AND t.id = $2::uuid AND t.kind = 'entry' AND (q.id IS NOT NULL OR t.payee <> '')
 		ORDER BY q.status, q.number_no DESC LIMIT 1`, string(tx.CompanyID()), id).
 		Scan(&d.ID, &d.DocNo, &d.Number, &d.Date, &d.Status, &d.AccountID, &d.AccountCode, &d.AccountName, &d.Currency,
-			&d.PayeeID, &d.Payee, &d.Memo, &d.TaxIncluded, &amount, &created, &createdBy, &voided, &d.Cleared)
+			&d.PayeeID, &d.Payee, &d.Memo, &d.TaxIncluded, &entry, &amount, &created, &createdBy, &voided, &d.Cleared)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ChequeDetail{}, notFound
 	}
@@ -270,6 +274,9 @@ func (s *Service) Cheque(ctx context.Context, tx platform.Tx, id string) (Cheque
 		d.VoidedAt = voided.Time.UTC().Format(time.RFC3339)
 	}
 	if d.CreatedByName, err = bizdoc.UserName(ctx, tx, createdBy); err != nil {
+		return ChequeDetail{}, err
+	}
+	if d.ExchangeRate, err = bizdoc.PostedRate(ctx, tx, entry, d.Currency); err != nil {
 		return ChequeDetail{}, err
 	}
 

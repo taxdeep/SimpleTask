@@ -114,6 +114,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
       [m('cashAcct'), `${d.account_code} · ${d.account_name}`] as [string, string],
       ...(d.method ? [[m('method'), t(`ar.method.${d.method}` as TKey)] as [string, string]] : []),
     ] : []),
+    ...(foreign && d.exchange_rate ? [[t('ledger.rate'), `1 ${d.currency} = ${d.exchange_rate} ${company!.BaseCurrency}`] as [string, string]] : []),
     ...(d.reference ? [[m(kind === 'payments' ? 'refNo' : inv ? 'reference' : 'creditRef'), d.reference] as [string, string]] : []),
   ];
   const figures: [string, string][] = !d ? [] : inv

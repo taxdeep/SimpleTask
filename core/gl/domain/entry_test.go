@@ -45,7 +45,7 @@ func TestValidateBalanced_SingleLine(t *testing.T) {
 
 func TestValidateLineSides_BothZero(t *testing.T) {
 	lines := []Line{{AccountCode: "1000"}}
-	if err := ValidateLineSides(lines); err == nil {
+	if err := ValidateLineSides(lines, false); err == nil {
 		t.Fatalf("expected both-zero error, got nil")
 	}
 }
@@ -54,7 +54,7 @@ func TestValidateLineSides_BothNonZero(t *testing.T) {
 	lines := []Line{
 		{AccountCode: "1000", Debit: m("10"), Credit: m("10"), BaseDebit: m("10"), BaseCredit: m("10")},
 	}
-	if err := ValidateLineSides(lines); err == nil {
+	if err := ValidateLineSides(lines, false); err == nil {
 		t.Fatalf("expected both-nonzero error, got nil")
 	}
 }
@@ -108,5 +108,20 @@ func TestPriceManualLines(t *testing.T) {
 	}
 	if err := PriceManualLines([]Line{{Debit: m("1"), Currency: "DOLLAR"}}, "CAD"); err == nil {
 		t.Fatal("a non-ISO currency must be refused")
+	}
+}
+
+// A line with a base amount only is for an exchange revaluation; it still
+// needs exactly one base side.
+func TestValidateLineSides_BaseOnly(t *testing.T) {
+	ok := []Line{{AccountCode: "1015", Currency: "USD", BaseDebit: m("50")}}
+	if err := ValidateLineSides(ok, false); err == nil {
+		t.Fatal("a base-only line must be refused outside a revaluation")
+	}
+	if err := ValidateLineSides(ok, true); err != nil {
+		t.Fatalf("revaluation line: %v", err)
+	}
+	if err := ValidateLineSides([]Line{{AccountCode: "1015", Currency: "USD"}}, true); err == nil {
+		t.Fatal("a line without any amount must be refused")
 	}
 }

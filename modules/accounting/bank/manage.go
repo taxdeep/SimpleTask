@@ -307,6 +307,8 @@ func (s *Service) Register(ctx context.Context, tx platform.Tx, accountID string
 		LEFT JOIN bank.reconciliations r ON r.id = c.reconciliation_id
 		LEFT JOIN bank.transactions bt ON bt.gl_entry_id = e.id OR bt.void_entry_id = e.id
 		WHERE l.account_id = $1::uuid
+		  -- An exchange revaluation moves no money (gl migration 0011).
+		  AND (l.debit <> 0 OR l.credit <> 0)
 		ORDER BY e.entry_date DESC, e.entry_no DESC, l.id DESC`, acc.GLEntryID)
 	if err != nil {
 		return nil, fmt.Errorf("bank: register: %w", err)

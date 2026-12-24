@@ -151,7 +151,7 @@ func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostReques
 			TaxCodeID:   l.TaxCodeID,
 		})
 	}
-	if err := gl_domain.ValidateLineSides(domainLines); err != nil {
+	if err := gl_domain.ValidateLineSides(domainLines, req.Source.Module == glapi.SourceFX); err != nil {
 		return glapi.PostedEntry{}, err
 	}
 	if err := gl_domain.ValidateBalanced(domainLines); err != nil {
@@ -183,7 +183,10 @@ func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostReques
 			return glapi.PostedEntry{}, gl_domain.Refuse("gl.account_not_postable",
 				"gl: account is not postable: %s", l.AccountCode)
 		}
-		if glapi.RestrictsPosting(acc.ControlModule) && acc.ControlModule != req.Source.Module {
+		// A revaluation line moves no foreign amount, so the open documents
+		// still add up to a control account: the fx module may post it there.
+		revalues := req.Source.Module == glapi.SourceFX && l.Debit.IsZero() && l.Credit.IsZero()
+		if glapi.RestrictsPosting(acc.ControlModule) && acc.ControlModule != req.Source.Module && !revalues {
 			return glapi.PostedEntry{}, gl_domain.Refuse("gl.control_account",
 				"gl: account %s is a control account owned by %s", l.AccountCode, acc.ControlModule)
 		}
