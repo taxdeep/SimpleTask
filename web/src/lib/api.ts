@@ -263,6 +263,9 @@ export function friendlyError(body: Partial<ApiError>): string {
       const chq = /^cheque\.(\w+)$/.exec(body.code ?? '')?.[1];
       const cmsg = chq ? CHEQUE_ERRORS[chq] : undefined;
       if (cmsg) return `${zh ? cmsg[0] : cmsg[1]}${chq === 'number_taken' ? chequeUsedBy(body.message ?? '', zh) : ''}`;
+      const ai = /^ai\.(\w+)$/.exec(body.code ?? '')?.[1];
+      const amsg = ai ? AI_ERRORS[ai] : undefined;
+      if (amsg) return `${zh ? amsg[0] : amsg[1]}${body.message && AI_DETAIL.includes(ai!) ? ` (${body.message})` : ''}`;
       const ink = /^intake\.(\w+)$/.exec(body.code ?? '')?.[1];
       const imsg = ink ? INTAKE_ERRORS[ink] : undefined;
       // Only what the provider or the posting said adds to the summary.
@@ -459,9 +462,35 @@ const TAX_ERRORS: Record<string, [string, string]> = {
   bad_payment_account: ['付款账户须为启用、可过账、非控制的资产科目（银行/现金）', 'Pay from an active, postable, non-control asset account (bank / cash)'],
 };
 
-const INTAKE_DETAIL = ['ai_failed', 'ai_model', 'post_failed', 'failed'];
+/** ai.* codes; what the service itself said is added to those in AI_DETAIL. */
+const AI_DETAIL = ['auth', 'quota', 'model', 'busy', 'no_vision', 'failed'];
+const AI_ERRORS: Record<string, [string, string]> = {
+  off: ['本公司尚未启用 AI', 'AI is not switched on for this company'],
+  feature_off: ['本公司已关闭这项功能的 AI', 'The company switched AI off for this'],
+  no_model: ['服务器尚未配置 AI 模型', 'No AI model is set up on the server'],
+  limit_reached: ['本月的 AI 用量已到上限', 'The monthly AI limit is reached'],
+  auth: ['AI 服务商拒绝了密钥，请系统管理员检查', 'The AI service refused the key; have a system administrator check it'],
+  quota: ['AI 账户额度不足', 'The account with the AI service is out of credit'],
+  model: ['AI 服务商不认识这个模型或地址', 'The AI service does not know the model or the address'],
+  busy: ['AI 服务繁忙或连接不上，请稍后重试', 'The AI service is busy or cannot be reached; try again later'],
+  no_vision: ['模型不能看图，扫描件和照片无法识别', 'The model cannot read pictures, so scans and photos cannot be read'],
+  failed: ['AI 服务出错', 'The AI service failed'],
+  bad_answer: ['AI 返回的内容无法使用，请重试', 'The AI answer could not be used; try again'],
+  not_found: ['记录不存在（可能已被删除）', 'Not found (already removed?)'],
+  bad_url: ['地址应类似 https://api.example.com/v1', 'The address must look like https://api.example.com/v1'],
+  name_required: ['请填写名称', 'Enter a name'],
+  exists: ['已有同名的记录', 'One with this name exists already'],
+  in_use: ['模型正在使用，请先在“用途分配”里改用别的模型', 'The model is in use; choose another one under “Which model does what” first'],
+  no_cipher: ['服务器没有加密密钥（CITUS_FIELD_KEY），不能保存 API 密钥', 'The server has no encryption key (CITUS_FIELD_KEY), so API keys cannot be stored'],
+  key_again: ['地址换了服务器，请重新输入 API 密钥', 'The address is on another server; enter the API key again'],
+  key_lost: ['已存的 API 密钥无法解密，请重新输入', 'The stored API key cannot be decrypted; enter it again'],
+  bad_price: ['价格不正确（两个都填或都不填）', 'Not a valid price (enter both or none)'],
+  bad_limit: ['每月上限不正确', 'Not a valid monthly limit'],
+  bad_request: ['请求内容不完整', 'The request is incomplete'],
+};
+
+const INTAKE_DETAIL = ['post_failed', 'failed'];
 const INTAKE_ERRORS: Record<string, [string, string]> = {
-  off: ['本公司尚未启用智能录入', 'Smart entry is not switched on for this company'],
   not_found: ['记录不存在（可能已被删除）', 'Not found (already removed?)'],
   busy: ['文件正在识别，请稍候再操作', 'The file is being read; try again in a moment'],
   bad_request: ['请求内容不完整', 'The request is incomplete'],
@@ -472,7 +501,6 @@ const INTAKE_ERRORS: Record<string, [string, string]> = {
   bad_date: ['日期不正确', 'Not a valid date'],
   bad_action: ['入账方式不正确', 'Unknown kind of posting'],
   bad_layout: ['请指定日期、摘要和金额所在的列', 'Choose the columns of the date, the description and the amount'],
-  bad_limit: ['每月上限不正确', 'Not a valid monthly limit'],
   file_exists: ['这个文件已经上传过', 'This file was uploaded before'],
   nothing_chosen: ['没有勾选可过账的行', 'No line is ticked'],
   not_pending: ['该行已不是待确认状态，请刷新', 'The line is no longer waiting; reload'],
@@ -482,15 +510,6 @@ const INTAKE_ERRORS: Record<string, [string, string]> = {
   no_account: ['请选择科目', 'Choose an account'],
   incomplete: ['入账信息不完整', 'The posting is incomplete'],
   split_mismatch: ['拆分合计与金额不一致', 'The split does not add up to the amount'],
-  ai_off: ['服务器尚未配置 AI 模型：PDF 和图片暂时不能识别，CSV / OFX 可以照常使用', 'No AI model is configured on the server: PDFs and pictures cannot be read; CSV and OFX files work'],
-  ai_auth: ['AI 接口拒绝了密钥，请管理员检查服务器配置', 'The AI service refused the key; have the server settings checked'],
-  ai_quota: ['AI 账户额度不足或被限额', 'The AI account is out of credit or over its quota'],
-  ai_model: ['AI 接口不认识所配置的模型', 'The AI service does not know the configured model'],
-  ai_busy: ['AI 接口繁忙或连接不上，请稍后重试', 'The AI service is busy or cannot be reached; try again later'],
-  ai_no_vision: ['所配置的模型不能看图，扫描件和照片无法识别', 'The configured model cannot read pictures, so scans and photos cannot be read'],
-  ai_failed: ['AI 接口出错', 'The AI service failed'],
-  ai_bad_answer: ['AI 返回的内容无法使用，请重试', 'The AI answer could not be used; try again'],
-  limit_reached: ['本月的 AI 用量已到上限，管理员可在智能录入设置中调整', 'The monthly AI limit is reached; an admin can change it in the smart entry settings'],
   no_storage: ['服务器尚未配置附件目录（ATTACHMENTS_DIR）', 'The server has no folder for uploaded files (ATTACHMENTS_DIR)'],
   too_large: ['文件超过 20 MB', 'The file is larger than 20 MB'],
   empty: ['文件是空的', 'The file is empty'],

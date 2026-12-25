@@ -32,6 +32,8 @@ func TestRequiredRank(t *testing.T) {
 		{http.MethodPut, "cheques/books/1010", rankAdmin},
 		{http.MethodPost, "cheques/spoiled", rankAccountant},
 		{http.MethodDelete, "cheques/0b9e5a0c-0000-4000-8000-000000000001", rankAdmin},
+		{http.MethodGet, "ai", rankViewer},
+		{http.MethodPut, "ai", rankAdmin},
 		{http.MethodPut, "ar/settings", rankAdmin},
 		{http.MethodPut, "ap/settings", rankAdmin},
 		{http.MethodPost, "members", rankAdmin},

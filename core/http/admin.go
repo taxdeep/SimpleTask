@@ -63,6 +63,16 @@ func (s *Server) requireSysadmin(w http.ResponseWriter, req *http.Request) (plat
 	return uid, true
 }
 
+// SysadminOnly lets only system administrators through, for the admin routes
+// of a module. The user is put in the request context, as CompanyGuard does.
+func (s *Server) SysadminOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if uid, ok := s.requireSysadmin(w, req); ok {
+			next.ServeHTTP(w, req.WithContext(platform.ContextWithUserID(req.Context(), uid)))
+		}
+	})
+}
+
 // requireCompanyAdmin ensures the caller is a sysadmin or an owner/admin of the
 // given company.
 func (s *Server) requireCompanyAdmin(w http.ResponseWriter, req *http.Request, companyID platform.CompanyID) (platform.UserID, bool) {

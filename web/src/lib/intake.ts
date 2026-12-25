@@ -116,17 +116,13 @@ export type LineEdit = Partial<Pick<IntakeLine,
 };
 
 export interface IntakeOverview {
-  enabled: boolean;
   /** The server has a folder for uploaded files. */
   storage: boolean;
-  /** The server has a model configured. */
-  ai: boolean;
-  model: string;
-  monthly_tokens: number;
-  used_tokens: number;
-  /** 0 when the prices are not configured. */
-  cost_usd: number;
   pdf_tools: boolean;
+  /** Why PDFs and pictures cannot be read now ("ai.off"); empty: they can. */
+  read: string;
+  /** Why no accounts are proposed; empty: they are. */
+  suggest: string;
 }
 
 export interface LineChoices {
@@ -142,11 +138,7 @@ export interface Outcome {
 
 const at = (c: string, path: string) => `/c/${c}/intake${path}`;
 
-export const intakeSettings = (c: string): Promise<IntakeOverview> => request(at(c, '/settings'));
-export const saveIntakeSettings = (c: string, s: { enabled: boolean; monthly_tokens: number }): Promise<IntakeOverview> =>
-  request(at(c, '/settings'), json('PUT', s));
-export const testIntake = (c: string): Promise<{ model: string; vision: boolean; millis: number }> =>
-  request(at(c, '/settings/test'), { method: 'POST' });
+export const intakeOverview = (c: string): Promise<IntakeOverview> => request(at(c, '/overview'));
 
 export const listIntake = (c: string): Promise<IntakeDoc[]> => request(at(c, '/documents'));
 export function uploadIntake(c: string, file: File, accountID = ''): Promise<{ id: string }> {

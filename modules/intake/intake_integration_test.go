@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"citus/core/attachments"
 	"citus/core/audit"
@@ -33,6 +35,7 @@ import (
 	"citus/modules/accounting/books"
 	"citus/modules/accounting/tax"
 	tax_store "citus/modules/accounting/tax/store"
+	"citus/modules/ai"
 	"citus/modules/intake"
 )
 
@@ -115,6 +118,7 @@ type fixture struct {
 	db    *platform.DB
 	cid   platform.CompanyID
 	svc   *intake.Service
+	ai    *ai.Service
 	bank  *bank.Service
 	ar    *ar.Service
 	ap    *ap.Service
@@ -140,22 +144,30 @@ func setup(t *testing.T, m *model) *fixture {
 	eng := engine.New(db, engine.WithCurrency(currency.NewService(currency_store.New())), engine.WithGLPoster(gl_service.NewService(gls)),
 		engine.WithGLReports(gls), engine.WithTax(tax.NewCalculator(tax_store.New())))
 	f := &fixture{t: t, db: db, cid: platform.CompanyID(adm.CompanyID), bank: bank.NewService(eng), ar: ar.NewService(eng), ap: ap.NewService(eng), files: t.TempDir()}
-	var ai intake.AIConfig
+	var own ai.ServerModel
 	if m != nil {
-		ai = intake.AIConfig{BaseURL: m.srv.URL + "/v1/", Key: "sk-test", Model: "test-model"}
+		own = ai.ServerModel{BaseURL: m.srv.URL + "/v1/", Key: "sk-test", Model: "test-model"}
 	}
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.svc = intake.NewService(db, books.New(eng, f.ar, f.ap, f.bank), attachments.NewStore(f.files), audit.NewService(platform_store.New()),
-		ai, intake.Tools{PDFToText: self, PDFToPPM: self})
-	f.svc.HurryUp()
+	auditSvc := audit.NewService(platform_store.New())
+	f.ai = ai.NewService(db, nil, auditSvc, own, intake.AIFeature)
+	f.ai.RetryWait = time.Millisecond
+	f.svc = intake.NewService(db, books.New(eng, f.ar, f.ap, f.bank), attachments.NewStore(f.files), auditSvc,
+		f.ai, intake.Tools{PDFToText: self, PDFToPPM: self})
+	f.allow(ai.Settings{Enabled: true, MonthlyTokens: 1_000_000})
+	return f
+}
+
+// allow sets what the company lets AI do.
+func (f *fixture) allow(set ai.Settings) {
+	f.t.Helper()
 	f.tx(func(tx platform.Tx) error {
-		_, err := f.svc.SaveSettings(context.Background(), tx, intake.Settings{Enabled: true, MonthlyTokens: 1_000_000})
+		_, err := f.ai.SaveSettings(context.Background(), tx, set)
 		return err
 	})
-	return f
 }
 
 func (f *fixture) try(fn func(tx platform.Tx) error) error {
@@ -587,7 +599,7 @@ review pdf_text []
 		t.Error("the second try does not say what was wrong")
 	}
 	f.tx(func(tx platform.Tx) error {
-		o, err := f.svc.Overview(context.Background(), tx)
+		o, err := f.ai.Overview(context.Background(), tx)
 		if o.Used != 3300 {
 			t.Errorf("used %d tokens", o.Used)
 		}
@@ -595,11 +607,11 @@ review pdf_text []
 	})
 
 	// The limit stops the next document before anything is sent.
-	f.tx(func(tx platform.Tx) error {
-		_, err := f.svc.SaveSettings(context.Background(), tx, intake.Settings{Enabled: true, MonthlyTokens: 3000})
-		return err
-	})
-	if r := f.upload("dec.pdf", "", pdf(page1, page2, "December")); r.Status != "failed" || r.ErrorCode != "intake.limit_reached" || len(mod.questions()) != 4 {
+	f.allow(ai.Settings{Enabled: true, MonthlyTokens: 3000})
+	_, err := f.svc.Upload(context.Background(), f.cid, "dec.pdf", pdf(page1, page2, "December"), "")
+	wantAI(t, "over the limit", err, "limit_reached")
+	// A file that needs no model is read all the same.
+	if r := f.upload("dec.csv", chq, []byte(td)); r.Status != "review" || r.ErrorCode != "ai.limit_reached" || len(mod.questions()) != 4 {
 		t.Fatalf("over the limit: %+v", r.Document)
 	}
 }
@@ -648,11 +660,11 @@ func TestScans(t *testing.T) {
 	f := setup(t, mod)
 	card := f.account("Visa", "", "credit_card", "-100")
 	r := f.upload("scan.pdf", "", pdf("scan", "", ""))
-	if r.AccountID != card || r.Status != "review" || r.ErrorCode != "intake.ai_busy" || r.Opening.String() != "-100" || !r.Difference.IsZero() || r.Lines[1].Page != 3 {
+	if r.AccountID != card || r.Status != "review" || r.ErrorCode != "ai.busy" || r.Opening.String() != "-100" || !r.Difference.IsZero() || r.Lines[1].Page != 3 {
 		t.Fatalf("scan: %+v\n%s", r.Document, view(r))
 	}
 	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 40)...)
-	if r := f.upload("photo.png", "", png); r.Status != "failed" || r.ErrorCode != "intake.ai_no_vision" {
+	if r := f.upload("photo.png", "", png); r.Status != "failed" || r.ErrorCode != "ai.no_vision" {
 		t.Fatalf("picture: %+v", r.Document)
 	}
 	if r := f.upload("locked.pdf", "", pdf("LOCKED")); r.ErrorCode != "intake.pdf_locked" {
@@ -690,9 +702,12 @@ func TestLayout(t *testing.T) {
 	want(t, "the next file", view(f.upload("odd2.csv", chq, file("15"))), "review csv []\n[ ] 2026-11-15 -12.00 Shop: pending entry  [no_account]")
 }
 
-// TestOffAndApart: off means off, and no company sees another's files.
+// TestOffAndApart: with AI off nothing goes out, files that need none are
+// still read, and no company sees another's files.
 func TestOffAndApart(t *testing.T) {
-	f := setup(t, nil)
+	mod := newModel(t, func(int, string) (int, string) { return 200, suggestion })
+	f := setup(t, mod)
+	f.allow(ai.Settings{MonthlyTokens: 1_000_000})
 	chq := f.account("Chequing", "", "", "0")
 	r := f.upload("nov.csv", chq, []byte(td))
 	kept, _ := filepath.Glob(filepath.Join(f.files, "*", "*", "*"))
@@ -705,12 +720,23 @@ func TestOffAndApart(t *testing.T) {
 	}); err == nil {
 		t.Fatal("another company sees the document")
 	}
-	f.tx(func(tx platform.Tx) error {
-		_, err := f.svc.SaveSettings(context.Background(), tx, intake.Settings{MonthlyTokens: 1})
-		return err
-	})
-	_, err := f.svc.Upload(context.Background(), f.cid, "dec.csv", []byte(td+"\n"), chq)
-	wantCode(t, "upload when off", err, "off")
-	_, err = f.svc.Post(context.Background(), f.cid, r.ID, []string{r.Lines[0].ID})
-	wantCode(t, "post when off", err, "off")
+	if r.Status != "review" || r.ErrorCode != "" {
+		t.Fatalf("a CSV file with AI off: %+v", r.Document)
+	}
+	_, err := f.svc.Upload(context.Background(), f.cid, "nov.pdf", pdf(page1), chq)
+	wantAI(t, "PDF with AI off", err, "off")
+	f.allow(ai.Settings{Enabled: true, MonthlyTokens: 1_000_000, Off: []string{"intake"}})
+	_, err = f.svc.Upload(context.Background(), f.cid, "nov.pdf", pdf(page1), chq)
+	wantAI(t, "PDF with the feature off", err, "feature_off")
+	if n := len(mod.questions()); n != 0 {
+		t.Fatalf("%d questions were sent", n)
+	}
+}
+
+func wantAI(t *testing.T, what string, err error, code string) {
+	t.Helper()
+	var e *contracts.AIError
+	if !errors.As(err, &e) || e.Code != "ai."+code {
+		t.Fatalf("%s: %v, want ai.%s", what, err, code)
+	}
 }

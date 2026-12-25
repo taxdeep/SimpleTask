@@ -53,6 +53,31 @@ func (e *Refusal) Error() string { return e.Msg }
 
 func refuse(code, msg string) error { return &Refusal{Code: "intake." + code, Msg: msg} }
 
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+func isDate(s string) bool {
+	for _, f := range []string{"20060102", "2006-01-02", "01-02-2006", "02-01-2006"} {
+		if t, err := time.Parse(f, s); err == nil && t.Year() >= 1990 && t.Year() <= 2100 {
+			return true
+		}
+	}
+	return false
+}
+
+// lastDigits are the last four digits of an account number, "" without four.
+func lastDigits(s string) string {
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, s)
+	if len(digits) < 4 {
+		return ""
+	}
+	return digits[len(digits)-4:]
+}
+
 func zero(m platform.Money) int { return m.Cmp(platform.ZeroMoney()) }
 
 func neg(m platform.Money) platform.Money { return platform.ZeroMoney().Sub(m) }

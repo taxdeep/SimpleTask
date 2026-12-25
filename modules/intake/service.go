@@ -41,7 +41,7 @@ type Service struct {
 	books contracts.Books
 	files *attachments.Store
 	audit *audit.Service
-	ai    *aiClient
+	ai    contracts.AI
 	tools Tools
 	jobs  chan job
 }
@@ -52,8 +52,8 @@ type job struct {
 }
 
 // NewService constructs the service.
-func NewService(db *platform.DB, books contracts.Books, files *attachments.Store, auditSvc *audit.Service, ai AIConfig, tools Tools) *Service {
-	return &Service{db: db, books: books, files: files, audit: auditSvc, ai: newAI(ai), tools: tools, jobs: make(chan job, 1024)}
+func NewService(db *platform.DB, books contracts.Books, files *attachments.Store, auditSvc *audit.Service, ai contracts.AI, tools Tools) *Service {
+	return &Service{db: db, books: books, files: files, audit: auditSvc, ai: ai, tools: tools, jobs: make(chan job, 1024)}
 }
 
 // Run reads documents in the background until ctx is done, first those a
@@ -133,6 +133,10 @@ func (s *Service) refusal(err error, fallback string) (code, msg string) {
 	if errors.As(err, &r) {
 		return r.Code, r.Msg
 	}
+	var a *contracts.AIError
+	if errors.As(err, &a) {
+		return a.Code, a.Msg
+	}
 	for e, c := range map[error]string{
 		attachments.ErrOff: "no_storage", attachments.ErrTooLarge: "too_large", attachments.ErrEmpty: "empty",
 		attachments.ErrType: "bad_type", attachments.ErrMissing: "file_missing",
@@ -148,14 +152,6 @@ func (s *Service) refusal(err error, fallback string) (code, msg string) {
 	return "intake." + fallback, err.Error()
 }
 
-func (s *Service) on(ctx context.Context, tx platform.Tx) error {
-	set, err := getSettings(ctx, tx)
-	if err == nil && !set.Enabled {
-		return refuse("off", "this module is turned off for the company")
-	}
-	return err
-}
-
 // Upload stores a file and queues it to be read. accountID may be empty: the
 // account is then recognized from the document.
 func (s *Service) Upload(ctx context.Context, c platform.CompanyID, name string, b []byte, accountID string) (string, error) {
@@ -163,14 +159,17 @@ func (s *Service) Upload(ctx context.Context, c platform.CompanyID, name string,
 	if err != nil {
 		return "", err
 	}
-	if typ != "text/plain" && !s.ai.cfg.Enabled() {
-		return "", refuse("ai_off", "no model is set up on this server: only CSV and OFX files can be read")
-	}
 	name = clean(path.Base(strings.ReplaceAll(name, `\`, "/")), 200)
 	var id string
 	err = s.db.InTx(ctx, c, func(tx platform.Tx) error {
-		if err := s.on(ctx, tx); err != nil {
-			return err
+		if typ != "text/plain" { // CSV and OFX files need no model
+			ready, err := s.ai.Ready(ctx, tx, purposeRead)
+			if err == nil {
+				err = ready.Err()
+			}
+			if err != nil {
+				return err
+			}
 		}
 		if accountID != "" {
 			if _, err := s.account(ctx, tx, accountID); err != nil {
@@ -246,38 +245,6 @@ func (s *Service) Process(ctx context.Context, c platform.CompanyID, id string) 
 	}
 }
 
-// meter counts what the model is asked for a document and stops at the
-// company's monthly limit.
-func (s *Service) meter(ctx context.Context, c platform.CompanyID, doc string) meter {
-	return meter{
-		allow: func() error {
-			if !s.ai.cfg.Enabled() {
-				return refuse("ai_off", "no model is set up on this server")
-			}
-			return s.db.InTx(ctx, c, func(tx platform.Tx) error {
-				set, err := getSettings(ctx, tx)
-				if err != nil {
-					return err
-				}
-				in, out, err := used(ctx, tx)
-				if err == nil && in+out >= set.MonthlyTokens {
-					err = refuse("limit_reached", "the company's monthly limit is used up")
-				}
-				return err
-			})
-		},
-		spend: func(purpose string, a answer) {
-			if err := s.db.InTx(ctx, c, func(tx platform.Tx) error {
-				_, err := tx.ExecContext(ctx, `INSERT INTO intake.usage (company_id, document_id, purpose, model, input_tokens, output_tokens)
-					VALUES ($1, NULLIF($2,'')::uuid, $3, $4, $5, $6)`, string(c), doc, purpose, s.ai.cfg.Model, a.In, a.Out)
-				return err
-			}); err != nil {
-				log.Printf("intake: usage: %v", err)
-			}
-		},
-	}
-}
-
 // read is the whole way from a file to a review.
 func (s *Service) read(ctx context.Context, c platform.CompanyID, d *Document) error {
 	b, err := s.files.Read(d.key)
@@ -318,7 +285,13 @@ func (s *Service) read(ctx context.Context, c platform.CompanyID, d *Document) e
 		if chart, err = s.books.CounterAccounts(ctx, tx); err != nil {
 			return err
 		}
-		taxes, err = s.books.TaxCodes(ctx, tx)
+		if taxes, err = s.books.TaxCodes(ctx, tx); err != nil {
+			return err
+		}
+		ready, err := s.ai.Ready(ctx, tx, purposeSuggest)
+		if !ready.OK && ready.Code != "ai.limit_reached" {
+			ask = nil // not to be used: no reason to complain
+		}
 		return err
 	})
 	if err != nil {
@@ -327,7 +300,7 @@ func (s *Service) read(ctx context.Context, c platform.CompanyID, d *Document) e
 
 	// Proposals help, but a review without them is still a review.
 	var problem error
-	if len(ask) > 0 && s.ai.cfg.Enabled() {
+	if len(ask) > 0 {
 		problem = s.propositions(ctx, c, d.ID, ask, chart, taxes)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -340,7 +313,7 @@ func (s *Service) read(ctx context.Context, c platform.CompanyID, d *Document) e
 		}
 		cur.Status, cur.ErrorCode, cur.ErrorDetail = stReview, "", ""
 		if problem != nil {
-			cur.ErrorCode, cur.ErrorDetail = s.refusal(problem, "ai_failed")
+			cur.ErrorCode, cur.ErrorDetail = s.refusal(problem, "failed")
 		}
 		if err := setStatus(ctx, tx, d.ID, cur.Status, cur.ErrorCode, cur.ErrorDetail); err != nil {
 			return err
@@ -368,7 +341,7 @@ func (s *Service) propositions(ctx context.Context, c platform.CompanyID, doc st
 		}
 		idx[i] = n
 	}
-	got, problem := s.ai.suggest(ctx, lines, chart, taxes, s.meter(ctx, c, doc))
+	got, problem := reader{s.ai, c, doc}.suggest(ctx, lines, chart, taxes)
 	err := s.db.InTx(ctx, c, func(tx platform.Tx) error {
 		for i, l := range ask {
 			p := got[idx[i]]
@@ -418,11 +391,11 @@ func (s *Service) parse(ctx context.Context, c platform.CompanyID, d *Document, 
 				pages = append(pages, page{no: i + 1, text: t})
 			}
 		}
-		st, err := s.ai.readPages(ctx, pages, s.meter(ctx, c, d.ID))
+		st, err := reader{s.ai, c, d.ID}.readPages(ctx, pages)
 		st.Source = source
 		return st, nil, err
 	default:
-		st, err := s.ai.readPages(ctx, []page{{no: 1, mime: d.MimeType, image: b}}, s.meter(ctx, c, d.ID))
+		st, err := reader{s.ai, c, d.ID}.readPages(ctx, []page{{no: 1, mime: d.MimeType, image: b}})
 		st.Source = "image"
 		return st, nil, err
 	}
@@ -554,62 +527,27 @@ func loadKnown(ctx context.Context, tx platform.Tx, sig string) (l Layout, found
 	return l, true, nil
 }
 
-// Overview is what the module's page shows first.
+// Overview is what the module can do for a company now.
 type Overview struct {
-	Enabled  bool    `json:"enabled"`
-	Storage  bool    `json:"storage"`
-	AI       bool    `json:"ai"`
-	Model    string  `json:"model"`
-	Limit    int64   `json:"monthly_tokens"`
-	Used     int64   `json:"used_tokens"`
-	CostUSD  float64 `json:"cost_usd"` // 0: the prices are not known
-	PDFTools bool    `json:"pdf_tools"`
+	Storage  bool   `json:"storage"`   // files can be uploaded
+	PDFTools bool   `json:"pdf_tools"` // PDFs can be taken apart
+	Read     string `json:"read"`      // "" or why PDFs and pictures cannot be read
+	Suggest  string `json:"suggest"`   // "" or why no accounts are proposed
 }
 
 // Overview tells what the module can do for a company.
 func (s *Service) Overview(ctx context.Context, tx platform.Tx) (Overview, error) {
-	set, err := getSettings(ctx, tx)
-	if err != nil {
-		return Overview{}, err
-	}
-	in, out, err := used(ctx, tx)
 	_, noText := s.tools.find(s.tools.PDFToText, "pdftotext")
 	_, noImage := s.tools.find(s.tools.PDFToPPM, "pdftoppm")
-	return Overview{Enabled: set.Enabled, Storage: s.files.Enabled(), AI: s.ai.cfg.Enabled(), Model: s.ai.cfg.Model,
-		Limit: set.MonthlyTokens, Used: in + out, PDFTools: noText == nil && noImage == nil,
-		CostUSD: (float64(in)*s.ai.cfg.PriceIn + float64(out)*s.ai.cfg.PriceOut) / 1e6}, err
-}
-
-// SaveSettings turns the module on or off and sets the monthly limit.
-func (s *Service) SaveSettings(ctx context.Context, tx platform.Tx, in Settings) (Overview, error) {
-	if in.MonthlyTokens < 0 || in.MonthlyTokens > 1_000_000_000 {
-		return Overview{}, refuse("bad_limit", "the monthly limit is between 0 and 1,000,000,000 tokens")
+	out := Overview{Storage: s.files.Enabled(), PDFTools: noText == nil && noImage == nil}
+	for p, to := range map[string]*string{purposeRead: &out.Read, purposeSuggest: &out.Suggest} {
+		ready, err := s.ai.Ready(ctx, tx, p)
+		if err != nil {
+			return out, err
+		}
+		*to = ready.Code
 	}
-	before, err := getSettings(ctx, tx)
-	if err != nil {
-		return Overview{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO intake.settings (company_id, enabled, monthly_tokens, updated_by) VALUES ($1, $2, $3, NULLIF($4,'')::uuid)
-		ON CONFLICT (company_id) DO UPDATE SET enabled = excluded.enabled, monthly_tokens = excluded.monthly_tokens,
-		       updated_at = now(), updated_by = excluded.updated_by`,
-		company(tx), in.Enabled, in.MonthlyTokens, string(tx.UserID())); err != nil {
-		return Overview{}, fmt.Errorf("intake: save settings: %w", err)
-	}
-	if err := s.audit.Record(ctx, tx, audit.Entry{Action: "intake.settings", Entity: "intake.settings",
-		EntityID: company(tx), Before: before, After: in}); err != nil {
-		return Overview{}, err
-	}
-	return s.Overview(ctx, tx)
-}
-
-// Test asks the model a question to see that it answers and reads pictures.
-func (s *Service) Test(ctx context.Context, c platform.CompanyID) (TestResult, error) {
-	m := s.meter(ctx, c, "")
-	if err := m.allow(); err != nil {
-		return TestResult{}, err
-	}
-	return s.ai.test(ctx, func(a answer) { m.spend("test", a) })
+	return out, nil
 }
 
 // listSince keeps the list of documents short: a year is plenty.

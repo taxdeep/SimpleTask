@@ -74,7 +74,7 @@ func requiredRank(method, sub string) int {
 		sub == "profile",
 		sub == "numbering", // prefixes and next numbers of documents
 		sub == "ar/settings", sub == "ap/settings",
-		hasSegPrefix(sub, "intake/settings"), // turning it on sends documents to an outside service
+		sub == "ai", // turning it on sends data to an outside service
 		hasSegPrefix(sub, "members"),
 		hasSegPrefix(sub, "gl/periods"),
 		hasSegPrefix(sub, "gl/accounts"),

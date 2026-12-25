@@ -10,12 +10,6 @@ import (
 	"citus/core/platform"
 )
 
-// meter allows and counts the questions put to the model.
-type meter struct {
-	allow func() error
-	spend func(purpose string, a answer)
-}
-
 // page is a page to be read: its text, or a picture of it.
 type page struct {
 	no    int
@@ -103,8 +97,26 @@ func (l *loose) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// What intake uses AI for.
+const (
+	purposeRead    = "intake.read"
+	purposeSuggest = "intake.suggest"
+)
+
+// AIFeature registers intake with the AI module.
+var AIFeature = contracts.AIFeature{ID: "intake", Purposes: []contracts.AIPurpose{{ID: purposeRead, Pictures: true}, {ID: purposeSuggest}}}
+
+// reader asks the model about one document.
+type reader struct {
+	ai      contracts.AI
+	company platform.CompanyID
+	doc     string
+}
+
+func badAnswer(msg string) error { return &contracts.AIError{Code: "ai.bad_answer", Msg: msg} }
+
 // readPages has the model read a statement a few pages at a time.
-func (c *aiClient) readPages(ctx context.Context, pages []page, m meter) (statement, error) {
+func (r reader) readPages(ctx context.Context, pages []page) (statement, error) {
 	var st statement
 	st.Pages = len(pages)
 	size := textPagesPerCall
@@ -112,7 +124,7 @@ func (c *aiClient) readPages(ctx context.Context, pages []page, m meter) (statem
 		size = imagePagesPerCall
 	}
 	for i := 0; i < len(pages); i += size {
-		if err := c.readSome(ctx, &st, pages[i:min(i+size, len(pages))], m); err != nil {
+		if err := r.readSome(ctx, &st, pages[i:min(i+size, len(pages))]); err != nil {
 			return st, err
 		}
 	}
@@ -137,7 +149,7 @@ func (c *aiClient) readPages(ctx context.Context, pages []page, m meter) (statem
 	return st, nil
 }
 
-func (c *aiClient) readSome(ctx context.Context, st *statement, pages []page, m meter) error {
+func (r reader) readSome(ctx context.Context, st *statement, pages []page) error {
 	intro := fmt.Sprintf("Pages %d to %d of %d of a statement.", pages[0].no, pages[len(pages)-1].no, st.Pages)
 	if st.From != "" || st.To != "" || st.Card != nil {
 		kind := "bank account"
@@ -146,49 +158,45 @@ func (c *aiClient) readSome(ctx context.Context, st *statement, pages []page, m 
 		}
 		intro += fmt.Sprintf(" The earlier pages say: %s, period %s to %s.", kind, st.From, st.To)
 	}
-	content := []part{text(intro)}
+	content := []contracts.AIPart{{Text: intro}}
 	for _, p := range pages {
 		if p.image != nil {
-			content = append(content, text(fmt.Sprintf("Page %d:", p.no)), picture(p.mime, p.image))
+			content = append(content, contracts.AIPart{Text: fmt.Sprintf("Page %d:", p.no)}, contracts.AIPart{MIME: p.mime, Data: p.image})
 		} else {
-			content = append(content, text(fmt.Sprintf("===== Page %d =====\n%s", p.no, mask(p.text))))
+			content = append(content, contracts.AIPart{Text: fmt.Sprintf("===== Page %d =====\n%s", p.no, p.text)})
 		}
 	}
-	msgs := []message{{Role: "system", Content: readPrompt}, {Role: "user", Content: content}}
+	q := contracts.AIQuestion{Purpose: purposeRead, Ref: r.doc, System: readPrompt, JSON: true, Turns: []contracts.AITurn{{Parts: content}}}
 	var problem error
 	for range 2 {
-		if err := m.allow(); err != nil {
-			return err
-		}
-		a, err := c.ask(ctx, msgs)
+		a, err := r.ai.Ask(ctx, r.company, q)
 		if err != nil {
 			return err
 		}
-		m.spend("read", a)
 		if a.Cut {
 			// Too much for one answer: half the pages at a time.
 			if len(pages) == 1 {
-				return refuse("ai_bad_answer", fmt.Sprintf("page %d has more transactions than the model can return", pages[0].no))
+				return badAnswer(fmt.Sprintf("page %d has more transactions than the model can return", pages[0].no))
 			}
 			half := len(pages) / 2
-			if err := c.readSome(ctx, st, pages[:half], m); err != nil {
+			if err := r.readSome(ctx, st, pages[:half]); err != nil {
 				return err
 			}
-			return c.readSome(ctx, st, pages[half:], m)
+			return r.readSome(ctx, st, pages[half:])
 		}
-		var r readAnswer
-		if problem = decode(a.Text, &r); problem == nil {
+		var got readAnswer
+		if problem = a.Decode(&got); problem == nil {
 			var lines []rawLine
-			if lines, problem = r.check(pages, st); problem == nil {
-				r.header(st)
+			if lines, problem = got.check(pages, st); problem == nil {
+				got.header(st)
 				st.Lines = append(st.Lines, lines...)
 				return nil
 			}
 		}
-		msgs = append(msgs, message{Role: "assistant", Content: a.Text}, message{Role: "user",
-			Content: "That answer cannot be used: " + clean(problem.Error(), 300) + ". Read the pages again and reply with the whole JSON object."})
+		q.Turns = append(q.Turns, contracts.AITurn{Model: true, Parts: []contracts.AIPart{{Text: a.Text}}}, contracts.AITurn{Parts: []contracts.AIPart{
+			{Text: "That answer cannot be used: " + clean(problem.Error(), 300) + ". Read the pages again and reply with the whole JSON object."}}})
 	}
-	return refuse("ai_bad_answer", "the model's answer cannot be used: "+clean(problem.Error(), 300))
+	return badAnswer("the model's answer cannot be used: " + clean(problem.Error(), 300))
 }
 
 // check turns an answer into lines, or says what is wrong with it. One bad
@@ -337,7 +345,7 @@ type proposal struct {
 }
 
 // suggest asks for accounts. A line without a usable answer has none.
-func (c *aiClient) suggest(ctx context.Context, lines []toSuggest, chart []contracts.CounterAccount, taxes []contracts.TaxCodeInfo, m meter) ([]proposal, error) {
+func (r reader) suggest(ctx context.Context, lines []toSuggest, chart []contracts.CounterAccount, taxes []contracts.TaxCodeInfo) ([]proposal, error) {
 	out := make([]proposal, len(lines))
 	known, codes := map[string]bool{}, map[string]bool{}
 	var b strings.Builder
@@ -360,17 +368,14 @@ func (c *aiClient) suggest(ctx context.Context, lines []toSuggest, chart []contr
 			if zero(x.Amount) > 0 {
 				way = "in"
 			}
-			fmt.Fprintf(&l, "%d | %s | %s %s | %s\n", n+1, x.Date, way, abs(x.Amount).Decimal().StringFixed(2), mask(x.Description))
+			fmt.Fprintf(&l, "%d | %s | %s %s | %s\n", n+1, x.Date, way, abs(x.Amount).Decimal().StringFixed(2), x.Description)
 		}
-		if err := m.allow(); err != nil {
-			return out, err
-		}
-		a, err := c.ask(ctx, []message{{Role: "system", Content: suggestPrompt}, {Role: "user", Content: b.String() + "\n" + l.String()}})
+		a, err := r.ai.Ask(ctx, r.company, contracts.AIQuestion{Purpose: purposeSuggest, Ref: r.doc, System: suggestPrompt, JSON: true,
+			Turns: []contracts.AITurn{{Parts: []contracts.AIPart{{Text: b.String() + "\n" + l.String()}}}}})
 		if err != nil {
 			return out, err
 		}
-		m.spend("suggest", a)
-		var r struct {
+		var got struct {
 			Lines []struct {
 				N          int     `json:"n"`
 				Account    loose   `json:"account"`
@@ -378,10 +383,10 @@ func (c *aiClient) suggest(ctx context.Context, lines []toSuggest, chart []contr
 				Confidence float64 `json:"confidence"`
 			} `json:"lines"`
 		}
-		if err := decode(a.Text, &r); err != nil {
-			return out, refuse("ai_bad_answer", "the model's answer cannot be used: "+clean(err.Error(), 300))
+		if err := a.Decode(&got); err != nil {
+			return out, badAnswer("the model's answer cannot be used: " + clean(err.Error(), 300))
 		}
-		for _, x := range r.Lines {
+		for _, x := range got.Lines {
 			// Only what is really in the books is taken over.
 			if x.N < 1 || x.N > len(some) || !known[string(x.Account)] {
 				continue

@@ -81,9 +81,6 @@ func (s *Service) Get(ctx context.Context, tx platform.Tx, id string) (Review, e
 
 // change runs fn on a document under review and checks it again.
 func (s *Service) change(ctx context.Context, tx platform.Tx, id string, fn func(d *Document) error) (Review, error) {
-	if err := s.on(ctx, tx); err != nil {
-		return Review{}, err
-	}
 	d, err := getDoc(ctx, tx, id, true)
 	if err != nil {
 		return Review{}, err
@@ -196,9 +193,6 @@ func (s *Service) Retry(ctx context.Context, tx platform.Tx, id string) error {
 }
 
 func (s *Service) requeue(ctx context.Context, tx platform.Tx, id string, from ...string) (Document, error) {
-	if err := s.on(ctx, tx); err != nil {
-		return Document{}, err
-	}
 	d, err := getDoc(ctx, tx, id, true)
 	if err != nil {
 		return d, err
@@ -428,9 +422,6 @@ func (s *Service) DeleteLine(ctx context.Context, tx platform.Tx, id string) (Re
 
 // Tick remembers which lines are ticked.
 func (s *Service) Tick(ctx context.Context, tx platform.Tx, doc string, ids []string, ticked bool) error {
-	if err := s.on(ctx, tx); err != nil {
-		return err
-	}
 	if _, err := getDoc(ctx, tx, doc, true); err != nil {
 		return err
 	}
@@ -466,9 +457,6 @@ func (s *Service) batch(ctx context.Context, c platform.CompanyID, doc, action s
 	}
 	for _, id := range ids {
 		err := s.db.InTx(ctx, c, func(tx platform.Tx) error {
-			if err := s.on(ctx, tx); err != nil {
-				return err
-			}
 			d, err := getDoc(ctx, tx, doc, true)
 			if err != nil {
 				return err
@@ -503,7 +491,7 @@ func (s *Service) batch(ctx context.Context, c platform.CompanyID, doc, action s
 			return out, ctx.Err()
 		}
 		code, msg := s.refusal(err, "post_failed")
-		if code == "intake.off" || code == "intake.busy" {
+		if code == "intake.busy" {
 			return out, err
 		}
 		out.Failed = append(out.Failed, Failure{LineID: id, Code: code, Text: msg})

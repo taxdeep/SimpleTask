@@ -17,7 +17,7 @@ import (
 )
 
 // Server serves the module. Reads are open to every member, changes need an
-// accountant, the settings an admin (core/http guard).
+// accountant (core/http guard).
 type Server struct {
 	svc *Service
 	db  *platform.DB
@@ -31,11 +31,7 @@ func (s *Server) Register(r chi.Router) {
 	svc := s.svc
 	id := func(req *http.Request) string { return chi.URLParam(req, "id") }
 	r.Route("/api/c/{companyID}/intake", func(r chi.Router) {
-		r.Get("/settings", s.tx(func(req *http.Request, tx platform.Tx) (any, error) { return svc.Overview(req.Context(), tx) }))
-		r.Put("/settings", withBody(s, func(req *http.Request, tx platform.Tx, in Settings) (any, error) {
-			return svc.SaveSettings(req.Context(), tx, in)
-		}))
-		r.Post("/settings/test", s.plain(func(req *http.Request, c platform.CompanyID) (any, error) { return svc.Test(req.Context(), c) }))
+		r.Get("/overview", s.tx(func(req *http.Request, tx platform.Tx) (any, error) { return svc.Overview(req.Context(), tx) }))
 
 		r.Get("/documents", s.tx(func(req *http.Request, tx platform.Tx) (any, error) { return svc.List(req.Context(), tx) }))
 		r.Post("/documents", s.plain(s.upload))
@@ -116,7 +112,7 @@ func (s *Server) write(w http.ResponseWriter, out any, err error) {
 			status = http.StatusNotFound
 		case "intake.bad_request":
 			status = http.StatusBadRequest
-		case "intake.off", "intake.busy":
+		case "intake.busy":
 			status = http.StatusConflict
 		case "intake.failed":
 			status = http.StatusInternalServerError

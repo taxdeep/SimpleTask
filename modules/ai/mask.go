@@ -1,4 +1,4 @@
-package intake
+package ai
 
 import (
 	"regexp"
@@ -12,7 +12,7 @@ import (
 var numbers = regexp.MustCompile(`\d{4} \d{4} \d{4} \d{1,7}|\d{4} \d{6} \d{5}|\d[\d-]{5,}\d`)
 
 // mask hides long numbers but for their last four digits, before anything is
-// sent to the model. Amounts and dates are left alone.
+// sent to a model. Amounts and dates are left alone.
 func mask(s string) string {
 	var b strings.Builder
 	last := 0
@@ -50,18 +50,4 @@ func isDate(s string) bool {
 		}
 	}
 	return false
-}
-
-// lastDigits are the last four digits of an account number, "" without four.
-func lastDigits(s string) string {
-	digits := strings.Map(func(r rune) rune {
-		if r >= '0' && r <= '9' {
-			return r
-		}
-		return -1
-	}, s)
-	if len(digits) < 4 {
-		return ""
-	}
-	return digits[len(digits)-4:]
 }

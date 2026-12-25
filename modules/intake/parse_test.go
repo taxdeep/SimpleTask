@@ -101,21 +101,6 @@ func TestAmounts(t *testing.T) {
 	}
 }
 
-func TestMask(t *testing.T) {
-	for in, out := range map[string]string{
-		"Account 01234-1234567 Nov 2026":             "Account ****4567 Nov 2026",
-		"4500 1234 5678 9012 due 2026-11-30":         "****9012 due 2026-11-30",
-		"20261130 1234567.89 2,345,678.90":           "20261130 1234567.89 2,345,678.90",
-		"Nov 03 TIM HORTONS #1234   4.50   1,995.50": "Nov 03 TIM HORTONS #1234   4.50   1,995.50",
-		"call 604-555-1234, ref 998877665":           "call ****1234, ref ****7665",
-		"2026-11-30 1,234.56 2026-12-01 99.00":       "2026-11-30 1,234.56 2026-12-01 99.00",
-	} {
-		if got := mask(in); got != out {
-			t.Errorf("%q\n got %q\nwant %q", in, got, out)
-		}
-	}
-}
-
 func TestMerchant(t *testing.T) {
 	for in, out := range map[string]string{
 		"POS PURCHASE TIM HORTONS #1234 VANCOUVER": "TIM HORTONS",

@@ -1283,11 +1283,6 @@ input.w-180, select.w-180 { width: 190px; }
 .ik-page .ui-messagebar, .ik-review .ui-messagebar { margin: 0 0 12px; }
 .ik-page .card, .ik-review .card { margin-bottom: 12px; }
 .ik-page a, .ik-review a:not(.act, .back-link) { color: var(--accent); text-decoration: none; }
-.ik-settings ul { margin: 0 0 12px; padding-left: 18px; max-width: 860px; line-height: 1.7; }
-.ik-settings dl { display: flex; flex-wrap: wrap; gap: 28px; margin: 0 0 12px; }
-.ik-settings dt { font-size: 12px; color: var(--muted); }
-.ik-settings dd { margin: 6px 0 0; }
-.ik-settings dl label { margin: 0; width: 180px; }
 .ik-buttons { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ik-buttons label { margin: 0; }
 .ik-buttons .grow { flex: 1; }
@@ -1350,7 +1345,7 @@ label.ik-check input { width: auto; }
 .ik-part input[type="search"] { width: 280px; }
 .ik-splits { width: 100%; border-collapse: collapse; }
 .ik-splits th { text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); padding: 0 6px 4px 0; }
-.ik-splits th.num, .ik-part input.num, .ik-read input.num, .ik-head input.num, .ik-settings input.num { text-align: right; }
+.ik-splits th.num, .ik-part input.num, .ik-read input.num, .ik-head input.num { text-align: right; }
 .ik-splits td { padding: 0 6px 6px 0; }
 .ik-splits td:nth-child(1) { width: 38%; }
 .ik-splits td:nth-child(2) { width: 18%; }
@@ -1371,3 +1366,30 @@ label.ik-check input { width: auto; }
   .ik-split.both { grid-template-columns: 1fr; }
   .ik-original { position: static; height: 50vh; }
 }
+
+/* ══ AI: a company's page and the admin tab ════════════════════════════════ */
+.ai-page { max-width: 1000px; }
+.ai-page .card, .ai-admin .card { margin-bottom: 12px; }
+.ai-page .ui-messagebar { margin: 0 0 12px; }
+.ai-page a, .ai-admin a { color: var(--accent); text-decoration: none; }
+.ai-intro { margin: 0 0 12px; max-width: 860px; }
+.ai-terms { margin: 0 0 14px; padding-left: 18px; line-height: 1.7; }
+.ai-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+.ai-row .grow, .ai-provider-head .grow { flex: 1; }
+.ai-limit { margin: 0; width: 200px; }
+.ai-row input.num, .ai-form input.num { text-align: right; }
+label.ai-check { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+label.ai-check input { width: auto; }
+.ai-purpose { padding-left: 30px !important; }
+.ai-used { font-variant-numeric: tabular-nums; }
+.ai-used b { font-size: 20px; }
+.ai-provider { border-top: 1px solid var(--border); padding: 12px 0; }
+.ai-provider-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.ai-provider .report { margin-top: 8px; }
+.ai-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; padding: 10px 0; }
+.ai-form label { margin: 0; width: 170px; }
+.ai-form label.wide { width: 300px; }
+.ai-form p { flex-basis: 100%; margin: 0; }
+.ai-server { font-size: 13px; }
+.ai-assign select { width: 100%; max-width: 320px; }
+.ai-assign td { vertical-align: top; }

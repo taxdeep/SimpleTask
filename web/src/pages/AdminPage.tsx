@@ -12,10 +12,11 @@ import type { AdminUser } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import type { Company } from '../lib/types';
 import { useUrlTab } from '../lib/urlTab';
+import AISettings from '../components/admin/AISettings';
 import Backups from '../components/admin/Backups';
 import ServerStatus from '../components/admin/ServerStatus';
 
-const TABS = ['server', 'backups', 'accounts'] as const;
+const TABS = ['server', 'backups', 'accounts', 'ai'] as const;
 
 export default function AdminPage(_props: { userId?: string }) {
   const { t } = useLang();
@@ -124,6 +125,7 @@ export default function AdminPage(_props: { userId?: string }) {
         </section>
         {tab === 'server' && <ServerStatus />}
         {tab === 'backups' && <Backups />}
+        {tab === 'ai' && <AISettings />}
         {tab === 'accounts' && <div className="admin-grid">
         <section className="card">
           <h2>{t('admin.newUser')}</h2>

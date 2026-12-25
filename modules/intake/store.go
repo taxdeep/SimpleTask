@@ -285,30 +285,4 @@ func addLines(ctx context.Context, tx platform.Tx, docID string, lines []rawLine
 	return nil
 }
 
-// Settings are a company's.
-type Settings struct {
-	Enabled       bool  `json:"enabled"`
-	MonthlyTokens int64 `json:"monthly_tokens"`
-}
-
-func getSettings(ctx context.Context, tx platform.Tx) (Settings, error) {
-	s := Settings{MonthlyTokens: 2_000_000}
-	err := tx.QueryRowContext(ctx, `SELECT enabled, monthly_tokens FROM intake.settings WHERE company_id = $1::uuid`,
-		company(tx)).Scan(&s.Enabled, &s.MonthlyTokens)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return s, fmt.Errorf("intake: settings: %w", err)
-	}
-	return s, nil
-}
-
-// used are the tokens of this month.
-func used(ctx context.Context, tx platform.Tx) (in, out int64, err error) {
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(input_tokens), 0), COALESCE(sum(output_tokens), 0) FROM intake.usage
-		WHERE company_id = $1::uuid AND created_at >= date_trunc('month', now())`, company(tx)).Scan(&in, &out)
-	if err != nil {
-		err = fmt.Errorf("intake: usage: %w", err)
-	}
-	return in, out, err
-}
-
 func unmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }

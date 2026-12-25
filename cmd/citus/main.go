@@ -53,6 +53,7 @@ import (
 	"citus/modules/accounting/reporting"
 	"citus/modules/accounting/tax"
 	tax_store "citus/modules/accounting/tax/store"
+	"citus/modules/ai"
 	"citus/modules/intake"
 	"citus/modules/payroll"
 )
@@ -134,10 +135,10 @@ func main() {
 	)
 
 	// Register functional modules: reporting, ar, ap, tax, parties, bank, fx
-	// (accounting), payroll and intake. The engine refuses to start if a required
+	// (accounting), payroll, ai and intake. The engine refuses to start if a required
 	// extension point is missing.
 	if err := eng.Use(reporting.Module(), ar.Module(), ap.Module(), tax.Module(),
-		parties.Module(), bank.Module(), fx.Module(), payroll.Module(), intake.Module()); err != nil {
+		parties.Module(), bank.Module(), fx.Module(), payroll.Module(), ai.Module(), intake.Module()); err != nil {
 		log.Fatalf("register modules: %v", err)
 	}
 	if err := eng.Start(); err != nil {
@@ -148,12 +149,16 @@ func main() {
 	arSvc := ar.NewService(eng)
 	apSvc := ap.NewService(eng)
 	bankSvc := bank.NewService(eng)
-	payrollSvc := payroll.NewService(eng, auditSvc, fieldCipher())
+	cipher := fieldCipher()
+	payrollSvc := payroll.NewService(eng, auditSvc, cipher)
+	// AI for the other modules. Each says what it uses it for; adding a
+	// feature here is all the AI module needs to know (docs/ai.md).
+	aiSvc := ai.NewService(db, cipher, auditSvc, serverModel(), intake.AIFeature)
 	files := attachments.NewStore(os.Getenv("ATTACHMENTS_DIR"))
 	if !files.Enabled() {
 		log.Printf("ATTACHMENTS_DIR not set: documents cannot be uploaded")
 	}
-	intakeSvc := intake.NewService(db, books.New(eng, arSvc, apSvc, bankSvc), files, auditSvc, aiConfig(),
+	intakeSvc := intake.NewService(db, books.New(eng, arSvc, apSvc, bankSvc), files, auditSvc, aiSvc,
 		intake.Tools{PDFToText: os.Getenv("PDFTOTEXT"), PDFToPPM: os.Getenv("PDFTOPPM")})
 	go intakeSvc.Run(context.Background())
 
@@ -199,6 +204,7 @@ func main() {
 	bank.NewServer(bankSvc, db).Register(r)
 	cheques.NewServer(cheques.NewService(auditSvc), db).Register(r)
 	payroll.NewServer(payrollSvc, db).Register(r)
+	ai.NewServer(aiSvc, db, httpSrv.SysadminOnly).Register(r)
 	intake.NewServer(intakeSvc, db).Register(r)
 	// Module routes are mounted via each module's Register(Routes) in a fuller
 	// assembly; here we expose auth/me/companies, gl journal posting and the
@@ -233,36 +239,33 @@ func main() {
 	_ = eng
 }
 
-// aiConfig is the model that reads documents. The key lives in the server's
-// environment only.
-func aiConfig() intake.AIConfig {
-	price := func(name string) float64 {
+// serverModel is an AI model set in the environment. It is used until a
+// default model is chosen on the admin page.
+func serverModel() ai.ServerModel {
+	price := func(name string) *float64 {
 		v, err := strconv.ParseFloat(os.Getenv(name), 64)
 		if err != nil || v < 0 {
-			return 0
+			return nil
 		}
-		return v
+		return &v
 	}
-	c := intake.AIConfig{BaseURL: os.Getenv("AI_BASE_URL"), Key: os.Getenv("AI_API_KEY"), Model: os.Getenv("AI_MODEL"),
+	return ai.ServerModel{BaseURL: os.Getenv("AI_BASE_URL"), Key: os.Getenv("AI_API_KEY"), Model: os.Getenv("AI_MODEL"),
 		PriceIn: price("AI_PRICE_INPUT"), PriceOut: price("AI_PRICE_OUTPUT")}
-	if !c.Enabled() {
-		log.Printf("AI_BASE_URL and AI_MODEL not set: only CSV and OFX statements can be read")
-	}
-	return c
 }
 
-// fieldCipher builds the cipher for encrypted columns (SINs) from the
+// fieldCipher builds the cipher for encrypted columns (SINs, AI
+// keys) from the
 // environment. A missing or malformed key must not take accounting down: the
 // server starts and only the encrypted fields are unavailable.
 func fieldCipher() *fieldcrypt.Cipher {
 	key := os.Getenv(fieldcrypt.EnvKey)
 	if key == "" {
-		log.Printf("%s not set: employee SINs cannot be saved or shown", fieldcrypt.EnvKey)
+		log.Printf("%s not set: employee SINs and AI keys cannot be saved", fieldcrypt.EnvKey)
 		return nil
 	}
 	c, err := fieldcrypt.New(key)
 	if err != nil {
-		log.Printf("%s: %v; employee SINs cannot be saved or shown", fieldcrypt.EnvKey, err)
+		log.Printf("%s: %v; employee SINs and AI keys cannot be saved", fieldcrypt.EnvKey, err)
 		return nil
 	}
 	return c

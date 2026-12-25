@@ -78,6 +78,7 @@ export default function AppShell({
       { to: `${base}/profile`, key: 'nav.profile' },
       { to: `${base}/numbering`, key: 'nav.numbering' },
       { to: `${base}/members`, key: 'nav.members' },
+      { to: `${base}/ai`, key: 'nav.ai' },
     ] },
   ] : [
     { to: '/', key: 'nav.root', icon: LayoutDashboard },

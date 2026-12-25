@@ -38,7 +38,7 @@ pg_restore --exit-on-error -d accounting_restored citus-YYYYMMDD-HHMMSS-auto.dum
 
 - 上传的文件：在备份页下载 `citus-files.tar`（或直接用 `BACKUP_DIR/files`），解到 `ATTACHMENTS_DIR`，归服务账号所有。
 - 目标服务器要先有 `accounting_app` 账号。
-- **员工 SIN 是加密的，密钥 `CITUS_FIELD_KEY` 不在备份里**，必须另外保存；丢了就读不出已存的 SIN。
+- **员工 SIN 是加密的，密钥 `CITUS_FIELD_KEY` 不在备份里**，必须另外保存；丢了就读不出已存的 SIN。AI 服务商的 API 密钥也用它加密，丢了要在 系统管理 › AI 里重新输入。
 - 备份与数据库在同一台机器上，机器坏了会一起丢，要定期下载到别处。
 
 测试：`core/ops/backup_integration_test.go` 用同样权限的账号备份，再还原到另一个库核对。

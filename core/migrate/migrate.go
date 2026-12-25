@@ -22,6 +22,7 @@ import (
 	bankmig "citus/modules/accounting/bank/migrations"
 	fxmig "citus/modules/accounting/fx/migrations"
 	taxmig "citus/modules/accounting/tax/migrations"
+	aimig "citus/modules/ai/migrations"
 	intakemig "citus/modules/intake/migrations"
 	payrollmig "citus/modules/payroll/migrations"
 )
@@ -48,6 +49,7 @@ func All() []Target {
 		{"bank_schema_migrations", bankmig.FS, "bank"},
 		{"fx_schema_migrations", fxmig.FS, "fx"},
 		{"payroll_schema_migrations", payrollmig.FS, "payroll"},
+		{"ai_schema_migrations", aimig.FS, "ai"}, // before intake, which hands its usage over
 		{"intake_schema_migrations", intakemig.FS, "intake"},
 	}
 }
