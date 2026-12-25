@@ -52,6 +52,7 @@ type Service struct {
 	audit    *audit.Service
 	server   ServerModel
 	features []contracts.AIFeature
+	actions  []contracts.AIAction
 	client   *http.Client
 	plain    sync.Map // services without response_format
 	// RetryWait is how long a busy service is left alone; tests shorten it.
@@ -237,6 +238,7 @@ func (s *Service) Ask(ctx context.Context, company platform.CompanyID, q contrac
 		}
 		s.record(ctx, company, q, t, a, time.Since(start), err)
 		if err == nil {
+			a.Model = t.model
 			return a.AIAnswer, nil
 		}
 		log.Printf("ai: %s with %s: %v", q.Purpose, t.model, err)

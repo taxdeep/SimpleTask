@@ -1288,7 +1288,21 @@ input.w-180, select.w-180 { width: 190px; }
 .ik-buttons .grow { flex: 1; }
 label.ik-check { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
 label.ik-check input { width: auto; }
-.ik-upload { display: flex; gap: 16px; align-items: center; }
+.ik-upload { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; }
+.ik-kind { flex: 0 0 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.ik-reasons { margin: 0; padding-left: 18px; line-height: 1.6; }
+.ik-same { margin-left: 6px; white-space: nowrap; }
+.ik-sources { margin: 0 0 8px; }
+.ik-done { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+.ik-printed { width: 100%; margin-top: 10px; }
+.ik-review .ui-messagebar-text:has(.ik-reasons) { max-height: none; }
+/* Beside the original there is less room than on the form's own page. */
+.ik-split.both .ik-form .ar-f { width: 138px; }
+.ik-split.both .ik-form .ar-head > .grow { min-width: 150px; }
+.ik-split.both .ik-form .ar-cur { width: 84px; }
+.ik-form .je-grid table.lines.grid { min-width: 690px; }
+.ik-form .ar-actions { flex-wrap: wrap; }
+.doc-newparty { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; text-align: left; }
 .ik-upload label { width: 220px; margin: 0; }
 .ik-drop { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 22px; border: 1.5px dashed var(--border); border-radius: 8px; background: #fbfcfe; color: var(--muted); }
 .ik-drop b { color: var(--text); }
@@ -1384,6 +1398,9 @@ label.ik-check input { width: auto; }
 .ai-page .ui-messagebar { margin: 0 0 12px; }
 .ai-page a, .ai-admin a { color: var(--accent); text-decoration: none; }
 .ai-intro { margin: 0 0 12px; max-width: 860px; }
+.ai-records td { vertical-align: top; }
+.ai-details { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.ai-details pre { max-height: 320px; overflow: auto; margin: 6px 0 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-terms { margin: 0 0 14px; padding-left: 18px; line-height: 1.7; }
 .ai-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
 .ai-row .grow, .ai-provider-head .grow { flex: 1; }

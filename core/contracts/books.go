@@ -12,6 +12,7 @@ import (
 // + money into the account, - money out of it. On a credit card a purchase is
 // therefore negative and a payment to the card positive.
 type Books interface {
+	Bills
 	// BankAccounts lists the bank accounts and credit cards, inactive ones too.
 	BankAccounts(ctx context.Context, tx platform.Tx) ([]BankAccount, error)
 	// Movements are the posted ledger lines of a bank account between two

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import AIRecords from '../components/AIRecords';
 import { friendlyError } from '../lib/api';
 import { aiName, aiOverview, saveAISettings, tokens, usd, type AIModelName, type AIOverview, type AISettings } from '../lib/ai';
 import { useLang } from '../lib/i18n';
@@ -76,6 +77,7 @@ export default function AIPage() {
               <li>{t('ai.privacy1')}</li>
               <li>{t('ai.privacy2')}</li>
               <li>{t('ai.privacy3')}</li>
+              <li>{t('ai.privacy4')}</li>
             </ul>
             {admin && (
               <div className="ai-row">
@@ -158,6 +160,7 @@ export default function AIPage() {
             )}
           </section>
         )}
+        {s && <AIRecords companyID={companyID} />}
       </main>
     </div>
   );

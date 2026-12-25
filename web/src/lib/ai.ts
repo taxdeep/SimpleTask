@@ -81,8 +81,62 @@ export const chooseAIModels = (list: Pick<AIChoice, 'purpose' | 'model_id' | 'ba
   request('/admin/ai/purposes', json('PUT', list));
 export const aiUsageOfAll = (): Promise<AICompanyUsage[]> => request('/admin/ai/usage');
 
+export type AIActionStatus = 'proposed' | 'done' | 'failed' | 'closed' | 'undone';
+
+/** Something AI proposed or did, and what became of it. */
+export interface AIActionRecord {
+  id: string;
+  seq: number;
+  action: string;
+  level: 'read' | 'draft' | 'post';
+  status: AIActionStatus;
+  purpose: string;
+  model: string;
+  /** What it is about: an uploaded document. */
+  ref: string;
+  summary: string;
+  input: unknown;
+  /** What the person approved; null: nothing yet. */
+  approved: unknown;
+  made_kind: string;
+  made_id: string;
+  made_no: string;
+  entry_id: string;
+  error_code: string;
+  error_text: string;
+  asked_by: string;
+  decided_by: string;
+  created_at: string;
+  decided_at: string | null;
+}
+
+export const AI_RECORDS_PAGE = 50;
+/** The latest first; before: the seq of the last one shown. */
+export const aiActions = (c: string, before = 0): Promise<AIActionRecord[]> => request(`/c/${c}/ai/actions?before=${before}`);
+
+/** Every value of a JSON input by its path, lists counted from 1; empty ones are left out. */
+function flat(v: unknown, path: string, out: Map<string, string>): Map<string, string> {
+  if (v !== null && typeof v === 'object') {
+    for (const [k, x] of Object.entries(v)) {
+      const key = Array.isArray(v) ? String(Number(k) + 1) : k;
+      flat(x, path ? `${path}.${key}` : key, out);
+    }
+  } else if (v !== null && v !== undefined && v !== '' && v !== false) out.set(path, String(v));
+  return out;
+}
+const isNumber = (s: string) => /^-?(0|[1-9]\d*)(\.\d+)?$/.test(s);
+
+/** What a person changed of a proposal before approving it; "15" and "15.00" are the same. */
+export function aiChanges(input: unknown, approved: unknown): { path: string; from: string; to: string }[] {
+  const was = flat(input, '', new Map());
+  const is = flat(approved, '', new Map());
+  return [...new Set([...was.keys(), ...is.keys()])]
+    .map((path) => ({ path, from: was.get(path) ?? '', to: is.get(path) ?? '' }))
+    .filter(({ from, to }) => from !== to && !(isNumber(from) && isNumber(to) && Number(from) === Number(to)));
+}
+
 /** The name of a feature or purpose a module registered, or what a feature sends. */
-export const aiName = (t: (k: TKey) => string, kind: 'feature' | 'purpose' | 'about', id: string) => {
+export const aiName = (t: (k: TKey) => string, kind: 'feature' | 'purpose' | 'about' | 'action', id: string) => {
   const key = `ai.${kind}.${id}`;
   const s = t(key as TKey);
   return s === key ? id : s;

@@ -118,6 +118,9 @@ func NewService(store Store) *Service { return &Service{store: store} }
 // journal entry, all inside the caller's transaction (ADR 4.4). The company id
 // comes from tx.CompanyID(); it is never a parameter (ADR 4.3).
 func (s *Service) Post(ctx context.Context, tx platform.Tx, req glapi.PostRequest) (glapi.PostedEntry, error) {
+	if err := notAI(ctx); err != nil {
+		return glapi.PostedEntry{}, err
+	}
 	// Idempotency: a key that already produced a posted entry is a replay.
 	// The same request again returns the original entry; a different request
 	// under the same key is refused.
@@ -402,6 +405,9 @@ func (s *Service) PostManual(ctx context.Context, tx platform.Tx, req glapi.Post
 // at the original; its lines are the original lines with debit/credit swapped.
 // It is posted into the open period containing req.ReverseDate.
 func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.ReverseRequest) (glapi.PostedEntry, error) {
+	if err := notAI(ctx); err != nil {
+		return glapi.PostedEntry{}, err
+	}
 	// A replayed reversal (same key, same entry, same date) returns the
 	// original reversal; anything else under a used key is refused.
 	if req.IdempotencyKey != "" {
@@ -584,6 +590,9 @@ func (s *Service) ListPeriods(ctx context.Context, tx platform.Tx) ([]glapi.Peri
 
 // SetPeriodStatus advances a period's status one step forward.
 func (s *Service) SetPeriodStatus(ctx context.Context, tx platform.Tx, periodID string, status glapi.PeriodStatus) error {
+	if err := notAI(ctx); err != nil {
+		return err
+	}
 	return s.store.SetPeriodStatus(ctx, tx, periodID, status)
 }
 
@@ -779,3 +788,12 @@ var (
 	_ glapi.YearEndCloser = (*Service)(nil)
 	_ glapi.MonthlyCloser = (*Service)(nil)
 )
+
+// notAI refuses to change the books for a language model, whichever module it
+// came through: only a person can approve a posting (docs/ai.md).
+func notAI(ctx context.Context) error {
+	if platform.ActorOf(ctx).AI() {
+		return gl_domain.Refuse("gl.needs_approval", "AI cannot change the books; a person has to approve this")
+	}
+	return nil
+}

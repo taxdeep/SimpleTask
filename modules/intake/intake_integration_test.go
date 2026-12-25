@@ -119,6 +119,7 @@ type fixture struct {
 	db    *platform.DB
 	eng   engineapi.Engine
 	cid   platform.CompanyID
+	uid   platform.UserID
 	svc   *intake.Service
 	ai    *ai.Service
 	bank  *bank.Service
@@ -145,7 +146,7 @@ func setup(t *testing.T, m *model) *fixture {
 	gls := gl_store.New()
 	eng := engine.New(db, engine.WithCurrency(currency.NewService(currency_store.New())), engine.WithGLPoster(gl_service.NewService(gls)),
 		engine.WithGLReports(gls), engine.WithTax(tax.NewCalculator(tax_store.New())))
-	f := &fixture{t: t, db: db, eng: eng, cid: platform.CompanyID(adm.CompanyID), bank: bank.NewService(eng), ar: ar.NewService(eng), ap: ap.NewService(eng), files: t.TempDir()}
+	f := &fixture{t: t, db: db, eng: eng, cid: platform.CompanyID(adm.CompanyID), uid: platform.UserID(adm.UserID), bank: bank.NewService(eng), ar: ar.NewService(eng), ap: ap.NewService(eng), files: t.TempDir()}
 	var own ai.ServerModel
 	if m != nil {
 		own = ai.ServerModel{BaseURL: m.srv.URL + "/v1/", Key: "sk-test", Model: "test-model"}
@@ -157,8 +158,10 @@ func setup(t *testing.T, m *model) *fixture {
 	auditSvc := audit.NewService(platform_store.New())
 	f.ai = ai.NewService(db, nil, auditSvc, own, intake.AIFeature)
 	f.ai.RetryWait = time.Millisecond
-	f.svc = intake.NewService(db, books.New(eng, f.ar, f.ap, f.bank), attachments.NewStore(f.files), auditSvc,
-		f.ai, intake.Tools{PDFToText: self, PDFToPPM: self})
+	booksSvc := books.New(eng, f.ar, f.ap, f.bank)
+	f.ai.Offer(booksSvc.Actions()...)
+	f.svc = intake.NewService(db, booksSvc, attachments.NewStore(f.files), auditSvc,
+		f.ai, f.ai, intake.Tools{PDFToText: self, PDFToPPM: self})
 	f.allow(ai.Settings{Enabled: true, MonthlyTokens: 1_000_000})
 	return f
 }
@@ -216,7 +219,7 @@ func (f *fixture) party(typ, name string) string {
 // upload stores and reads a file at once.
 func (f *fixture) upload(name, account string, b []byte) intake.Review {
 	f.t.Helper()
-	id, err := f.svc.Upload(context.Background(), f.cid, name, b, account)
+	id, err := f.svc.Upload(context.Background(), f.cid, "", name, b, account)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -373,7 +376,7 @@ review csv []
 	}
 
 	// The same file, and another file with some of the same lines.
-	_, err := f.svc.Upload(context.Background(), f.cid, "copy.csv", []byte(td), chq)
+	_, err := f.svc.Upload(context.Background(), f.cid, "", "copy.csv", []byte(td), chq)
 	wantCode(t, "same file", err, "file_exists")
 	r2 := f.upload("nov-dec.csv", chq, []byte(td+"11/03/2026,TIM HORTONS #1234,4.50,,1868.50\n12/01/2026,TIM HORTONS #99,5.25,,1863.25\n"))
 	got := map[string]int{}
@@ -610,7 +613,7 @@ review pdf_text []
 
 	// The limit stops the next document before anything is sent.
 	f.allow(ai.Settings{Enabled: true, MonthlyTokens: 3000})
-	_, err := f.svc.Upload(context.Background(), f.cid, "dec.pdf", pdf(page1, page2, "December"), "")
+	_, err := f.svc.Upload(context.Background(), f.cid, "", "dec.pdf", pdf(page1, page2, "December"), "")
 	wantAI(t, "over the limit", err, "limit_reached")
 	// A file that needs no model is read all the same.
 	if r := f.upload("dec.csv", chq, []byte(td)); r.Status != "review" || r.ErrorCode != "ai.limit_reached" || len(mod.questions()) != 4 {
@@ -672,7 +675,7 @@ func TestScans(t *testing.T) {
 	if r := f.upload("locked.pdf", "", pdf("LOCKED")); r.ErrorCode != "intake.pdf_locked" {
 		t.Fatalf("locked: %+v", r.Document)
 	}
-	_, err := f.svc.Upload(context.Background(), f.cid, "x.exe", []byte("MZ\x00\x00\x01"), "")
+	_, err := f.svc.Upload(context.Background(), f.cid, "", "x.exe", []byte("MZ\x00\x00\x01"), "")
 	if err != attachments.ErrType {
 		t.Fatalf("a program was accepted: %v", err)
 	}
@@ -725,10 +728,10 @@ func TestOffAndApart(t *testing.T) {
 	if r.Status != "review" || r.ErrorCode != "" {
 		t.Fatalf("a CSV file with AI off: %+v", r.Document)
 	}
-	_, err := f.svc.Upload(context.Background(), f.cid, "nov.pdf", pdf(page1), chq)
+	_, err := f.svc.Upload(context.Background(), f.cid, "", "nov.pdf", pdf(page1), chq)
 	wantAI(t, "PDF with AI off", err, "off")
 	f.allow(ai.Settings{Enabled: true, MonthlyTokens: 1_000_000, Off: []string{"intake"}})
-	_, err = f.svc.Upload(context.Background(), f.cid, "nov.pdf", pdf(page1), chq)
+	_, err = f.svc.Upload(context.Background(), f.cid, "", "nov.pdf", pdf(page1), chq)
 	wantAI(t, "PDF with the feature off", err, "feature_off")
 	if n := len(mod.questions()); n != 0 {
 		t.Fatalf("%d questions were sent", n)

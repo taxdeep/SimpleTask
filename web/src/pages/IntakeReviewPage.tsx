@@ -3,12 +3,13 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ChevronDown, ChevronRight, Columns3, Download, PanelLeft, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react';
 import Combobox from '../components/Combobox';
 import IntakeColumns from '../components/IntakeColumns';
+import IntakeOriginal, { useHideOriginal } from '../components/IntakeOriginal';
 import IntakeLineEditor from '../components/IntakeLineEditor';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { friendlyError, listBankAccounts, listParties, listTaxCodes } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
 import {
-  addIntakeLine, deleteIntakeLine, discardIntake, editIntakeLine, getIntake, intakeFileURL, isBlocked, isReading, postIntake,
+  addIntakeLine, deleteIntakeLine, discardIntake, editIntakeLine, getIntake, intakeFileURL, isBlocked, isReading, isVisual, postIntake,
   refreshIntake, retryIntake, setIntakeHeader, setIntakeLayout, tickIntake, undoIntake,
   type IntakeLine, type IntakeReview, type LineAction, type LineEdit, type Outcome,
 } from '../lib/intake';
@@ -19,7 +20,6 @@ import type { BankAccount, Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
 import { confirm, DatePicker, MessageBar, Tabs, toast } from '../ui';
 
-const HIDE_KEY = 'citus.intake.hideOriginal';
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const amt = (s: string) => fmtUnits(toUnits(s));
 
@@ -81,7 +81,10 @@ function AddLine({ date, onAdd, onClose }: { date: string; onAdd: (l: { date: st
 }
 
 /** One uploaded statement: the original beside what was read, to correct, approve and post. */
-export default function IntakeReviewPage() {
+export default function IntakeReviewPage({ onBill }: {
+  /** Reads the file as a vendor bill instead. */
+  onBill: () => Promise<void>;
+}) {
   const { companyID = '', docID = '' } = useParams();
   const [query] = useSearchParams();
   const { t } = useLang();
@@ -98,7 +101,7 @@ export default function IntakeReviewPage() {
   const [current, setCurrent] = useState('');
   const [open, setOpen] = useState('');
   const [page, setPage] = useState(1);
-  const [hide, setHide] = useState(() => localStorage.getItem(HIDE_KEY) === '1');
+  const [hide, setHide] = useHideOriginal();
   const [columns, setColumns] = useState(false);
   const [adding, setAdding] = useState(false);
   usePageTitle(r?.file_name, t('intake.title'));
@@ -335,7 +338,7 @@ export default function IntakeReviewPage() {
     );
   }
 
-  const visual = !!r && (r.mime_type === 'application/pdf' || r.mime_type.startsWith('image/'));
+  const visual = !!r && isVisual(r);
   const moves = lines.reduce((s, l) => s + toUnits(l.amount), 0n);
   const diff = r?.difference == null ? null : toUnits(r.difference);
   const tabs = (['all', 'check', 'ready', 'known', 'posted'] as Tab[]).map((id) => ({ id, label: t(`intake.tab.${id}`), count: lines.filter(inTab[id]).length }));
@@ -348,7 +351,7 @@ export default function IntakeReviewPage() {
           <h1>{r?.file_name}</h1>
           <div className="grow" />
           {r && visual && (
-            <button type="button" className="act" aria-pressed={!hide} onClick={() => { localStorage.setItem(HIDE_KEY, hide ? '' : '1'); setHide(!hide); }}>
+            <button type="button" className="act" aria-pressed={!hide} onClick={() => setHide(!hide)}>
               <PanelLeft size={14} /> {t(hide ? 'intake.showOriginal' : 'intake.hideOriginal')}
             </button>
           )}
@@ -371,6 +374,9 @@ export default function IntakeReviewPage() {
             {friendlyError({ code: r.error_code, message: r.error_detail }) || r.error_detail}
           </MessageBar>
         )}
+        {r && canEdit && visual && lines.length === 0 && (status === 'failed' || reviewing) && (
+          <p><button type="button" className="link" onClick={() => onBill().catch((e) => setError(message(e)))}>{t('intake.asBill')}</button></p>
+        )}
         {r && canEdit && (status === 'mapping' || columns) && (
           <IntakeColumns key={docID + r.status} rows={r.rows ?? []} layout={r.layout} busy={busy}
             onSave={(l) => again(() => setIntakeLayout(companyID, docID, l))} onClose={status === 'mapping' ? undefined : () => setColumns(false)} />
@@ -378,14 +384,7 @@ export default function IntakeReviewPage() {
 
         {r && (reviewing || visual) && (
           <div className={`ik-split${visual && !hide ? ' both' : ''}`}>
-            {visual && !hide && (
-              <aside className="ik-original" aria-label={t('intake.original')}>
-                {r.mime_type === 'application/pdf'
-                  // The key: a PDF viewer does not follow a change of the page alone.
-                  ? <iframe key={page} title={t('intake.original')} src={`${intakeFileURL(companyID, docID)}#page=${page}&view=FitH`} />
-                  : <a href={intakeFileURL(companyID, docID)} target="_blank" rel="noreferrer"><img src={intakeFileURL(companyID, docID)} alt={t('intake.original')} /></a>}
-              </aside>
-            )}
+            {visual && !hide && <IntakeOriginal companyID={companyID} doc={r} page={page} />}
             {reviewing && (
               <section className="ik-main">
                 <div className="card ik-head">

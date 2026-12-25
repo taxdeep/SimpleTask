@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"citus/core/contracts"
 	glapi "citus/core/gl/api"
 	"citus/core/platform"
 	"citus/modules/accounting/bizdoc"
@@ -45,6 +46,20 @@ func (s *Service) buildPurchase(ctx context.Context, tx platform.Tx, currency st
 	}
 	return purchased{net: r.Net, tax: r.Tax, gross: r.Gross, lineTax: r.LineTax, taxes: r.Taxes,
 		gl: append(r.GL, purchase.PaidFrom(apControl, r.Gross, rate, credit, currency, r.GL))}, nil
+}
+
+// Totals works out the amounts of a bill as posting it would, tax and the
+// vendor's tax amounts included. It posts nothing and needs no rate.
+func (s *Service) Totals(ctx context.Context, tx platform.Tx, b BillInput) (contracts.BillTotals, error) {
+	pu, err := s.buildPurchase(ctx, tx, b.Currency, b.BillDate, b.Lines, platform.NewMoneyFromInt(1), false, b.TaxOverrides)
+	if err != nil {
+		return contracts.BillTotals{}, err
+	}
+	out := contracts.BillTotals{Net: pu.net, Tax: pu.tax, Total: pu.gross}
+	for _, t := range pu.taxes.Parts() {
+		out.Taxes = append(out.Taxes, contracts.BillTax{Code: t.Code, Type: t.Type, Amount: t.Amount})
+	}
+	return out, nil
 }
 
 // insertLines stores a document's lines and its tax by component.

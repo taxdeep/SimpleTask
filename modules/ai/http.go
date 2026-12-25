@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
@@ -39,6 +40,11 @@ func (s *Server) Register(r chi.Router) {
 		if body(w, req, &in) {
 			s.inTx(w, req, companyOf(req), func(tx platform.Tx) (any, error) { return svc.SaveSettings(req.Context(), tx, in) })
 		}
+	})
+
+	r.Get("/api/c/{companyID}/ai/actions", func(w http.ResponseWriter, req *http.Request) {
+		before, _ := strconv.ParseInt(req.URL.Query().Get("before"), 10, 64)
+		s.inTx(w, req, companyOf(req), func(tx platform.Tx) (any, error) { return svc.Records(req.Context(), tx, before) })
 	})
 
 	r.Route("/api/admin/ai", func(r chi.Router) {

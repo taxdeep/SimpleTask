@@ -200,6 +200,13 @@ interface NewBase {
   /** One per form: a retry posts nothing twice. */
   idempotency_key: string;
 }
+/** An invoice, bill or credit as its form gives it. */
+export interface DocRequest extends Omit<NewBase, 'idempotency_key'> {
+  due_date?: string;
+  lines: ARLine[];
+  /** Bills: the vendor's tax amount per code, where it differs from the computed. */
+  tax_overrides?: { code: string; amount: string }[];
+}
 const base = (mod: Mod, b: NewBase) => ({
   [mod === 'ar' ? 'contact_id' : 'vendor_id']: b.party_id || undefined,
   currency: b.currency,
@@ -210,13 +217,7 @@ const base = (mod: Mod, b: NewBase) => ({
 });
 
 /** Post an invoice, bill or credit; a credit with source_id is applied to that document, up to its balance. */
-export async function postDoc(companyID: string, mod: Mod, kind: 'docs' | 'credits', b: NewBase & {
-  due_date?: string;
-  source_id?: string;
-  lines: ARLine[];
-  /** Bills: the vendor's tax amount per code, where it differs from the computed. */
-  tax_overrides?: { code: string; amount: string }[];
-}): Promise<Posted> {
+export async function postDoc(companyID: string, mod: Mod, kind: 'docs' | 'credits', b: NewBase & DocRequest & { source_id?: string }): Promise<Posted> {
   const names = kind === 'credits' ? ['credit_no', 'issue_date'] : mod === 'ar' ? ['invoice_no', 'issue_date'] : ['bill_no', 'bill_date'];
   return posted(await request<Wire>(at(companyID, mod, kind), json('POST', {
     ...base(mod, b),

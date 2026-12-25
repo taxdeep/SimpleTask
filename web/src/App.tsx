@@ -30,7 +30,7 @@ import ChequeFormPage from './pages/ChequeFormPage';
 import ChequePrintPage from './pages/ChequePrintPage';
 import AIPage from './pages/AIPage';
 import IntakePage from './pages/IntakePage';
-import IntakeReviewPage from './pages/IntakeReviewPage';
+import IntakeDocPage from './pages/IntakeDocPage';
 import MerchantsPage from './pages/MerchantsPage';
 import ChequesPage from './pages/ChequesPage';
 import NumberCheckPage from './pages/NumberCheckPage';
@@ -449,7 +449,7 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         path="/c/:companyID/intake/:docID"
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
-            <IntakeReviewPage />
+            <IntakeDocPage />
           </CompanyRoute>
         }
       />

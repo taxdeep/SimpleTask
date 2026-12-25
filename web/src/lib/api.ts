@@ -233,6 +233,8 @@ export function friendlyError(body: Partial<ApiError>): string {
       return zh ? '该科目下有子科目：不能改类型；停用前请先停用或移走子科目' : 'The account has sub-accounts: its type cannot change, and they must be deactivated or moved before it is';
     case 'gl.account_exists':
       return zh ? '科目代码已存在' : 'An account with that code already exists';
+    case 'gl.needs_approval':
+      return zh ? 'AI 不能直接过账，需要由人审核批准' : 'AI cannot post; a person has to approve it';
     case 'bank.code_block_full':
       return zh ? '科目代码段已用完（银行账户 1010–1099，信用卡 2010–2099）' : 'The code block is full (bank accounts 1010–1099, credit cards 2010–2099)';
     case 'company.currency_in_use':
@@ -316,6 +318,12 @@ const BANK_ERRORS: Record<string, [string, string]> = {
   cheque_number_required: ['请填写支票号', 'Enter the cheque number'],
   cheque_not_positive: ['支票金额必须大于 0', 'A cheque must be for more than zero'],
   cheque_not_found: ['找不到这张支票', 'Cheque not found'],
+  no_vendor: ['请选择启用中的供应商', 'Choose an active vendor'],
+  no_lines: ['账单没有明细行', 'The bill has no lines'],
+  no_currency: ['请选择币种', 'Choose the currency'],
+  bad_due: ['到期日不能早于账单日期', 'The due date is before the bill date'],
+  bad_amount: ['数量或单价不正确，且账单总额必须大于 0', 'A quantity or price is not valid, or the total is not above 0'],
+  bad_input: ['账单内容不完整', 'The bill is incomplete'],
   duplicate: ['该交易已登记过（重复提交）', 'This transaction was already recorded'],
   receipt_deposited: ['这笔收款已存入银行；请先在银行页面作废那笔存款，再作废收款', 'This receipt is part of a bank deposit; void that deposit on the bank page first'],
   entry_reconciled: ['该分录已在完成的对账中勾对；需先撤销那次对账，才能作废或冲销', 'This entry is reconciled on a completed statement; reopen that reconciliation before voiding or reversing it'],
@@ -485,6 +493,10 @@ const AI_ERRORS: Record<string, [string, string]> = {
   key_again: ['地址换了服务器，请重新输入 API 密钥', 'The address is on another server; enter the API key again'],
   key_lost: ['已存的 API 密钥无法解密，请重新输入', 'The stored API key cannot be decrypted; enter it again'],
   bad_price: ['价格不正确（两个都填或都不填）', 'Not a valid price (enter both or none)'],
+  no_action: ['系统没有这项 AI 操作', 'There is no such AI action'],
+  not_allowed: ['你的权限不能批准这项操作', 'Your role may not approve this'],
+  needs_person: ['需要由登录的用户批准', 'A signed-in person has to approve this'],
+  decided: ['这条建议已经处理过，请刷新', 'This proposal has already been decided; reload'],
   bad_limit: ['每月上限不正确', 'Not a valid monthly limit'],
   bad_request: ['请求内容不完整', 'The request is incomplete'],
 };
@@ -495,8 +507,14 @@ const INTAKE_ERRORS: Record<string, [string, string]> = {
   busy: ['文件正在识别，请稍候再操作', 'The file is being read; try again in a moment'],
   bad_request: ['请求内容不完整', 'The request is incomplete'],
   bad_account: ['请选择一个启用中的银行账户或信用卡', 'Choose an active bank account or credit card'],
-  has_posted: ['该文件已有过账的行，请先撤销过账', 'Lines of this file are posted; take them back first'],
-  line_posted: ['该行已过账，请先撤销', 'The line is posted; take it back first'],
+  has_posted: ['该文件已过账，请先撤销过账', 'This file is posted; take that back first'],
+  line_posted: ['已经过账，请先撤销', 'It is posted; take it back first'],
+  bill_file: ['供应商账单只能是 PDF 或图片', 'A bill is a PDF or a picture'],
+  wrong_kind: ['这个操作不适用于这类文件', 'That does not apply to this kind of file'],
+  not_a_bill: ['这个文件不像供应商账单，不能过账', 'This does not look like a bill and cannot be posted'],
+  no_vendor: ['请选择供应商', 'Choose the vendor'],
+  total_differs: ['总额与单据上印的不一致', 'The total is not the one printed on the document'],
+  duplicate: ['账上可能已有这张账单', 'The books may already have this bill'],
   bad_amount: ['金额格式不正确（不能为 0，最多两位小数）', 'Not a valid amount (not zero, two decimals at most)'],
   bad_date: ['日期不正确', 'Not a valid date'],
   bad_action: ['入账方式不正确', 'Unknown kind of posting'],
@@ -506,7 +524,7 @@ const INTAKE_ERRORS: Record<string, [string, string]> = {
   file_exists: ['这个文件已经上传过', 'This file was uploaded before'],
   nothing_chosen: ['没有勾选可过账的行', 'No line is ticked'],
   not_pending: ['该行已不是待确认状态，请刷新', 'The line is no longer waiting; reload'],
-  not_posted: ['该行没有过账', 'The line is not posted'],
+  not_posted: ['还没有过账', 'It is not posted'],
   already_booked: ['账上已有对应的分录，未重复过账', 'An entry for it is already in the books; it was not posted again'],
   no_bank_account: ['请先选择对账单所属的账户', 'Choose the account of the statement first'],
   no_account: ['请选择科目', 'Choose an account'],
@@ -541,6 +559,13 @@ const ALLOC_ERRORS: Record<string, [string, string]> = {
   empty: ['请至少填写一笔核销金额', 'Enter at least one amount to allocate'],
 };
 
+/** What the server refused, with its code for those who can do something about it. */
+export class RequestError extends Error {
+  constructor(message: string, readonly code: string) {
+    super(message);
+  }
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, {
     credentials: 'same-origin',
@@ -559,7 +584,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       window.location.assign('/');
     }
     const zh = (document.documentElement.lang || 'zh') !== 'en';
-    throw new Error(friendlyError(body) || body.message || (zh ? `请求失败 (${res.status})` : `Request failed (${res.status})`));
+    throw new RequestError(friendlyError(body) || body.message || (zh ? `请求失败 (${res.status})` : `Request failed (${res.status})`), body.code ?? '');
   }
   if (res.status === 204) {
     return undefined as T;

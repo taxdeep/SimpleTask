@@ -26,8 +26,8 @@ modules/
                        cheques 支票号登记与打印、tax 税、fx 汇率抓取与外币重估、reporting 报表、
                        numcheck 编号检查；bizdoc 单据列表与编号、purchase 采购行与税额
                        （后两个是共用代码）；books 供 intake 使用的接口实现
-  ai/                  AI：服务商、模型分配、公司开关与额度、用量（docs/ai.md）
-  intake/              智能录入：对账单上传、识别、查重、审核、过账（docs/intake.md）
+  ai/                  AI：服务商、模型分配、公司开关与额度、用量、操作接口与记录（docs/ai.md）
+  intake/              智能录入：对账单和供应商账单的上传、识别、查重、审核、过账（docs/intake.md）
   payroll/             工资模块（加拿大，魁北克除外）：员工、工资单，定稿时经 Poster 过账
     calc/              纯计算：CPP/CPP2/EI、联邦/省所得税，按 CRA T4127 各版扣缴表
 cmd/

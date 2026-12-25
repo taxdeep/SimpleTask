@@ -22,6 +22,8 @@ type Review struct {
 	Warnings   []string               `json:"warnings"`
 	// Rows are the first rows of a CSV whose columns are not known.
 	Rows [][]string `json:"rows,omitempty"`
+	// Bill is set for a bill once it has been read; it has no lines.
+	Bill *BillReview `json:"bill,omitempty"`
 }
 
 func review(a *analysis) Review {
@@ -51,6 +53,13 @@ func (s *Service) Get(ctx context.Context, tx platform.Tx, id string) (Review, e
 	if err != nil {
 		return Review{}, err
 	}
+	if d.Kind == kindBill {
+		r := Review{Document: d, Lines: []*Line{}, Warnings: []string{}}
+		if d.Status == stReview || d.Status == stDone {
+			r.Bill, err = s.reviewBill(ctx, tx, id)
+		}
+		return r, err
+	}
 	a := &analysis{doc: &d}
 	if a.lines, err = loadLines(ctx, tx, id); err != nil {
 		return Review{}, err
@@ -79,9 +88,19 @@ func (s *Service) Get(ctx context.Context, tx platform.Tx, id string) (Review, e
 	return r, nil
 }
 
+func (d *Document) isStatement() error {
+	if d.Kind != kindStatement {
+		return refuse("wrong_kind", "the document is not a statement")
+	}
+	return nil
+}
+
 // change runs fn on a document under review and checks it again.
 func (s *Service) change(ctx context.Context, tx platform.Tx, id string, fn func(d *Document) error) (Review, error) {
 	d, err := getDoc(ctx, tx, id, true)
+	if err == nil {
+		err = d.isStatement()
+	}
 	if err != nil {
 		return Review{}, err
 	}
@@ -100,12 +119,23 @@ func (s *Service) change(ctx context.Context, tx platform.Tx, id string, fn func
 
 // Refresh checks a document against the books as they are now.
 func (s *Service) Refresh(ctx context.Context, tx platform.Tx, id string) (Review, error) {
+	d, err := getDoc(ctx, tx, id, true)
+	if err != nil {
+		return Review{}, err
+	}
+	if d.Kind == kindBill {
+		if err := s.refreshBill(ctx, tx, &d); err != nil {
+			return Review{}, err
+		}
+		return s.Get(ctx, tx, id)
+	}
 	return s.change(ctx, tx, id, func(*Document) error { return nil })
 }
 
 func hasPosted(ctx context.Context, tx platform.Tx, id string) (bool, error) {
 	var has bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM intake.lines WHERE document_id = $1::uuid AND status = 'posted')`, id).Scan(&has)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM intake.lines WHERE document_id = $1::uuid AND status = 'posted')
+		OR EXISTS (SELECT 1 FROM intake.bills WHERE document_id = $1::uuid AND posted_id IS NOT NULL)`, id).Scan(&has)
 	if err != nil {
 		err = fmt.Errorf("intake: posted lines: %w", err)
 	}
@@ -186,10 +216,38 @@ func (s *Service) SetLayout(ctx context.Context, tx platform.Tx, id string, l La
 	return saveLayout(ctx, tx, id, &l)
 }
 
-// Retry reads a document again from the start.
-func (s *Service) Retry(ctx context.Context, tx platform.Tx, id string) error {
-	_, err := s.requeue(ctx, tx, id, stFailed, stReview, stDone)
-	return err
+// Retry reads a document again from the start; with a kind, as that kind.
+func (s *Service) Retry(ctx context.Context, tx platform.Tx, id, kind string) error {
+	d, err := s.requeue(ctx, tx, id, stFailed, stReview, stDone, stMapping)
+	if err != nil || kind == "" || kind == d.Kind {
+		return err
+	}
+	if err := checkKind(kind, d.MimeType); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM intake.lines WHERE document_id = $1::uuid`, id); err != nil {
+		return fmt.Errorf("intake: change kind: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE intake.documents SET kind = $2, account_id = NULL, account_hint = '', bank_name = '', currency = '',
+		       period_start = NULL, period_end = NULL, opening = NULL, closing = NULL WHERE id = $1::uuid`, id, kind); err != nil {
+		return fmt.Errorf("intake: change kind: %w", err)
+	}
+	return nil
+}
+
+// dropBill forgets what was read of a bill; its proposal is closed.
+func (s *Service) dropBill(ctx context.Context, tx platform.Tx, id, why string) error {
+	r, err := loadBill(ctx, tx, id)
+	if err != nil || r == nil {
+		return err
+	}
+	if err := s.actions.Close(ctx, tx, r.action, why); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM intake.bills WHERE document_id = $1::uuid`, id); err != nil {
+		return fmt.Errorf("intake: forget bill: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) requeue(ctx context.Context, tx platform.Tx, id string, from ...string) (Document, error) {
@@ -204,6 +262,9 @@ func (s *Service) requeue(ctx context.Context, tx platform.Tx, id string, from .
 		return d, err
 	} else if has {
 		return d, refuse("has_posted", "lines of this document are posted; take them back first")
+	}
+	if err := s.dropBill(ctx, tx, id, "Read again"); err != nil {
+		return d, err
 	}
 	return d, setStatus(ctx, tx, id, stQueued, "", "")
 }
@@ -223,6 +284,9 @@ func (s *Service) Discard(ctx context.Context, tx platform.Tx, id string) (key s
 		return "", err
 	} else if has {
 		return "", refuse("has_posted", "lines of this document are posted; take them back first")
+	}
+	if err := s.dropBill(ctx, tx, id, "The document was deleted"); err != nil {
+		return "", err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM intake.lines WHERE document_id = $1::uuid`, id); err != nil {
 		return "", fmt.Errorf("intake: discard: %w", err)
@@ -458,6 +522,9 @@ func (s *Service) batch(ctx context.Context, c platform.CompanyID, doc, action s
 	for _, id := range ids {
 		err := s.db.InTx(ctx, c, func(tx platform.Tx) error {
 			d, err := getDoc(ctx, tx, doc, true)
+			if err == nil {
+				err = d.isStatement()
+			}
 			if err != nil {
 				return err
 			}
@@ -481,7 +548,11 @@ func (s *Service) batch(ctx context.Context, c platform.CompanyID, doc, action s
 				return err
 			}
 			return s.audit.Record(ctx, tx, audit.Entry{Action: action, Entity: "intake.lines", EntityID: l.ID,
-				After: map[string]any{"document": doc, "entry": l.LedgerEntryID, "number": l.PostedNo}})
+
+				// What was proposed, and what a person made of it.
+				Before: map[string]any{"ai_account": l.aiAccount, "ai_tax": l.aiTax, "ai_confidence": l.aiConf},
+				After: map[string]any{"document": doc, "entry": l.LedgerEntryID, "number": l.PostedNo, "suggested_by": l.SuggestedBy,
+					"account": l.AccountCode, "tax": l.TaxCode}})
 		})
 		if err == nil {
 			out.Done++
@@ -664,9 +735,14 @@ func (s *Service) Sources(ctx context.Context, tx platform.Tx, entryID string) (
 		return out, nil
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT d.id::text, d.file_name, min(l.page) FROM intake.lines l JOIN intake.documents d ON d.id = l.document_id
-		WHERE l.company_id = $1::uuid AND l.ledger_entry_id = $2::uuid AND l.status IN ('posted', 'existing') AND d.status <> 'discarded'
-		GROUP BY d.id, d.file_name, d.created_at ORDER BY d.created_at`, company(tx), entryID)
+		SELECT id, file_name, page FROM (
+			SELECT d.id::text, d.file_name, min(l.page) AS page, d.created_at FROM intake.lines l JOIN intake.documents d ON d.id = l.document_id
+			WHERE l.company_id = $1::uuid AND l.ledger_entry_id = $2::uuid AND l.status IN ('posted', 'existing') AND d.status <> 'discarded'
+			GROUP BY d.id, d.file_name, d.created_at
+			UNION ALL
+			SELECT d.id::text, d.file_name, 1, d.created_at FROM intake.bills b JOIN intake.documents d ON d.id = b.document_id
+			WHERE b.company_id = $1::uuid AND b.entry_id = $2::uuid) x
+		ORDER BY created_at`, company(tx), entryID)
 	if err != nil {
 		return nil, fmt.Errorf("intake: sources: %w", err)
 	}

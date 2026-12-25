@@ -74,8 +74,18 @@ func (s *Server) Register(r chi.Router) {
 			return s.again(req, c, func(tx platform.Tx) error { return svc.SetLayout(req.Context(), tx, id(req), l) })
 		}))
 		r.Post("/documents/{id}/retry", s.plain(func(req *http.Request, c platform.CompanyID) (any, error) {
-			return s.again(req, c, func(tx platform.Tx) error { return svc.Retry(req.Context(), tx, id(req)) })
+			kind := req.URL.Query().Get("kind")
+			return s.again(req, c, func(tx platform.Tx) error { return svc.Retry(req.Context(), tx, id(req), kind) })
 		}))
+		// A bill is approved and posted as a whole, and taken back as a whole.
+		r.Post("/documents/{id}/bill", s.plain(func(req *http.Request, c platform.CompanyID) (any, error) {
+			var in Decision
+			if err := body(req, &in); err != nil {
+				return nil, err
+			}
+			return svc.PostBill(req.Context(), c, id(req), in)
+		}))
+		r.Delete("/documents/{id}/bill", s.tx(func(req *http.Request, tx platform.Tx) (any, error) { return svc.UndoBill(req.Context(), tx, id(req)) }))
 		r.Post("/documents/{id}/lines", withBody(s, func(req *http.Request, tx platform.Tx, e Edit) (any, error) {
 			return svc.AddLine(req.Context(), tx, id(req), e)
 		}))
@@ -217,7 +227,7 @@ func (s *Server) upload(req *http.Request, c platform.CompanyID) (any, error) {
 	if err != nil {
 		return nil, refuse("bad_request", "a file is expected")
 	}
-	account := ""
+	account, kind := "", ""
 	for {
 		p, err := mr.NextPart()
 		if err != nil {
@@ -234,12 +244,18 @@ func (s *Server) upload(req *http.Request, c platform.CompanyID) (any, error) {
 				return nil, refuse("bad_account", "bank account not found")
 			}
 			account = string(b)
+		case "kind":
+			b, err := io.ReadAll(io.LimitReader(p, 16))
+			if err != nil {
+				return nil, refuse("bad_request", "a file is expected")
+			}
+			kind = string(b)
 		case "file": // comes last
 			b, err := io.ReadAll(io.LimitReader(p, attachments.MaxSize+1))
 			if err != nil || len(b) > attachments.MaxSize {
 				return nil, attachments.ErrTooLarge
 			}
-			id, err := s.svc.Upload(req.Context(), c, p.FileName(), b, account)
+			id, err := s.svc.Upload(req.Context(), c, kind, p.FileName(), b, account)
 			return map[string]string{"id": id}, err
 		}
 	}

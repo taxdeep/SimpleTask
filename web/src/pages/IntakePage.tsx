@@ -5,21 +5,25 @@ import { friendlyError, listBankAccounts } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
 import {
   discardIntake, intakeOverview, isReading, listIntake, retryIntake, uploadIntake,
-  type DocStatus, type IntakeDoc, type IntakeOverview, type LineStatus,
+  type DocKind, type DocStatus, type IntakeDoc, type IntakeOverview, type LineStatus,
 } from '../lib/intake';
+import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
 import type { BankAccount } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
-import { confirm, MessageBar } from '../ui';
+import { confirm, MessageBar, Segmented } from '../ui';
 
-const ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,.csv,.txt,.ofx,.qfx,.qbo';
+const ACCEPT: Record<DocKind, string> = {
+  statement: '.pdf,.jpg,.jpeg,.png,.webp,.csv,.txt,.ofx,.qfx,.qbo', bill: '.pdf,.jpg,.jpeg,.png,.webp',
+};
+const KIND_KEY = 'citus.intake.kind';
 const BADGE: Record<DocStatus, string> = {
   queued: 'badge-muted', reading: 'badge-muted', mapping: 'badge-warn', review: 'badge-info', done: 'badge-ok', failed: 'badge-bad',
 };
 const COUNTS: LineStatus[] = ['pending', 'posted', 'existing', 'duplicate', 'skipped'];
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Smart entry: bank and card statements are uploaded here, then reviewed one by one. */
+/** Smart entry: statements and vendor bills are uploaded here, then reviewed one by one. */
 export default function IntakePage() {
   const { companyID = '' } = useParams();
   const { t } = useLang();
@@ -31,6 +35,7 @@ export default function IntakePage() {
   const [s, setS] = useState<IntakeOverview | null>(null);
   const [docs, setDocs] = useState<IntakeDoc[] | null>(null);
   const [banks, setBanks] = useState<BankAccount[]>([]);
+  const [kind, setKind] = useState<DocKind>(() => (localStorage.getItem(KIND_KEY) === 'bill' ? 'bill' : 'statement'));
   const [account, setAccount] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -62,7 +67,7 @@ export default function IntakePage() {
     let last = '';
     for (const f of files) {
       try {
-        last = (await uploadIntake(companyID, f, account)).id;
+        last = (await uploadIntake(companyID, kind, f, kind === 'bill' ? '' : account)).id;
       } catch (e) {
         failed.push(files.length > 1 ? `${f.name}: ${message(e)}` : message(e));
       }
@@ -88,7 +93,8 @@ export default function IntakePage() {
   }
 
   const ready = !!s?.storage;
-  const noAI = s?.read || s?.suggest;
+  const bill = kind === 'bill';
+  const noAI = bill ? s?.bill : s?.read || s?.suggest;
   const accountName = (id: string) => banks.find((b) => b.id === id)?.name ?? '';
 
   return (
@@ -104,28 +110,35 @@ export default function IntakePage() {
         {s && !s.storage && <MessageBar tone="warning">{t('intake.noStorage')}</MessageBar>}
         {noAI && (
           <MessageBar tone="info">
-            {friendlyError({ code: noAI })}{t('intake.stop')}{t(s?.read ? 'intake.noRead' : 'intake.noSuggest')} <Link to={`/c/${companyID}/ai`}>{t('intake.toAI')}</Link>
+            {friendlyError({ code: noAI })}{t('intake.stop')}{t(bill ? 'intake.noBill' : s?.read ? 'intake.noRead' : 'intake.noSuggest')} <Link to={`/c/${companyID}/ai`}>{t('intake.toAI')}</Link>
           </MessageBar>
         )}
-        {s && !s.read && !s.pdf_tools && <MessageBar tone="warning">{t('intake.noPdf')}</MessageBar>}
+        {s && !(bill ? s.bill : s.read) && !s.pdf_tools && <MessageBar tone="warning">{t('intake.noPdf')}</MessageBar>}
 
         {ready && canEdit && (
           <section className="card ik-upload">
+            <div className="ik-kind">
+              <Segmented value={kind} ariaLabel={t('intake.kindOf')} options={(['statement', 'bill'] as const).map((k) => ({ value: k, label: t(`intake.kindOf.${k}`) }))}
+                onChange={(k) => { localStorage.setItem(KIND_KEY, k); setKind(k as DocKind); }} />
+              <span className="muted small">{t(`intake.hint.${kind}`)}</span>
+            </div>
             <button type="button" className={`ik-drop${over ? ' over' : ''}`} disabled={uploading}
               onClick={() => picker.current?.click()} onDrop={drop}
               onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}>
               <UploadCloud size={26} strokeWidth={1.5} aria-hidden />
               <b>{t(uploading ? 'intake.uploading' : 'intake.drop')}</b>
-              <span>{t('intake.formats')}</span>
+              <span>{t(bill ? 'intake.formatsBill' : 'intake.formats')}</span>
             </button>
-            <input ref={picker} type="file" multiple hidden accept={ACCEPT} aria-label={t('intake.drop')}
+            <input ref={picker} type="file" multiple hidden accept={ACCEPT[kind]} aria-label={t('intake.drop')}
               onChange={(e) => { upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
-            <label>{t('intake.forAccount')}
-              <select value={account} onChange={(e) => setAccount(e.target.value)}>
-                <option value="">{t('intake.autoAccount')}</option>
-                {banks.map((b) => <option key={b.id} value={b.id}>{b.name} · {b.currency}</option>)}
-              </select>
-            </label>
+            {!bill && (
+              <label>{t('intake.forAccount')}
+                <select value={account} onChange={(e) => setAccount(e.target.value)}>
+                  <option value="">{t('intake.autoAccount')}</option>
+                  {banks.map((b) => <option key={b.id} value={b.id}>{b.name} · {b.currency}</option>)}
+                </select>
+              </label>
+            )}
           </section>
         )}
 
@@ -134,28 +147,31 @@ export default function IntakePage() {
             <table className="report ik-docs">
               <thead>
                 <tr>
-                  <th>{t('intake.file')}</th><th>{t('intake.forAccount')}</th><th>{t('intake.period')}</th>
-                  <th>{t('intake.state')}</th><th>{t('intake.lines')}</th><th>{t('intake.uploaded')}</th><th />
+                  <th>{t('intake.file')}</th><th>{t('intake.kindOf')}</th><th>{t('intake.whose')}</th><th>{t('intake.when')}</th>
+                  <th>{t('intake.state')}</th><th>{t('intake.content')}</th><th>{t('intake.uploaded')}</th><th />
                 </tr>
               </thead>
               <tbody>
-                {docs.length === 0 && <tr><td colSpan={7} className="muted">{t('intake.empty')}</td></tr>}
+                {docs.length === 0 && <tr><td colSpan={8} className="muted">{t('intake.empty')}</td></tr>}
                 {docs.map((d) => (
                   <tr key={d.id}>
                     <td><Link to={d.id}><FileText size={14} aria-hidden /> {d.file_name}</Link></td>
-                    <td>{accountName(d.account_id) || <span className="muted">{[d.bank_name, d.account_hint && `…${d.account_hint}`].filter(Boolean).join(' ')}</span>}</td>
-                    <td className="nowrap">{d.period_start && `${d.period_start} – ${d.period_end}`}</td>
+                    <td className="nowrap">{t(`intake.kindOf.${d.kind}`)}</td>
+                    <td>{d.kind === 'bill' ? d.brief?.vendor : accountName(d.account_id) || <span className="muted">{[d.bank_name, d.account_hint && `…${d.account_hint}`].filter(Boolean).join(' ')}</span>}</td>
+                    <td className="nowrap">{d.brief ? d.brief.date : d.period_start && `${d.period_start} – ${d.period_end}`}</td>
                     <td>
                       <span className={BADGE[d.status]}>{t(`intake.status.${d.status}`)}</span>
                       {d.status === 'failed' && <div className="small ar-late">{friendlyError({ code: d.error_code, message: d.error_detail }) || d.error_detail}</div>}
                     </td>
-                    <td className="small">{COUNTS.filter((k) => d.counts?.[k]).map((k) => t(`intake.n.${k}` as TKey).replace('{n}', String(d.counts[k]))).join(' · ')}</td>
+                    <td className="small">{d.brief && [
+                      d.brief.number, d.brief.date && `${fmtUnits(toUnits(d.brief.total))} ${d.currency}`, d.brief.posted_no && t('intake.bill.postedAs').replace('{n}', d.brief.posted_no),
+                    ].filter(Boolean).join(' · ')}{COUNTS.filter((k) => d.counts?.[k]).map((k) => t(`intake.n.${k}` as TKey).replace('{n}', String(d.counts[k]))).join(' · ')}</td>
                     <td className="nowrap muted small">{new Date(d.created_at).toLocaleString('sv-SE').slice(0, 16)}</td>
                     <td className="ops-actions">
                       {canEdit && d.status === 'failed' && (
                         <button type="button" className="ghost" onClick={() => act(() => retryIntake(companyID, d.id))}>{t('intake.retry')}</button>
                       )}
-                      {canEdit && !d.counts?.posted && d.status !== 'reading' && (
+                      {canEdit && !d.counts?.posted && !d.brief?.posted_no && d.status !== 'reading' && (
                         <button type="button" className="ghost" title={t('intake.discard')} aria-label={`${t('intake.discard')} ${d.file_name}`} onClick={async () => {
                           if (await confirm({ title: t('intake.discardAsk').replace('{f}', d.file_name), body: t('intake.discardBody'), confirmLabel: t('intake.discard'), danger: true })) act(() => discardIntake(companyID, d.id));
                         }}><Trash2 size={14} /></button>

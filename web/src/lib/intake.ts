@@ -1,6 +1,7 @@
 import { json, request } from './api';
+import type { DocRequest } from './docs';
 
-// Statements uploaded for posting (modules/intake). Amounts are signed from
+// Statements and vendor bills uploaded for posting (modules/intake). Amounts are signed from
 // the ledger's side: money into the account is positive, a card purchase
 // negative, and what a card owes is a negative balance.
 
@@ -31,8 +32,11 @@ export const DATE_FORMATS = [
   'MM/DD/YY', 'DD/MM/YY', 'DD Mon YYYY', 'Mon DD, YYYY', 'DD-Mon-YYYY', 'DD-Mon-YY',
 ];
 
+export type DocKind = 'statement' | 'bill';
+
 export interface IntakeDoc {
   id: string;
+  kind: DocKind;
   file_name: string;
   mime_type: string;
   size: number;
@@ -53,6 +57,8 @@ export interface IntakeDoc {
   layout: CsvLayout | null;
   created_at: string;
   counts: Partial<Record<LineStatus, number>>;
+  /** Of a bill, once it was read. */
+  brief?: { vendor: string; number: string; date: string; total: string; posted_no: string };
 }
 
 export interface IntakeSplit { account: string; amount: string; tax_code: string; memo: string }
@@ -102,6 +108,47 @@ export interface IntakeReview extends IntakeDoc {
   warnings: string[];
   /** The first rows of a CSV file. */
   rows?: string[][];
+  bill?: IntakeBill;
+}
+
+/** A vendor bill as read, and what is proposed to be posted for it. */
+export interface IntakeBill {
+  read: {
+    type: 'invoice' | 'credit_note' | 'receipt' | 'statement' | 'other';
+    vendor: { name: string; tax_number: string; address: string; email: string; phone: string };
+    number: string;
+    date: string;
+    due_date: string;
+    currency: string;
+    lines: { description: string; amount: string }[];
+    taxes: { type: string; amount: string }[];
+    total: string;
+    unsure: string[];
+    unseen: string[];
+    pages_read: number;
+    pages: number;
+  };
+  draft: {
+    credit: boolean;
+    vendor_id: string;
+    currency: string;
+    date: string;
+    due_date: string;
+    vendor_ref: string;
+    memo: string;
+    lines: { account_code: string; description: string; qty: string; unit_price: string; tax_code_id: string }[];
+    tax_overrides: { code: string; amount: string }[];
+  };
+  /** Where the account of each line comes from. */
+  line_by: ('history' | 'vendor' | 'ai' | '')[];
+  /** Documents of the vendor that may be this one. */
+  similar: { id: string; number: string; ref: string; date: string; total: string; same_ref: boolean }[];
+  /** What a person should look at before approving. */
+  reasons: string[];
+  posted_kind: '' | 'bill' | 'vcredit';
+  posted_id: string;
+  posted_no: string;
+  entry_id: string;
 }
 
 /** What a person changes of a line; what is left out stays. */
@@ -123,6 +170,8 @@ export interface IntakeOverview {
   read: string;
   /** Why no accounts are proposed; empty: they are. */
   suggest: string;
+  /** Why vendor bills cannot be read now; empty: they can. */
+  bill: string;
 }
 
 export interface LineChoices {
@@ -141,8 +190,9 @@ const at = (c: string, path: string) => `/c/${c}/intake${path}`;
 export const intakeOverview = (c: string): Promise<IntakeOverview> => request(at(c, '/overview'));
 
 export const listIntake = (c: string): Promise<IntakeDoc[]> => request(at(c, '/documents'));
-export function uploadIntake(c: string, file: File, accountID = ''): Promise<{ id: string }> {
+export function uploadIntake(c: string, kind: DocKind, file: File, accountID = ''): Promise<{ id: string }> {
   const body = new FormData();
+  body.append('kind', kind);
   if (accountID) body.append('account_id', accountID);
   body.append('file', file); // last: the server reads the parts in order
   return request(at(c, '/documents'), { method: 'POST', body });
@@ -155,7 +205,9 @@ export const setIntakeHeader = (c: string, id: string, h: { account_id?: string;
   request(at(c, `/documents/${id}`), json('PUT', h));
 export const setIntakeLayout = (c: string, id: string, l: CsvLayout): Promise<unknown> =>
   request(at(c, `/documents/${id}/layout`), json('PUT', l));
-export const retryIntake = (c: string, id: string): Promise<unknown> => request(at(c, `/documents/${id}/retry`), { method: 'POST' });
+/** Reads the file again, as the other kind if one is given. */
+export const retryIntake = (c: string, id: string, kind?: DocKind): Promise<unknown> =>
+  request(at(c, `/documents/${id}/retry${kind ? `?kind=${kind}` : ''}`), { method: 'POST' });
 export const discardIntake = (c: string, id: string): Promise<unknown> => request(at(c, `/documents/${id}`), { method: 'DELETE' });
 export const intakeFileURL = (c: string, id: string, download = false) => `/api${at(c, `/documents/${id}/file`)}${download ? '?download=1' : ''}`;
 
@@ -172,6 +224,19 @@ export const postIntake = (c: string, id: string, line_ids: string[]): Promise<O
 /** Takes posted lines back; none given = all of the document. */
 export const undoIntake = (c: string, id: string, line_ids: string[] = []): Promise<Outcome> =>
   request(at(c, `/documents/${id}/undo`), json('POST', { line_ids }));
+
+/** Approves a bill as the form has it, and posts it. `accept`: warnings the person said yes to. */
+export const postIntakeBill = (c: string, id: string, credit: boolean, d: DocRequest, accept: string[]): Promise<IntakeReview> =>
+  request(at(c, `/documents/${id}/bill`), json('POST', {
+    bill: {
+      credit, number: d.no, continue_numbering: d.no !== '' && d.goOn, vendor_id: d.party_id, currency: d.currency, date: d.date,
+      due_date: d.due_date ?? '', vendor_ref: d.reference, memo: d.memo, exchange_rate: d.exchange_rate,
+      lines: d.lines.map((l) => ({ ...l, tax_code_id: l.tax_code_id ?? '' })), tax_overrides: d.tax_overrides ?? [],
+    },
+    accept,
+  }));
+/** Voids the bill that was posted; the file waits for a decision again. */
+export const undoIntakeBill = (c: string, id: string): Promise<IntakeReview> => request(at(c, `/documents/${id}/bill`), { method: 'DELETE' });
 
 /** The documents an entry came from or was matched with. */
 export const entrySources = (c: string, entry: string): Promise<{ document_id: string; file_name: string; page: number }[]> =>
@@ -229,6 +294,8 @@ export const merchantCandidates = (c: string): Promise<MerchantCandidate[]> => r
 export const adoptMerchants = (c: string, rules: (RuleInput & { from: string })[]): Promise<{ added: number; memory: MerchantMemory }> =>
   request(at(c, '/merchants/booked'), json('POST', { rules }));
 
+/** The original can be shown beside what was read. */
+export const isVisual = (d: Pick<IntakeDoc, 'mime_type'>) => d.mime_type === 'application/pdf' || d.mime_type.startsWith('image/');
 /** The document is still being read. */
 export const isReading = (s: DocStatus) => s === 'queued' || s === 'reading';
 /** What keeps a line from being posted at all, not just worth a look. */

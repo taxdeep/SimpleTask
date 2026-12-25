@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,8 +79,9 @@ type AIPart struct {
 
 // AIAnswer is what the model said. Cut: it ran out of room.
 type AIAnswer struct {
-	Text string
-	Cut  bool
+	Text  string
+	Cut   bool
+	Model string // which model it was
 }
 
 // Decode reads the JSON object of the answer, also when the model wrapped it
@@ -99,3 +101,9 @@ func (a AIAnswer) Decode(v any) error {
 type AIError struct{ Code, Msg string }
 
 func (e *AIError) Error() string { return e.Msg }
+
+func decodeStrict(b []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	return d.Decode(v)
+}

@@ -36,6 +36,7 @@ const (
 // Document is an uploaded file and what is known of it.
 type Document struct {
 	ID          string          `json:"id"`
+	Kind        string          `json:"kind"` // statement | bill
 	FileName    string          `json:"file_name"`
 	MimeType    string          `json:"mime_type"`
 	Size        int64           `json:"size"`
@@ -55,8 +56,18 @@ type Document struct {
 	Layout      *Layout         `json:"layout"`
 	CreatedAt   time.Time       `json:"created_at"`
 	Counts      map[string]int  `json:"counts"` // lines by state
+	Brief       *BillBrief      `json:"brief,omitempty"`
 
 	key, attachment, createdBy string
+}
+
+// BillBrief is a bill in the list of documents.
+type BillBrief struct {
+	Vendor   string `json:"vendor"`
+	Number   string `json:"number"`
+	Date     string `json:"date"`
+	Total    string `json:"total"`
+	PostedNo string `json:"posted_no"`
 }
 
 // Line is a line of a statement and what is to become of it.
@@ -133,7 +144,7 @@ func jsonArg(v any) string {
 	return string(b)
 }
 
-const docCols = `d.id::text, d.file_name, d.mime_type, d.size_bytes, d.status, d.error_code, d.error_detail, d.source,
+const docCols = `d.id::text, d.kind, d.file_name, d.mime_type, d.size_bytes, d.status, d.error_code, d.error_detail, d.source,
 	COALESCE(d.account_id::text, ''), d.account_hint, d.bank_name, d.currency, d.pages,
 	COALESCE(d.period_start::text, ''), COALESCE(d.period_end::text, ''), d.opening::text, d.closing::text,
 	d.layout::text, d.created_at, d.storage_key, COALESCE(d.attachment_id::text, ''), COALESCE(d.created_by::text, '')`
@@ -141,7 +152,7 @@ const docCols = `d.id::text, d.file_name, d.mime_type, d.size_bytes, d.status, d
 func scanDoc(scan func(...any) error) (Document, error) {
 	var d Document
 	var opening, closing, layout sql.NullString
-	err := scan(&d.ID, &d.FileName, &d.MimeType, &d.Size, &d.Status, &d.ErrorCode, &d.ErrorDetail, &d.Source,
+	err := scan(&d.ID, &d.Kind, &d.FileName, &d.MimeType, &d.Size, &d.Status, &d.ErrorCode, &d.ErrorDetail, &d.Source,
 		&d.AccountID, &d.AccountHint, &d.BankName, &d.Currency, &d.Pages, &d.From, &d.To, &opening, &closing,
 		&layout, &d.CreatedAt, &d.key, &d.attachment, &d.createdBy)
 	if err != nil {

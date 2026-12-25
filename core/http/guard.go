@@ -165,8 +165,19 @@ func (s *Server) CompanyGuard(next http.Handler) http.Handler {
 
 		ctx := platform.ContextWithUserID(req.Context(), uid)
 		ctx = platform.ContextWithCompanyID(ctx, companyID)
+		ctx = platform.ContextAsPerson(ctx, rolesUpTo(rank)...)
 		next.ServeHTTP(w, req.WithContext(ctx))
 	})
+}
+
+// rolesUpTo lists the company roles a rank includes.
+func rolesUpTo(rank int) (roles []string) {
+	for r, name := range rankNames {
+		if r <= rank {
+			roles = append(roles, name)
+		}
+	}
+	return roles
 }
 
 // isUUID reports whether s is a canonical 8-4-4-4-12 hex UUID.

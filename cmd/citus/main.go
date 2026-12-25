@@ -154,11 +154,14 @@ func main() {
 	// AI for the other modules. Each says what it uses it for; adding a
 	// feature here is all the AI module needs to know (docs/ai.md).
 	aiSvc := ai.NewService(db, cipher, auditSvc, serverModel(), intake.AIFeature)
+	booksSvc := books.New(eng, arSvc, apSvc, bankSvc)
+	// What AI may ask for; a person approves whatever changes the books.
+	aiSvc.Offer(booksSvc.Actions()...)
 	files := attachments.NewStore(os.Getenv("ATTACHMENTS_DIR"))
 	if !files.Enabled() {
 		log.Printf("ATTACHMENTS_DIR not set: documents cannot be uploaded")
 	}
-	intakeSvc := intake.NewService(db, books.New(eng, arSvc, apSvc, bankSvc), files, auditSvc, aiSvc,
+	intakeSvc := intake.NewService(db, booksSvc, files, auditSvc, aiSvc, aiSvc,
 		intake.Tools{PDFToText: os.Getenv("PDFTOTEXT"), PDFToPPM: os.Getenv("PDFTOPPM")})
 	go intakeSvc.Run(context.Background())
 

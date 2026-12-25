@@ -42,8 +42,10 @@ type Service struct {
 	files *attachments.Store
 	audit *audit.Service
 	ai    contracts.AI
-	tools Tools
-	jobs  chan job
+	// actions keeps the record of what AI proposed and people approved.
+	actions contracts.AIActions
+	tools   Tools
+	jobs    chan job
 }
 
 type job struct {
@@ -52,8 +54,8 @@ type job struct {
 }
 
 // NewService constructs the service.
-func NewService(db *platform.DB, books contracts.Books, files *attachments.Store, auditSvc *audit.Service, ai contracts.AI, tools Tools) *Service {
-	return &Service{db: db, books: books, files: files, audit: auditSvc, ai: ai, tools: tools, jobs: make(chan job, 1024)}
+func NewService(db *platform.DB, books contracts.Books, files *attachments.Store, auditSvc *audit.Service, ai contracts.AI, actions contracts.AIActions, tools Tools) *Service {
+	return &Service{db: db, books: books, files: files, audit: auditSvc, ai: ai, actions: actions, tools: tools, jobs: make(chan job, 1024)}
 }
 
 // Run reads documents in the background until ctx is done, first those a
@@ -152,18 +154,46 @@ func (s *Service) refusal(err error, fallback string) (code, msg string) {
 	return "intake." + fallback, err.Error()
 }
 
-// Upload stores a file and queues it to be read. accountID may be empty: the
-// account is then recognized from the document.
-func (s *Service) Upload(ctx context.Context, c platform.CompanyID, name string, b []byte, accountID string) (string, error) {
+// purposeOf is what reading a kind of document needs AI for.
+func purposeOf(kind string) string {
+	if kind == kindBill {
+		return purposeBill
+	}
+	return purposeRead
+}
+
+func checkKind(kind, mime string) error {
+	switch {
+	case kind != kindStatement && kind != kindBill:
+		return refuse("bad_request", "unknown kind of document")
+	case kind == kindBill && mime == "text/plain":
+		return refuse("bill_file", "a bill is a PDF or a picture")
+	}
+	return nil
+}
+
+// Upload stores a file and queues it to be read, as a statement or a bill.
+// accountID may be empty: the account of a statement is then recognized from
+// the document.
+func (s *Service) Upload(ctx context.Context, c platform.CompanyID, kind, name string, b []byte, accountID string) (string, error) {
 	typ, err := attachments.TypeOf(b)
 	if err != nil {
 		return "", err
+	}
+	if kind == "" {
+		kind = kindStatement
+	}
+	if err := checkKind(kind, typ); err != nil {
+		return "", err
+	}
+	if kind == kindBill {
+		accountID = ""
 	}
 	name = clean(path.Base(strings.ReplaceAll(name, `\`, "/")), 200)
 	var id string
 	err = s.db.InTx(ctx, c, func(tx platform.Tx) error {
 		if typ != "text/plain" { // CSV and OFX files need no model
-			ready, err := s.ai.Ready(ctx, tx, purposeRead)
+			ready, err := s.ai.Ready(ctx, tx, purposeOf(kind))
 			if err == nil {
 				err = ready.Err()
 			}
@@ -181,11 +211,11 @@ func (s *Service) Upload(ctx context.Context, c platform.CompanyID, name string,
 			return err
 		}
 		err = tx.QueryRowContext(ctx, `
-			INSERT INTO intake.documents (company_id, file_name, mime_type, sha256, size_bytes, storage_key, attachment_id, account_id, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, NULLIF($8,'')::uuid, NULLIF($9,'')::uuid)
+			INSERT INTO intake.documents (company_id, file_name, mime_type, sha256, size_bytes, storage_key, attachment_id, account_id, created_by, kind)
+			VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, NULLIF($8,'')::uuid, NULLIF($9,'')::uuid, $10)
 			ON CONFLICT (company_id, sha256) WHERE status <> 'discarded' DO NOTHING
 			RETURNING id::text`,
-			string(c), name, f.Type, f.SHA256, f.Size, f.Key, f.ID, accountID, string(tx.UserID())).Scan(&id)
+			string(c), name, f.Type, f.SHA256, f.Size, f.Key, f.ID, accountID, string(tx.UserID()), kind).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return refuse("file_exists", "this file has already been uploaded")
 		}
@@ -232,7 +262,8 @@ func (s *Service) Process(ctx context.Context, c platform.CompanyID, id string) 
 		}
 		return
 	}
-	ctx = platform.ContextWithUserID(ctx, platform.UserID(d.createdBy))
+	// From here on a model drives: whatever happens, nothing can be posted.
+	ctx = platform.ContextAsAI(platform.ContextWithUserID(ctx, platform.UserID(d.createdBy)))
 	err = s.read(ctx, c, &d)
 	if err == nil || ctx.Err() != nil {
 		return // stopped halfway, it is read again after the restart
@@ -250,6 +281,9 @@ func (s *Service) read(ctx context.Context, c platform.CompanyID, d *Document) e
 	b, err := s.files.Read(d.key)
 	if err != nil {
 		return err
+	}
+	if d.Kind == kindBill {
+		return s.processBill(ctx, c, d, b)
 	}
 	st, layout, err := s.parse(ctx, c, d, b)
 	if err != nil {
@@ -367,42 +401,42 @@ func (s *Service) propositions(ctx context.Context, c platform.CompanyID, doc st
 
 // parse reads the file by the way that fits it.
 func (s *Service) parse(ctx context.Context, c platform.CompanyID, d *Document, b []byte) (statement, *Layout, error) {
-	switch d.MimeType {
-	case "text/plain":
+	if d.MimeType == "text/plain" {
 		if isOFX(decodeText(b)) {
 			st, err := parseOFX(b)
 			return st, nil, err
 		}
 		return s.parseCSV(ctx, c, d, b)
-	case "application/pdf":
-		texts, err := s.tools.pdfText(ctx, b)
-		if err != nil {
-			return statement{}, nil, err
-		}
-		var pages []page
-		source := "pdf_text"
-		if isScan(texts) {
-			source = "pdf_scan"
-			images, err := s.tools.pdfImages(ctx, b)
-			if err != nil {
-				return statement{}, nil, err
-			}
-			for i, img := range images {
-				pages = append(pages, page{no: i + 1, mime: "image/jpeg", image: img})
-			}
-		} else {
-			for i, t := range texts {
-				pages = append(pages, page{no: i + 1, text: t})
-			}
-		}
-		st, err := reader{s.ai, c, d.ID}.readPages(ctx, pages)
-		st.Source = source
-		return st, nil, err
-	default:
-		st, err := reader{s.ai, c, d.ID}.readPages(ctx, []page{{no: 1, mime: d.MimeType, image: b}})
-		st.Source = "image"
-		return st, nil, err
 	}
+	pages, source, err := s.pagesOf(ctx, d.MimeType, b)
+	if err != nil {
+		return statement{}, nil, err
+	}
+	st, err := reader{s.ai, c, d.ID}.readPages(ctx, pages)
+	st.Source = source
+	return st, nil, err
+}
+
+// pagesOf takes a PDF or picture apart: texts where it has them, else images.
+func (s *Service) pagesOf(ctx context.Context, mime string, b []byte) (pages []page, source string, err error) {
+	if mime != "application/pdf" {
+		return []page{{no: 1, mime: mime, image: b}}, "image", nil
+	}
+	texts, err := s.tools.pdfText(ctx, b)
+	if err != nil {
+		return nil, "", err
+	}
+	if !isScan(texts) {
+		for i, t := range texts {
+			pages = append(pages, page{no: i + 1, text: t})
+		}
+		return pages, "pdf_text", nil
+	}
+	images, err := s.tools.pdfImages(ctx, b)
+	for i, img := range images {
+		pages = append(pages, page{no: i + 1, mime: "image/jpeg", image: img})
+	}
+	return pages, "pdf_scan", err
 }
 
 func (s *Service) parseCSV(ctx context.Context, c platform.CompanyID, d *Document, b []byte) (statement, *Layout, error) {
@@ -536,6 +570,7 @@ type Overview struct {
 	Storage  bool   `json:"storage"`   // files can be uploaded
 	PDFTools bool   `json:"pdf_tools"` // PDFs can be taken apart
 	Read     string `json:"read"`      // "" or why PDFs and pictures cannot be read
+	Bill     string `json:"bill"`      // "" or why bills cannot be read
 	Suggest  string `json:"suggest"`   // "" or why no accounts are proposed
 }
 
@@ -544,7 +579,7 @@ func (s *Service) Overview(ctx context.Context, tx platform.Tx) (Overview, error
 	_, noText := s.tools.find(s.tools.PDFToText, "pdftotext")
 	_, noImage := s.tools.find(s.tools.PDFToPPM, "pdftoppm")
 	out := Overview{Storage: s.files.Enabled(), PDFTools: noText == nil && noImage == nil}
-	for p, to := range map[string]*string{purposeRead: &out.Read, purposeSuggest: &out.Suggest} {
+	for p, to := range map[string]*string{purposeRead: &out.Read, purposeBill: &out.Bill, purposeSuggest: &out.Suggest} {
 		ready, err := s.ai.Ready(ctx, tx, p)
 		if err != nil {
 			return out, err
@@ -596,5 +631,26 @@ func (s *Service) List(ctx context.Context, tx platform.Tx) ([]Document, error) 
 			out[i].Counts[status] = n
 		}
 	}
-	return out, counts.Err()
+	if err := counts.Err(); err != nil {
+		return nil, err
+	}
+	_ = counts.Close()
+	bills, err := tx.QueryContext(ctx, `SELECT document_id::text, COALESCE(read->'vendor'->>'name', ''), COALESCE(read->>'number', ''),
+		       COALESCE(read->>'date', ''), COALESCE(read->>'total', ''), posted_no
+		FROM intake.bills WHERE company_id = $1::uuid`, company(tx))
+	if err != nil {
+		return nil, fmt.Errorf("intake: list: %w", err)
+	}
+	defer func() { _ = bills.Close() }()
+	for bills.Next() {
+		var id string
+		b := &BillBrief{}
+		if err := bills.Scan(&id, &b.Vendor, &b.Number, &b.Date, &b.Total, &b.PostedNo); err != nil {
+			return nil, err
+		}
+		if i, ok := at[id]; ok {
+			out[i].Brief = b
+		}
+	}
+	return out, bills.Err()
 }
