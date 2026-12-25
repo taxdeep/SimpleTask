@@ -489,7 +489,7 @@ const AI_ERRORS: Record<string, [string, string]> = {
   bad_request: ['请求内容不完整', 'The request is incomplete'],
 };
 
-const INTAKE_DETAIL = ['post_failed', 'failed'];
+const INTAKE_DETAIL = ['post_failed', 'failed', 'bad_merchant'];
 const INTAKE_ERRORS: Record<string, [string, string]> = {
   not_found: ['记录不存在（可能已被删除）', 'Not found (already removed?)'],
   busy: ['文件正在识别，请稍候再操作', 'The file is being read; try again in a moment'],
@@ -501,6 +501,8 @@ const INTAKE_ERRORS: Record<string, [string, string]> = {
   bad_date: ['日期不正确', 'Not a valid date'],
   bad_action: ['入账方式不正确', 'Unknown kind of posting'],
   bad_layout: ['请指定日期、摘要和金额所在的列', 'Choose the columns of the date, the description and the amount'],
+  bad_tax: ['税码不存在或已停用', 'Unknown or inactive tax code'],
+  bad_merchant: ['商户名不能用，请填写银行账单上的商户名称', 'Not a usable name; enter the merchant as the bank prints it'],
   file_exists: ['这个文件已经上传过', 'This file was uploaded before'],
   nothing_chosen: ['没有勾选可过账的行', 'No line is ticked'],
   not_pending: ['该行已不是待确认状态，请刷新', 'The line is no longer waiting; reload'],

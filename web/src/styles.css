@@ -1368,6 +1368,17 @@ label.ik-check input { width: auto; }
 }
 
 /* ══ AI: a company's page and the admin tab ════════════════════════════════ */
+.mr-table td { vertical-align: top; }
+.mr-table .mr-name { min-width: 200px; overflow-wrap: anywhere; }
+.mr-table .mr-name input { width: 100%; }
+.mr-table .mr-account { width: 30%; min-width: 200px; }
+.mr-table .mr-tax { width: 110px; }
+.mr-same > td { border-top: 0; }
+.mr-also { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; }
+.mr-also span { display: inline-flex; align-items: center; }
+.mr-also button { padding: 1px 3px; line-height: 0; }
+.mr-find { width: 260px; margin-bottom: 8px; }
+.ik-page .page-head a.act { color: var(--text); }
 .ai-page { max-width: 1000px; }
 .ai-page .card, .ai-admin .card { margin-bottom: 12px; }
 .ai-page .ui-messagebar { margin: 0 0 12px; }

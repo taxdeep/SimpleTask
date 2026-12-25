@@ -33,6 +33,32 @@ func (s *Server) Register(r chi.Router) {
 	r.Route("/api/c/{companyID}/intake", func(r chi.Router) {
 		r.Get("/overview", s.tx(func(req *http.Request, tx platform.Tx) (any, error) { return svc.Overview(req.Context(), tx) }))
 
+		// What is remembered about merchants.
+		r.Get("/merchants", s.tx(func(req *http.Request, tx platform.Tx) (any, error) { return svc.Memory(req.Context(), tx) }))
+		r.Put("/merchants", withBody(s, func(req *http.Request, tx platform.Tx, in RuleInput) (any, error) {
+			return svc.SaveRule(req.Context(), tx, in)
+		}))
+		r.Delete("/merchants", s.tx(func(req *http.Request, tx platform.Tx) (any, error) {
+			q := req.URL.Query()
+			return svc.DeleteRule(req.Context(), tx, q.Get("merchant"), q.Get("direction"))
+		}))
+		r.Post("/merchants/merge", withBody(s, func(req *http.Request, tx platform.Tx, in struct {
+			From string `json:"from"`
+			Into string `json:"into"`
+		}) (any, error) {
+			return svc.Merge(req.Context(), tx, in.From, in.Into)
+		}))
+		r.Delete("/merchants/names", s.tx(func(req *http.Request, tx platform.Tx) (any, error) {
+			return svc.SplitName(req.Context(), tx, req.URL.Query().Get("alias"))
+		}))
+		r.Get("/merchants/booked", s.tx(func(req *http.Request, tx platform.Tx) (any, error) { return svc.Candidates(req.Context(), tx) }))
+		r.Post("/merchants/booked", withBody(s, func(req *http.Request, tx platform.Tx, in struct {
+			Rules []RuleInput `json:"rules"`
+		}) (any, error) {
+			added, m, err := svc.Adopt(req.Context(), tx, in.Rules)
+			return map[string]any{"added": added, "memory": m}, err
+		}))
+
 		r.Get("/documents", s.tx(func(req *http.Request, tx platform.Tx) (any, error) { return svc.List(req.Context(), tx) }))
 		r.Post("/documents", s.plain(s.upload))
 		r.Get("/documents/{id}", s.tx(func(req *http.Request, tx platform.Tx) (any, error) { return svc.Get(req.Context(), tx, id(req)) }))

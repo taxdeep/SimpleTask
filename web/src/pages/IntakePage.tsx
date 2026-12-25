@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { FileText, Trash2, UploadCloud } from 'lucide-react';
+import { FileText, Store, Trash2, UploadCloud } from 'lucide-react';
 import { friendlyError, listBankAccounts } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
 import {
@@ -96,6 +96,8 @@ export default function IntakePage() {
       <main className="content ik-page">
         <header className="page-head">
           <h1>{t('intake.title')}</h1>
+          <div className="grow" />
+          <Link to="merchants" className="act"><Store size={14} /> {t('merchant.title')}</Link>
         </header>
         <p className="muted ik-intro">{t('intake.intro')}</p>
         {errors.length > 0 && <MessageBar key={errors.join()} tone="error" onDismiss={() => setErrors([])}>{errors.map((e) => <div key={e}>{e}</div>)}</MessageBar>}

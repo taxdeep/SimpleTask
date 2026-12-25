@@ -573,28 +573,6 @@ func (s *Service) Post(ctx context.Context, c platform.CompanyID, doc string, id
 	})
 }
 
-// learn remembers the account a person approved for a merchant.
-func learn(ctx context.Context, tx platform.Tx, l *Line) error {
-	m := merchant(l.Description)
-	if l.Action != contracts.BankEntry || len(l.Splits) > 0 || m == "" {
-		return nil
-	}
-	way := "out"
-	if l.in() {
-		way = "in"
-	}
-	_, err := tx.ExecContext(ctx, `
-		INSERT INTO intake.rules (company_id, merchant, direction, account_code, tax_code, updated_by)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6,'')::uuid)
-		ON CONFLICT (company_id, merchant, direction) DO UPDATE SET account_code = excluded.account_code,
-		       tax_code = excluded.tax_code, uses = intake.rules.uses + 1, updated_at = now(), updated_by = excluded.updated_by`,
-		company(tx), m, way, l.AccountCode, l.TaxCode, string(tx.UserID()))
-	if err != nil {
-		return fmt.Errorf("intake: remember merchant: %w", err)
-	}
-	return nil
-}
-
 // Undo takes posted lines back: their entries are voided by the ordinary way
 // and the lines wait to be decided again. No ids means all of them.
 func (s *Service) Undo(ctx context.Context, c platform.CompanyID, doc string, ids []string) (Outcome, error) {

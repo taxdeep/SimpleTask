@@ -17,6 +17,10 @@ type Books interface {
 	// Movements are the posted ledger lines of a bank account between two
 	// dates, without those a reversal cancelled.
 	Movements(ctx context.Context, tx platform.Tx, accountID string, from, to platform.Date) ([]Movement, error)
+	// Booked are the movements posted by hand against one account of the chart
+	// since a date, the latest first. Cheques are left out: a bank does not
+	// print whom they were for.
+	Booked(ctx context.Context, tx platform.Tx, since platform.Date) ([]BookedEntry, error)
 	// OpenDocs are the unpaid invoices (sales) or bills of a currency.
 	OpenDocs(ctx context.Context, tx platform.Tx, sales bool, currency string) ([]OpenDoc, error)
 	// Undeposited are the receipts waiting to be deposited, in a currency.
@@ -60,6 +64,16 @@ type Movement struct {
 	Memo     string         `json:"memo"`
 	Party    string         `json:"party"`
 	ChequeNo string         `json:"cheque_no"`
+}
+
+// BookedEntry is a movement and the account it was booked to.
+type BookedEntry struct {
+	EntryID     string
+	Date        platform.Date
+	Amount      platform.Money
+	Description string
+	Account     string
+	TaxCode     string
 }
 
 // OpenDoc is an unpaid invoice or bill.

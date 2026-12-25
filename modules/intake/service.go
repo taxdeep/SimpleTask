@@ -268,6 +268,7 @@ func (s *Service) read(ctx context.Context, c platform.CompanyID, d *Document) e
 	var ask []*Line
 	var chart []contracts.CounterAccount
 	var taxes []contracts.TaxCodeInfo
+	var past *Memory
 	err = s.db.InTx(ctx, c, func(tx platform.Tx) error {
 		if err := s.keep(ctx, tx, d, st, layout); err != nil {
 			return err
@@ -288,6 +289,9 @@ func (s *Service) read(ctx context.Context, c platform.CompanyID, d *Document) e
 		if taxes, err = s.books.TaxCodes(ctx, tx); err != nil {
 			return err
 		}
+		if past, err = remembered(ctx, tx, a.chart); err != nil {
+			return err
+		}
 		ready, err := s.ai.Ready(ctx, tx, purposeSuggest)
 		if !ready.OK && ready.Code != "ai.limit_reached" {
 			ask = nil // not to be used: no reason to complain
@@ -301,7 +305,7 @@ func (s *Service) read(ctx context.Context, c platform.CompanyID, d *Document) e
 	// Proposals help, but a review without them is still a review.
 	var problem error
 	if len(ask) > 0 {
-		problem = s.propositions(ctx, c, d.ID, ask, chart, taxes)
+		problem = s.propositions(ctx, c, d.ID, ask, past.Rules, chart, taxes)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -323,7 +327,7 @@ func (s *Service) read(ctx context.Context, c platform.CompanyID, d *Document) e
 	})
 }
 
-func (s *Service) propositions(ctx context.Context, c platform.CompanyID, doc string, ask []*Line, chart []contracts.CounterAccount, taxes []contracts.TaxCodeInfo) error {
+func (s *Service) propositions(ctx context.Context, c platform.CompanyID, doc string, ask []*Line, past []Rule, chart []contracts.CounterAccount, taxes []contracts.TaxCodeInfo) error {
 	// The same merchant is asked about once.
 	var lines []toSuggest
 	at := map[string]int{}
@@ -341,7 +345,7 @@ func (s *Service) propositions(ctx context.Context, c platform.CompanyID, doc st
 		}
 		idx[i] = n
 	}
-	got, problem := reader{s.ai, c, doc}.suggest(ctx, lines, chart, taxes)
+	got, problem := reader{s.ai, c, doc}.suggest(ctx, lines, past, chart, taxes)
 	err := s.db.InTx(ctx, c, func(tx platform.Tx) error {
 		for i, l := range ask {
 			p := got[idx[i]]

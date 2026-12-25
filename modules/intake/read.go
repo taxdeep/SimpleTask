@@ -328,6 +328,7 @@ You are given the chart of accounts, the sales tax codes and the lines ("out" is
 Rules:
 - Answer every line, with an account code from the chart exactly as given. If none fits, leave account empty.
 - tax is a code from the list, or empty. Give one only where this kind of purchase or sale normally carries that tax; bank charges, interest, insurance, wages, government payments and transfers carry none.
+- You may be told how this company booked other businesses before. Follow it: the same business under another spelling goes to the same account and tax code, a similar kind of business to the same account.
 - confidence is between 0 and 1: how likely an accountant would book it there. Use a low value when the line does not say what was bought or who paid.`
 
 const suggestPerCall = 60
@@ -344,8 +345,9 @@ type proposal struct {
 	Confidence   float64
 }
 
-// suggest asks for accounts. A line without a usable answer has none.
-func (r reader) suggest(ctx context.Context, lines []toSuggest, chart []contracts.CounterAccount, taxes []contracts.TaxCodeInfo) ([]proposal, error) {
+// suggest asks for accounts. A line without a usable answer has none. past is
+// what the company did with other merchants.
+func (r reader) suggest(ctx context.Context, lines []toSuggest, past []Rule, chart []contracts.CounterAccount, taxes []contracts.TaxCodeInfo) ([]proposal, error) {
 	out := make([]proposal, len(lines))
 	known, codes := map[string]bool{}, map[string]bool{}
 	var b strings.Builder
@@ -362,6 +364,13 @@ func (r reader) suggest(ctx context.Context, lines []toSuggest, chart []contract
 	for i := 0; i < len(lines); i += suggestPerCall {
 		some := lines[i:min(i+suggestPerCall, len(lines))]
 		var l strings.Builder
+		if list := pastFor(past, some); len(list) > 0 {
+			l.WriteString("Booked before (business | direction | account | tax):\n")
+			for _, p := range list {
+				fmt.Fprintf(&l, "%s | %s | %s | %s\n", clean(p.Merchant, 80), p.Direction, p.AccountCode, p.TaxCode)
+			}
+			l.WriteString("\n")
+		}
 		l.WriteString("Lines:\n")
 		for n, x := range some {
 			way := "out"

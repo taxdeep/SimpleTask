@@ -23,6 +23,7 @@ import (
 	"citus/core/currency"
 	currency_store "citus/core/currency/store"
 	"citus/core/engine"
+	"citus/core/engineapi"
 	gl_service "citus/core/gl/service"
 	gl_store "citus/core/gl/store"
 	"citus/core/platform"
@@ -116,6 +117,7 @@ func (m *model) questions() []string {
 type fixture struct {
 	t     *testing.T
 	db    *platform.DB
+	eng   engineapi.Engine
 	cid   platform.CompanyID
 	svc   *intake.Service
 	ai    *ai.Service
@@ -143,7 +145,7 @@ func setup(t *testing.T, m *model) *fixture {
 	gls := gl_store.New()
 	eng := engine.New(db, engine.WithCurrency(currency.NewService(currency_store.New())), engine.WithGLPoster(gl_service.NewService(gls)),
 		engine.WithGLReports(gls), engine.WithTax(tax.NewCalculator(tax_store.New())))
-	f := &fixture{t: t, db: db, cid: platform.CompanyID(adm.CompanyID), bank: bank.NewService(eng), ar: ar.NewService(eng), ap: ap.NewService(eng), files: t.TempDir()}
+	f := &fixture{t: t, db: db, eng: eng, cid: platform.CompanyID(adm.CompanyID), bank: bank.NewService(eng), ar: ar.NewService(eng), ap: ap.NewService(eng), files: t.TempDir()}
 	var own ai.ServerModel
 	if m != nil {
 		own = ai.ServerModel{BaseURL: m.srv.URL + "/v1/", Key: "sk-test", Model: "test-model"}

@@ -97,6 +97,40 @@ func (s *Service) Movements(ctx context.Context, tx platform.Tx, accountID strin
 		ORDER BY e.entry_date, e.fiscal_year, e.entry_no, l.id`, accountID, string(from), string(to))
 }
 
+// Booked implements contracts.Books: entries of the bank page with one counter
+// line, and journal entries of two lines with a bank account on one side.
+func (s *Service) Booked(ctx context.Context, tx platform.Tx, since platform.Date) ([]contracts.BookedEntry, error) {
+	return query(ctx, tx, "booked entries", func(scan func(...any) error) (b contracts.BookedEntry, err error) {
+		var amount string
+		err = scan(&b.EntryID, &b.Date, &amount, &b.Description, &b.Account, &b.TaxCode)
+		b.Amount = money(amount)
+		return b, err
+	}, `
+		WITH e AS (
+			SELECT id, entry_date, memo, source_module, source_id FROM gl.journal_entries e
+			WHERE company_id = $1::uuid AND entry_date >= $2::date AND status = 'posted' AND entry_type = 'normal' AND reverses_id IS NULL
+			  AND NOT EXISTS (SELECT 1 FROM gl.journal_entries r WHERE r.reverses_id = e.id AND r.status = 'posted'))
+		SELECT id::text, day::text, amount::text, description, code, tax FROM (
+			SELECT e.id, e.entry_date AS day, t.amount, t.description, l.account_code AS code, l.tax_code AS tax
+			FROM bank.transactions t
+			JOIN e ON e.id = t.gl_entry_id
+			JOIN bank.transaction_lines l ON l.transaction_id = t.id
+			WHERE t.kind = 'entry' AND t.status = 'posted'
+			  AND NOT EXISTS (SELECT 1 FROM bank.transaction_lines o WHERE o.transaction_id = t.id AND o.id <> l.id)
+			  AND NOT EXISTS (SELECT 1 FROM bank.cheques q WHERE q.gl_entry_id = e.id)
+			UNION ALL
+			SELECT e.id, e.entry_date, b.debit - b.credit, COALESCE(NULLIF(e.memo, ''), NULLIF(b.memo, ''), o.memo), a.code, ''
+			FROM e
+			JOIN gl.journal_lines b ON b.entry_id = e.id
+			JOIN gl.journal_lines o ON o.entry_id = e.id AND o.id <> b.id
+			JOIN gl.accounts a ON a.id = o.account_id
+			WHERE (e.source_module = '' OR e.source_module = 'gl' AND e.source_id = 'manual')
+			  AND b.account_id IN (SELECT gl_account_id FROM bank.accounts)
+			  AND o.account_id NOT IN (SELECT gl_account_id FROM bank.accounts)
+			  AND (SELECT count(*) FROM gl.journal_lines n WHERE n.entry_id = e.id) = 2) x
+		ORDER BY day DESC, id`, string(tx.CompanyID()), string(since))
+}
+
 // OpenDocs implements contracts.Books.
 func (s *Service) OpenDocs(ctx context.Context, tx platform.Tx, sales bool, currency string) ([]contracts.OpenDoc, error) {
 	q := `SELECT d.id::text, d.bill_no, d.vendor_ref, d.vendor_id::text, p.name, d.bill_date::text, (d.total - d.amount_paid)::text

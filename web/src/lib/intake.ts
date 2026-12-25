@@ -177,6 +177,58 @@ export const undoIntake = (c: string, id: string, line_ids: string[] = []): Prom
 export const entrySources = (c: string, entry: string): Promise<{ document_id: string; file_name: string; page: number }[]> =>
   request(at(c, `/entries/${entry}/sources`));
 
+export type MerchantWay = 'in' | 'out';
+
+/** What is remembered for money to (out) or from (in) a merchant. */
+export interface MerchantRule {
+  merchant: string;
+  direction: MerchantWay;
+  account_code: string;
+  tax_code: string;
+  uses: number;
+  source: 'approved' | 'manual' | 'books';
+  updated_at: string;
+  /** False: the account can no longer be booked to, so the rule rests. */
+  usable: boolean;
+}
+
+export interface MerchantMemory {
+  rules: MerchantRule[];
+  /** Other spellings, and the merchant whose rules they follow. */
+  names: { alias: string; merchant: string }[];
+}
+
+/** A rule that earlier entries made by hand suggest. */
+export interface MerchantCandidate {
+  merchant: string;
+  direction: MerchantWay;
+  account_code: string;
+  tax_code: string;
+  /** Booked this way, out of all that were booked. */
+  count: number;
+  total: number;
+  last: string;
+  example: string;
+  /** The name is as the bank prints it, not as somebody typed it. */
+  printed: boolean;
+}
+
+type RuleInput = Pick<MerchantRule, 'merchant' | 'direction' | 'account_code' | 'tax_code'>;
+const q = (v: Record<string, string>) => `?${new URLSearchParams(v)}`;
+
+export const merchantMemory = (c: string): Promise<MerchantMemory> => request(at(c, '/merchants'));
+export const saveMerchantRule = (c: string, r: RuleInput): Promise<MerchantMemory> => request(at(c, '/merchants'), json('PUT', r));
+export const deleteMerchantRule = (c: string, merchant: string, direction: MerchantWay): Promise<MerchantMemory> =>
+  request(at(c, `/merchants${q({ merchant, direction })}`), { method: 'DELETE' });
+/** Makes one merchant another spelling of a second one. */
+export const mergeMerchants = (c: string, from: string, into: string): Promise<MerchantMemory> =>
+  request(at(c, '/merchants/merge'), json('POST', { from, into }));
+export const splitMerchantName = (c: string, alias: string): Promise<MerchantMemory> =>
+  request(at(c, `/merchants/names${q({ alias })}`), { method: 'DELETE' });
+export const merchantCandidates = (c: string): Promise<MerchantCandidate[]> => request(at(c, '/merchants/booked'));
+export const adoptMerchants = (c: string, rules: (RuleInput & { from: string })[]): Promise<{ added: number; memory: MerchantMemory }> =>
+  request(at(c, '/merchants/booked'), json('POST', { rules }));
+
 /** The document is still being read. */
 export const isReading = (s: DocStatus) => s === 'queued' || s === 'reading';
 /** What keeps a line from being posted at all, not just worth a look. */

@@ -347,32 +347,20 @@ type rule struct{ account, tax string }
 
 // propose says what each open line that nobody edited should become.
 func (s *Service) propose(ctx context.Context, tx platform.Tx, a *analysis, open []*Line) error {
-	rules := map[string]rule{}
-	rows, err := tx.QueryContext(ctx, `SELECT merchant, direction, account_code, tax_code FROM intake.rules WHERE company_id = $1::uuid`, company(tx))
+	mem, err := remembered(ctx, tx, a.chart)
 	if err != nil {
-		return fmt.Errorf("intake: rules: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var m, way string
-		var r rule
-		if err := rows.Scan(&m, &way, &r.account, &r.tax); err != nil {
-			return err
-		}
-		rules[way+m] = r
-	}
-	if err := rows.Err(); err != nil {
 		return err
+	}
+	rules := map[string]rule{}
+	for _, r := range mem.Rules {
+		rules[r.Direction+r.Merchant] = rule{r.AccountCode, r.TaxCode}
 	}
 	key := func(l *Line) string {
 		m := merchant(l.Description)
 		if m == "" {
 			return ""
 		}
-		if l.in() {
-			return "in" + m
-		}
-		return "out" + m
+		return way(l.in()) + mem.real(m)
 	}
 	// What a person chose for one line counts for the others of the merchant
 	// at once.
