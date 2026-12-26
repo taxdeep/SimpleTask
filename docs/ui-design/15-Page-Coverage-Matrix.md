@@ -41,7 +41,7 @@
 | B5 | `/ar/invoices…` | `ArPage.tsx` 发票 + 列表 | P-AR-INVOICE | T-DOCLIST + T-DOC | [pages/P-AR-INVOICE.md](pages/P-AR-INVOICE.md) | TASK-102 | BL-1 |
 | B6 | `/ar/receipts…` | `ArPage.tsx` 收款、`AllocationPanel.tsx` | P-AR-RECEIPT | T-DOCLIST + T-DOC §8 | [pages/P-AR-RECEIPT.md](pages/P-AR-RECEIPT.md) | TASK-103 | BL-1 |
 | B7 | `/ar/credits…` | 新 | P-AR-CREDIT | T-DOCLIST + T-DOC | [pages/P-AR-CREDIT.md](pages/P-AR-CREDIT.md) | TASK-121 | BL-2 |
-| B8 | `/ar/statements` | 新 | P-AR-STATEMENT | T-AGING | [pages/P-AR-STATEMENT.md](pages/P-AR-STATEMENT.md) | TASK-142 | BL-4 |
+| B8 | `/ar/statements` | `StatementsPage`（v0.44 已实现） | P-AR-STATEMENT | T-AGING | [pages/P-AR-STATEMENT.md](pages/P-AR-STATEMENT.md) | TASK-142 | BL-4 |
 | B9 | `/ar/aging` | 新 | P-AR-AGING | T-AGING | [pages/P-AR-AGING.md](pages/P-AR-AGING.md) | TASK-141、143 | BL-4 |
 | B10 | `/ar/settings` | 新 | P-AR-SETTINGS | T-SETTINGS | [pages/P-AR-SETTINGS.md](pages/P-AR-SETTINGS.md) | TASK-124 | BL-2 |
 | B11 | `/ap` | `ApPage.tsx` | P-AP-HUB | T-HUB | [pages/P-AP-HUB.md](pages/P-AP-HUB.md) | TASK-115、145 | BL-1 / BL-4 |

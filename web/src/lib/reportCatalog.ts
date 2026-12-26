@@ -37,6 +37,7 @@ export const REPORTS: ReportDef[] = [
   { id: 'coa', section: 'accounting', to: '/chart', keywords: 'chart of accounts 科目' },
   { id: 'num_check', section: 'accounting', to: '/numbering/check', keywords: 'numbering gaps missing void duplicate invoice audit 编号 缺号 断号 作废 重复' },
   { id: 'ar_aging', section: 'receivable', to: '/reports?tab=ar_aging', keywords: 'accounts receivable aging 应收 账龄' },
+  { id: 'ar_statements', section: 'receivable', to: '/ar/statements', keywords: 'customer statement of account 对账单 催款' },
   { id: 'ar_open', section: 'receivable', to: '/ar?status=open', keywords: 'open invoices unpaid 发票 未收' },
   { id: 'ap_aging', section: 'payable', to: '/reports?tab=ap_aging', keywords: 'accounts payable aging 应付 账龄' },
   { id: 'ap_open', section: 'payable', to: '/ap?status=open', keywords: 'unpaid bills 账单 未付' },

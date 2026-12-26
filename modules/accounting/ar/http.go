@@ -38,6 +38,8 @@ func (s *Server) Register(r chi.Router) {
 		r.Get("/next-number", s.nextNumber)
 		r.Get("/customers", s.listCustomers)
 		r.Get("/customers/{id}/summary", s.customerSummary)
+		r.Get("/statements", s.listStatements)
+		r.Get("/statements/{id}", s.getStatement)
 		r.Post("/credits", s.postCredit)
 		r.Get("/credits", s.listCredits)
 		r.Get("/credits/{id}", s.getCredit)

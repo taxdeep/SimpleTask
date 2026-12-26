@@ -271,6 +271,51 @@ const dict = {
   'aging.openList.ap': { zh: '打开应付', en: 'Open payables' },
   'aging.empty.ar': { zh: '没有未收的发票。', en: 'No unpaid invoices.' },
   'aging.empty.ap': { zh: '没有未付的账单。', en: 'No unpaid bills.' },
+  // Customer statements: the page, then what is on the paper.
+  'cst.one': { zh: '对账单', en: 'Statement' },
+  'cst.type': { zh: '类型', en: 'Type' },
+  'cst.type.activity': { zh: '交易明细', en: 'Activity' },
+  'cst.type.open': { zh: '未结单据', en: 'Open items' },
+  'cst.asOf': { zh: '截至', en: 'As of' },
+  'cst.lang': { zh: '对账单语言', en: 'Statement language' },
+  'cst.note': { zh: '页脚说明', en: 'Footer note' },
+  'cst.noteHint': { zh: '印在每份对账单的末尾，例如付款方式和联系人。最多 500 字。', en: 'Printed at the end of every statement: how to pay, whom to contact. Up to 500 characters.' },
+  'cst.withBalance': { zh: '{d} 有余额的客户', en: 'With a balance on {d}' },
+  'cst.all': { zh: '全部（{n} 位）', en: 'All ({n})' },
+  'cst.none': { zh: '这一天没有客户有余额。', en: 'No customer has a balance on this day.' },
+  'cst.unknown': { zh: '找不到这个客户', en: 'Customer not found' },
+  'cst.pick': { zh: '在左侧选择客户，这里显示对账单', en: 'Choose a customer on the left to see the statement' },
+  'cst.loading': { zh: '正在生成 {i} / {n}', en: 'Preparing {i} of {n}' },
+  'cst.failed': { zh: '{n} 位客户的对账单没有生成，不在下面的文件里：{names}', en: '{n} statements could not be made and are not in the file below: {names}' },
+  'cst.preview': { zh: '对账单预览', en: 'Statement preview' },
+  'cst.doc.title': { zh: '对账单', en: 'STATEMENT' },
+  'cst.doc.taxID': { zh: '税号', en: 'Tax no.' },
+  'cst.doc.period': { zh: '期间 {from} 至 {to}', en: '{from} to {to}' },
+  'cst.doc.asOf': { zh: '截至 {to}', en: 'As of {to}' },
+  'cst.doc.to': { zh: '客户', en: 'TO' },
+  'cst.doc.due': { zh: '应付余额', en: 'BALANCE DUE' },
+  'cst.doc.credit': { zh: '贵方结余', en: 'CREDIT BALANCE' },
+  'cst.doc.date': { zh: '日期', en: 'Date' },
+  'cst.doc.number': { zh: '单号', en: 'Number' },
+  'cst.doc.details': { zh: '说明', en: 'Details' },
+  'cst.doc.dueDate': { zh: '到期日', en: 'Due' },
+  'cst.doc.late': { zh: '逾期天数', en: 'Days late' },
+  'cst.doc.charges': { zh: '应收', en: 'Charges' },
+  'cst.doc.payments': { zh: '付款', en: 'Payments' },
+  'cst.doc.balance': { zh: '余额', en: 'Balance' },
+  'cst.doc.amount': { zh: '原额', en: 'Amount' },
+  'cst.doc.open': { zh: '未付', en: 'Open' },
+  'cst.doc.invoice': { zh: '发票', en: 'Invoice' },
+  'cst.doc.payment': { zh: '付款', en: 'Payment' },
+  'cst.doc.creditNote': { zh: '贷项通知单', en: 'Credit note' },
+  'cst.doc.dueOn': { zh: '{d} 到期', en: 'due {d}' },
+  'cst.doc.opening': { zh: '期初余额', en: 'Opening balance' },
+  'cst.doc.closing': { zh: '期末余额', en: 'Closing balance' },
+  'cst.doc.total': { zh: '合计', en: 'Total' },
+  'cst.doc.noActivity': { zh: '本期没有交易', en: 'No activity in this period' },
+  'cst.doc.noOpen': { zh: '没有未付款项', en: 'Nothing is owed' },
+  'cst.doc.aging': { zh: '账龄（按到期日，截至 {to}）', en: 'Aging by due date, as of {to}' },
+  'cst.doc.page': { zh: '第 {i} 页，共 {n} 页', en: 'Page {i} of {n}' },
   'aging.hint': { zh: '按到期日计算逾期天数，没有到期日的算未到期；金额为单据原币的当前余额。点击名称可展开单据。', en: 'Aged by due date (none: not due); amounts are current balances in each document’s own currency. Click a name to see its documents.' },
   'rpt.home.title': { zh: '报表', en: 'Reports' },
   'rpt.home.search': { zh: '输入报表名称搜索', en: 'Type a report name' },
@@ -326,6 +371,8 @@ const dict = {
   'rpt.coa.desc': { zh: '科目、分组和余额', en: 'Accounts, groups and balances' },
   'rpt.ar_aging': { zh: '应收账龄', en: 'A/R Aging Summary' },
   'rpt.ar_aging.desc': { zh: '各客户欠款按逾期天数分段', en: 'What customers owe, by days past due' },
+  'rpt.ar_statements': { zh: '客户对账单', en: 'Customer Statements' },
+  'rpt.ar_statements.desc': { zh: '按客户生成对账单，可打印或存为 PDF', en: 'A statement for each customer, to print or save as PDF' },
   'rpt.ar_open': { zh: '发票与收款', en: 'Invoices and Receipts' },
   'rpt.ar_open.desc': { zh: '发票列表及未收余额', en: 'Invoices and their open balances' },
   'rpt.ap_aging': { zh: '应付账龄', en: 'A/P Aging Summary' },
@@ -1159,6 +1206,7 @@ const dict = {
   'ap.billNo': { zh: '账单号', en: 'Bill #' },
 
   // Nav: customers / vendors / bank
+  'nav.statements': { zh: '客户对账单', en: 'Statements' },
   'nav.customers': { zh: '客户', en: 'Customers' },
   'nav.vendors': { zh: '供应商', en: 'Vendors' },
   'nav.bank': { zh: '银行', en: 'Bank' },
@@ -2780,6 +2828,8 @@ const dict = {
 } as const;
 
 export type TKey = keyof typeof dict;
+/** The texts in one language, for a document whose reader is somebody else. */
+export const textIn = (lang: Language) => (key: TKey): string => dict[key][lang];
 export const hasKey = (k: string): k is TKey => k in dict;
 
 // ── Context ─────────────────────────────────────────────────────────────────

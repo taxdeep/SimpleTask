@@ -1062,6 +1062,25 @@ input.w-180, select.w-180 { width: 190px; }
 .print-preview { width: 100%; height: 100%; border: 1px solid var(--border); border-radius: 6px; background: #525659; }
 @media (max-width: 800px) { .print-dialog { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } }
 
+/* Customer statements: who on the left, the paper on the right. */
+.cst-page { display: flex; flex-direction: column; max-width: none; }
+.cst-body { display: grid; grid-template-columns: 280px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px; min-height: 480px; height: calc(100vh - 228px); }
+.cst-page .report-filters .report-filter { min-width: 0; }
+.cst-page .report-filters label.report-filter:not(.report-filter-date) { min-width: 170px; }
+.cst-list { display: flex; flex-direction: column; margin: 0; padding: 12px; min-height: 0; }
+.cst-list h2 { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.cst-list ul { flex: 1; margin: 0 -6px; padding: 0; list-style: none; overflow-y: auto; }
+.cst-who { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.cst-who:hover { background: var(--color-surface-alt); }
+.cst-who.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.cst-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cst-amts { flex: none; display: flex; flex-direction: column; text-align: right; font-variant-numeric: tabular-nums; }
+.cst-view { display: flex; flex-direction: column; align-items: stretch; min-height: 0; }
+.cst-view iframe { flex: 1; width: 100%; border: 1px solid var(--border); border-radius: 6px; background: #525659; }
+.cst-view > p { padding: 24px; text-align: center; }
+.cst-note { width: 100%; }
+@media (max-width: 800px) { .cst-body { grid-template-columns: 1fr; grid-template-rows: none; height: auto; } .cst-list ul { max-height: 260px; } .cst-view iframe { min-height: 70vh; } }
+
 /* Compare to */
 .cmp-trigger { justify-content: space-between; gap: 6px; width: 190px; }
 .cmp-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

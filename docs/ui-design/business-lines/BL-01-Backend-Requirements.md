@@ -116,9 +116,16 @@
 
 `GET /{L}/aging?as_of=&basis=due|date&currency=` → `{ rows: [{ party_id, party_name, current, d1_30, d31_60, d61_90, d90_plus, total, unallocated, last_payment_date }], totals }`；`GET /{L}/aging/{partyId}?…` → 该往来单位的未结单据明细（含所在区间）。区间固定为 0 / 1–30 / 31–60 / 61–90 / >90（`basis=due` 按到期日，`date` 按单据日期）。
 
-### 2.13 对账单（BL-4，仅 AR）
+### 2.13 对账单（BL-4，仅 AR）〔已实现（v0.44），响应已改，见本节末〕
 
 `GET /ar/statements/{partyId}?from=&to=&kind=balance|activity` → `{ party, company, opening_balance, lines[]{date,type,number,debit,credit,balance}, closing_balance, aging{…} }`。`kind=balance`：只列截止日未结单据；`activity`：列期间内全部交易并逐行滚动余额。
+
+实现（v0.44）：
+
+- `GET /ar/statements/{partyId}?from=&to=` → `{ party{id,name,contact_name,address}, from, to, sections[] }`。没有 `kind`：明细与未结单据一起返回。每个币种一段，客户自己的币种在前，至少一段：`{ currency, opening_balance, debit, credit, closing_balance, lines[]{kind,number,date,due_date,reference,debit,credit,balance}, open_items[]{kind,number,date,due_date,reference,total,settled,balance,days_overdue}, aging{current,d1_30,d31_60,d61_90,d90_plus,unapplied} }`。
+- **一切以 `to` 当天为准**：之后的收款、贷项既不列出，也不冲减当时的欠款；只有双方日期都不晚于 `to` 的核销才计入。因此任何时候补打，过去月份的对账单都相同，并且期初 + 应收 − 付款 = 期末 = 未结单据合计 = 账龄合计。作废单据不计。
+- `GET /ar/statements?to=` → 当天余额不为零的客户 `[{id,name,balances[]{currency,balance}}]`，按名称排序，包括已停用的。
+- 日期缺失、无效或 `from` 晚于 `to` → 400 `ar.bad_query`；不是本账套的客户 → 404 `ar.not_found`。所有角色可读。
 
 ### 2.14 催收记录 / 付款计划（BL-4）
 

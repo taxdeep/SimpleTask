@@ -27,7 +27,7 @@ export type ExportFormat = 'xlsx' | 'pdf' | 'csv';
 
 /** Build the report as a file and hand it to the browser to save. */
 export function exportSheet(sheet: Sheet, name: string, format: ExportFormat, pdf?: PdfOptions) {
-  const file = `${name.replace(/[\\/:*?"<>|]/g, '_')}.${format}`;
+  const file = `${safeName(name)}.${format}`;
   if (format === 'csv') save(file, new Blob([toCsv(sheet)], { type: 'text/csv;charset=utf-8' }));
   else if (format === 'pdf') save(file, new Blob([toPdf(sheet, pdf)], { type: 'application/pdf' }));
   else {
@@ -37,7 +37,11 @@ export function exportSheet(sheet: Sheet, name: string, format: ExportFormat, pd
   }
 }
 
-function save(filename: string, blob: Blob) {
+/** A file name without the characters Windows refuses. */
+export const safeName = (name: string) => name.replace(/[\\/:*?"<>|]/g, '_');
+
+/** Hand a file to the browser to save. */
+export function save(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

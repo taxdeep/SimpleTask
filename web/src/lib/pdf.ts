@@ -1,4 +1,4 @@
-import { fmtUnits } from './money';
+import { fmtUnits } from './money.ts';
 import type { Cell, Sheet, SheetRow } from './exportSheet';
 
 /**
@@ -118,12 +118,17 @@ class Glyphs {
 // The file being made. Making one never waits, so there is only one at a time.
 let glyphs = new Glyphs();
 
+/** Start another file: call it before drawing the first page. */
+export function newPdf() {
+  glyphs = new Glyphs();
+}
+
 /** Width in points. */
 export const pdfTextWidth = (s: string, size: number, bold = false) =>
   ([...s].reduce((n, ch) => n + charWidth(ch, bold), 0) * size) / 1000;
 
 /** Break text into lines that fit: between words, or inside one that is too long. */
-function wrap(s: string, max: number, size: number, bold: boolean): string[] {
+export function wrap(s: string, max: number, size: number, bold: boolean): string[] {
   max += 0.01; // a column is exactly as wide as its longest text
   if (pdfTextWidth(s, size, bold) <= max) return [s];
   const lines: string[] = [];
@@ -150,10 +155,10 @@ function wrap(s: string, max: number, size: number, bold: boolean): string[] {
   return lines;
 }
 
-const n2 = (v: number) => String(Math.round(v * 100) / 100);
+export const n2 = (v: number) => String(Math.round(v * 100) / 100);
 
 /** Drawing operators for one line of text at x, y (from the bottom left). */
-function draw(s: string, x: number, y: number, size: number, bold: boolean, color = '0 g'): string {
+export function draw(s: string, x: number, y: number, size: number, bold: boolean, color = '0 g'): string {
   let out = `BT ${color} `;
   let at = x;
   const runs: { latin: boolean; text: string }[] = [];
@@ -203,7 +208,7 @@ export interface PdfOptions {
 }
 
 export function toPdf(sheet: Sheet, opts: PdfOptions = {}): Uint8Array<ArrayBuffer> {
-  glyphs = new Glyphs();
+  newPdf();
   let size = 9;
   let out = render(sheet, opts, size);
   // Smaller until it fits; below 5 points it could not be read.
@@ -316,7 +321,7 @@ function render(sheet: Sheet, opts: PdfOptions, size: number): { pages: string[]
 }
 
 /** The PDF file around the pages' drawing operators. All of it is ASCII. */
-function build(pages: string[], W: number, H: number, title: string): Uint8Array<ArrayBuffer> {
+export function build(pages: string[], W: number, H: number, title: string): Uint8Array<ArrayBuffer> {
   const utf16 = `<FEFF${Array.from({ length: title.length }, (_, i) => title.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0')).join('')}>`;
   const FIRST = 6; // the first page's object number
   const embedded = glyphs.objects(FIRST + pages.length * 2);

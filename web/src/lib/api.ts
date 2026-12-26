@@ -476,6 +476,7 @@ const PAYROLL_ERRORS: Record<string, [string, string]> = {
   'ytd.locked': ['该年度已有定稿工资单，期初累计不能再修改', 'A pay run of that year is finalized; the opening YTD is locked'],
   'settings.bad_account': ['科目须为可过账、启用、非控制科目，且类型正确', 'Accounts must be active, postable, non-control, of the right type'],
   'settings.account_not_found': ['科目不存在', 'Account not found'],
+  'ar.settings_changed': ['应收设置已被他人修改，请刷新后重试', 'The receivables settings were changed by someone else; reload'],
   'settings.version_conflict': ['设置已被他人修改，请刷新后重试', 'Settings were changed by someone else; reload'],
 };
 

@@ -40,7 +40,7 @@
 | `/ar/invoices…` | `ArPage.tsx` | P-AR-INVOICE | T-DOCLIST + T-DOC | [P-AR-INVOICE.md](P-AR-INVOICE.md) |
 | `/ar/receipts…` | `ArPage.tsx`、`AllocationPanel.tsx` | P-AR-RECEIPT | T-DOCLIST + T-DOC §8 | [P-AR-RECEIPT.md](P-AR-RECEIPT.md) |
 | `/ar/credits…` | —（新） | P-AR-CREDIT | T-DOCLIST + T-DOC | [P-AR-CREDIT.md](P-AR-CREDIT.md) |
-| `/ar/statements` | —（新） | P-AR-STATEMENT | T-AGING（对账单变体） | [P-AR-STATEMENT.md](P-AR-STATEMENT.md) |
+| `/ar/statements` | `StatementsPage`（v0.44） | P-AR-STATEMENT | T-AGING（对账单变体） | [P-AR-STATEMENT.md](P-AR-STATEMENT.md) |
 | `/ar/aging` | —（新） | P-AR-AGING | T-AGING | [P-AR-AGING.md](P-AR-AGING.md) |
 | `/ar/settings` | —（新） | P-AR-SETTINGS | T-SETTINGS | [P-AR-SETTINGS.md](P-AR-SETTINGS.md) |
 | `/ap` | `ApPage.tsx`（被取代） | P-AP-HUB | T-HUB | [P-AP-HUB.md](P-AP-HUB.md) |

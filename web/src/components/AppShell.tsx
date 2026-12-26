@@ -57,6 +57,7 @@ export default function AppShell({
     { id: 'ar', key: 'nav.group.ar', icon: FileText, items: [
       { to: `${base}/ar`, key: 'nav.ar' },
       { to: `${base}/customers`, key: 'nav.customers' },
+      { to: `${base}/ar/statements`, key: 'nav.statements' },
     ] },
     { id: 'ap', key: 'nav.group.ap', icon: Receipt, items: [
       { to: `${base}/ap`, key: 'nav.ap' },
@@ -134,7 +135,7 @@ export default function AppShell({
     return () => { live = false; document.removeEventListener('visibilitychange', ask); };
   }, []);
 
-  const active = (to: string) => !!to && (location.pathname === to || (/\/(entries|ar|ap|customers|vendors|numbering|intake)$/.test(to) && location.pathname.startsWith(`${to}/`)));
+  const active = (to: string) => !!to && (location.pathname === to || (/\/(entries|ar|ap|customers|vendors|numbering|intake)$/.test(to) && location.pathname.startsWith(`${to}/`) && !location.pathname.endsWith('/ar/statements')));
 
   return (
     <div className="shell">

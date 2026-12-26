@@ -92,6 +92,7 @@ export default function AgingReport({ companyID, company, kind }: { companyID: s
       <section className="card report-sheet">
         <div className="stmt-toolbar no-print">
           <Link className="ghost" to={listPath}>{t(kind === 'ar' ? 'aging.openList.ar' : 'aging.openList.ap')} »</Link>
+          {kind === 'ar' && <Link className="ghost" to={`${listPath}/statements?type=open&period=today`}>{t('nav.statements')} »</Link>}
           <div className="grow" />
           {allIds.length > 0 && (
             <>

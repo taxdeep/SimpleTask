@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { FileOutput, FileSpreadsheet, FileText, Printer, Table } from 'lucide-react';
 import { exportSheet, type ExportFormat, type Sheet } from '../lib/exportSheet';
 import { useLang, type TKey } from '../lib/i18n';
 import { toPdf, type PdfOptions } from '../lib/pdf';
+import { usePdfFrame } from '../lib/usePdfFrame';
 import { Checkbox, Dialog, IconButton, Menu, Select } from '../ui';
 
 /** What to print or export, and the file's name without its extension. */
@@ -44,27 +45,9 @@ export default function ReportActions({ disabled, build }: { disabled: boolean; 
 function PrintDialog({ file, onClose }: { file: ReportFile; onClose: () => void }) {
   const { t } = useLang();
   const [opts, setOpts] = useState<Required<PdfOptions>>({ orientation: 'auto', scaling: 'smart', headings: true });
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [url, setUrl] = useState('');
   const pdf = useMemo(() => toPdf(file.sheet, opts), [file, opts]);
 
-  useEffect(() => {
-    const u = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
-    setUrl(u);
-    return () => URL.revokeObjectURL(u);
-  }, [pdf]);
-
-  function print() {
-    try {
-      const w = frame.current?.contentWindow;
-      if (!w) return;
-      w.focus();
-      w.print();
-    } catch {
-      // A browser that shows PDFs outside the page: print from there.
-      window.open(url, '_blank');
-    }
-  }
+  const { frame, src, print } = usePdfFrame(pdf);
 
   return (
     <Dialog
@@ -98,7 +81,7 @@ function PrintDialog({ file, onClose }: { file: ReportFile; onClose: () => void 
           </label>
           <Checkbox checked={opts.headings} onChange={(v) => setOpts({ ...opts, headings: v })} label={t('print.headings')} />
         </div>
-        {url && <iframe ref={frame} className="print-preview" src={`${url}#navpanes=0&view=FitH`} title={file.name} />}
+        {src && <iframe ref={frame} className="print-preview" src={src} title={file.name} />}
       </div>
     </Dialog>
   );

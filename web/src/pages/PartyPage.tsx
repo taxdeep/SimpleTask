@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { ArrowLeft, FileText, Plus } from 'lucide-react';
 import ActionError from '../components/ActionError';
 import Amounts from '../components/party/Amounts';
 import PartyActivity from '../components/party/PartyActivity';
@@ -122,6 +122,9 @@ function Page({ mod, partyID }: { mod: Mod; partyID: string }) {
           {party?.type === 'both' && <Badge tone="neutral">{t('party.both')}</Badge>}
           {party && !party.is_active && <Badge tone="neutral">{t('status.inactive')}</Badge>}
           <div className="grow" />
+          {mod === 'ar' && party && (
+            <Button icon={FileText} onClick={() => navigate(`/c/${companyID}/ar/statements?party=${partyID}`)}>{t('cst.one')}</Button>
+          )}
           {canAdd && (
             <Menu align="end" trigger={<Button variant="primary" icon={Plus}>{t('create.button')}</Button>}
               items={KINDS.map((k) => ({ id: k, label: m(`new.${k}`), onSelect: () => navigate(`${newPath(companyID, mod, k)}&party=${partyID}`) }))} />

@@ -23,6 +23,7 @@ import AdminPage from './pages/AdminPage';
 import PartyListPage from './pages/PartyListPage';
 import PartyNewPage from './pages/PartyNewPage';
 import PartyPage from './pages/PartyPage';
+import StatementsPage from './pages/StatementsPage';
 import BankPage from './pages/BankPage';
 import BankTransferPage from './pages/BankTransferPage';
 import ChartAccountPage from './pages/ChartAccountPage';
@@ -130,6 +131,14 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
             <DocListPage key="ar" mod="ar" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/ar/statements"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <StatementsPage />
           </CompanyRoute>
         }
       />
