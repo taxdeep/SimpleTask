@@ -250,17 +250,31 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
   }, [tab, preset, from, to, by, cmp, custom.from, custom.to, fyStart, lang]);
 
   // ── Data ──
-  const [statement, setStatement] = useState<Statement | null>(null);
-  const [ledger, setLedger] = useState<AccountLedger | null>(null);
+  /** The figures with what they are of; the page's settings may have moved on. */
+  const [got, setGot] = useState<{ key: string; tab: Tab; plan: typeof plan; period: string; statement?: Statement; ledger?: AccountLedger } | null>(null);
   const [accounts, setAccounts] = useState<ChartAccount[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [tick, setTick] = useState(0);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
-  const columns = useMemo(() => (statement ? withShares(plan.cols, statement.rows) : plan.cols), [plan, statement]);
-
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(to) && (!periods.includes('custom') || tab === 'balance' || custom.from <= custom.to) && (!from || (/^\d{4}-\d{2}-\d{2}$/.test(from) && from <= to));
+
+  const key = JSON.stringify([companyID, tab, from, to, plan.ranges, plan.dates, plan.cols, zero, tab === 'detail' && account]);
+  // While the next figures load, the last ones of this report stay, dimmed and
+  // under their own period; when that fails, or the dates make no sense, none.
+  const live = valid && got?.tab === tab && (tab !== 'detail' || account) ? got : null;
+  const statement = live?.statement ?? null;
+  const ledger = live?.ledger ?? null;
+  const shown = live?.plan ?? plan;
+  /** The figures are the ones asked for: only then print or export them. */
+  const fresh = !!live && live.key === key && !loading;
+  const columns = useMemo(() => (statement ? withShares(shown.cols, statement.rows) : shown.cols), [shown, statement]);
+  const wanted =
+    tab === 'trial' || (tab === 'balance' && by === 'total')
+      ? t('report.asOfText').replace('{d}', to)
+      : rangeText({ from, to });
+  const periodText = live?.period ?? wanted;
 
   useEffect(() => {
     if (!loaded || !valid) return;
@@ -268,20 +282,22 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
     setError('');
     setLoading(true);
     const done = () => alive && setLoading(false);
-    const fail = (e: unknown) => alive && setError(e instanceof Error ? e.message : t('common.loadFailed'));
+    const fail = (e: unknown) => {
+      if (!alive) return;
+      setGot(null);
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
+    };
     if (tab === 'detail') {
-      setStatement(null);
       if (!account) {
-        setLedger(null);
+        setGot(null);
         done();
       } else {
         accountLedger(companyID, account, from, to)
-          .then((l) => alive && setLedger(l))
+          .then((l) => alive && setGot({ key, tab, plan, period: wanted, ledger: l }))
           .catch(fail)
           .finally(done);
       }
     } else {
-      setLedger(null);
       const req =
         tab === 'income'
           ? profitLoss(companyID, plan.ranges, zero)
@@ -289,7 +305,7 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
             ? balanceSheetAsOf(companyID, plan.dates, zero)
             : trialBalanceAsOf(companyID, to, zero);
       req
-        .then((s) => alive && setStatement(s))
+        .then((s) => alive && setGot({ key, tab, plan, period: wanted, statement: s }))
         .catch(fail)
         .finally(done);
     }
@@ -310,9 +326,9 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
   /** Open an account's transactions for a column (browser Back returns). */
   function drill(code: string, index: number) {
     let r: DateRange;
-    if (tab === 'income') r = plan.ranges[index];
+    if (tab === 'income') r = shown.ranges[index];
     else {
-      const d = plan.dates[Math.min(index, plan.dates.length - 1)];
+      const d = shown.dates[Math.min(index, shown.dates.length - 1)];
       r = { from: fiscalYearStart(d, fyStart), to: d };
     }
     patch({ tab: 'detail', account: code, period: 'custom', from: r.from, to: r.to, back: '1', by: null, cmp: null }, true);
@@ -320,10 +336,6 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
 
   // ── Header and export ──
   const titleKey = `report.title.${tab}` as TKey;
-  const periodText =
-    tab === 'trial' || (tab === 'balance' && by === 'total')
-      ? t('report.asOfText').replace('{d}', to)
-      : rangeText({ from, to });
 
   usePageTitle(tab === 'detail' && ledger ? `${t(titleKey)} ${ledger.Account.Code}` : t(titleKey), company?.Name);
 
@@ -460,7 +472,7 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
           )}
         </section>
 
-        {error && <div className="error no-print">{error}</div>}
+        {(!valid || error) && <div className="error no-print" role="alert">{valid ? error : t('report.badDates')}</div>}
 
         <section className="card report-sheet">
           <div className="stmt-toolbar no-print">
@@ -477,7 +489,7 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
               </>
             )}
             <IconButton icon={RefreshCw} label={t('report.refresh')} loading={loading} onClick={() => setTick((n) => n + 1)} />
-            <ReportActions disabled={tab === 'detail' ? !ledger : !statement} build={build} />
+            <ReportActions disabled={!fresh} build={build} />
           </div>
 
           <header className="stmt-header">

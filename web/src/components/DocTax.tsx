@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { calculateTax, type TaxCalc } from '../lib/api';
+import { parseMoney } from '../lib/calc';
 import { useLang } from '../lib/i18n';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 
@@ -9,8 +10,10 @@ export interface TaxDraftLine {
   tax_code: string;
 }
 
-/** Overrides of a bill's tax per code (the vendor invoice's amount). */
+/** Overrides of a bill's tax per code (the vendor invoice's amount), as typed when it is not an amount. */
 export type TaxOverrides = Record<string, string>;
+/** The first tax whose amount cannot be read, '' for none: nothing may be posted with it. */
+export const badTax = (o: TaxOverrides): string => Object.keys(o).find((c) => parseMoney(o[c]) === null) ?? '';
 
 /** The line amount the server computes: qty × price, rounded to cents. */
 export function lineAmount(qty: string, price: string): string {
@@ -66,7 +69,7 @@ export default function DocTax({
   const taxes = calc?.taxes ?? [];
   const taxOf = (code: string, computed: string) => {
     const o = overrides?.[code];
-    return o !== undefined && o !== '' ? toUnits(o) : toUnits(computed);
+    return (o === undefined ? null : parseMoney(o)) ?? toUnits(computed);
   };
   const taxTotal = taxes.reduce((s, x) => s + taxOf(x.code, x.amount), 0n);
   const subtotal = inclusive ? entered - taxTotal : entered;
@@ -74,11 +77,15 @@ export default function DocTax({
 
   useEffect(() => { onTotal?.(plainUnits(total)); }, [total]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What is being typed in one tax; it counts once the field is left.
+  const [draft, setDraft] = useState<{ code: string; text: string } | null>(null);
   function setOverride(code: string, computed: string, v: string) {
+    setDraft(null);
     if (!onOverrides) return;
     const next = { ...(overrides ?? {}) };
-    if (v === '' || toUnits(v) === toUnits(computed)) delete next[code];
-    else next[code] = v;
+    const u = parseMoney(v);
+    if (!v.trim() || u === toUnits(computed)) delete next[code];
+    else next[code] = u === null ? v : plainUnits(u);
     onOverrides(next);
   }
 
@@ -88,7 +95,10 @@ export default function DocTax({
     <div className="doc-tax">
       {full && <div className="doc-tax-row"><span className="lbl">{t('doc.subtotal')}</span><span className="amt">{fmtUnits(subtotal)}</span></div>}
       {taxes.map((x) => {
-        const overridden = overrides?.[x.code] !== undefined && taxOf(x.code, x.amount) !== toUnits(x.amount);
+        const own = overrides?.[x.code];
+        const bad = own !== undefined && parseMoney(own) === null;
+        const overridden = own !== undefined;
+        const typing = draft?.code === x.code ? draft.text : null;
         return (
           <div className="doc-tax-row" key={x.code}>
             <span className="lbl">
@@ -99,14 +109,18 @@ export default function DocTax({
             {onOverrides ? (
               <span className="amt">
                 <input
-                  className={`w-100 num ${overridden ? 'overridden' : ''}`}
-                  value={overrides?.[x.code] ?? plainUnits(toUnits(x.amount))}
+                  className={`w-100 num ${bad ? 'invalid' : overridden ? 'overridden' : ''}`}
+                  aria-invalid={bad || undefined}
+                  inputMode="decimal"
+                  value={typing ?? own ?? plainUnits(toUnits(x.amount))}
                   title={t('doc.taxAdjustHint')}
                   aria-label={`${x.code} ${t('doc.taxTotal')}`}
-                  onChange={(e) => setOverride(x.code, x.amount, e.target.value)}
+                  onChange={(e) => setDraft({ code: x.code, text: e.target.value })}
+                  onBlur={() => typing !== null && setOverride(x.code, x.amount, typing)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && typing !== null) setOverride(x.code, x.amount, typing); }}
                 />
                 {overridden && (
-                  <button className="link small" onClick={() => setOverride(x.code, x.amount, '')} title={`${t('doc.taxReset')}: ${fmtUnits(toUnits(x.amount))}`}>↺</button>
+                  <button type="button" className="link small" onClick={() => setOverride(x.code, x.amount, '')} title={`${t('doc.taxReset')}: ${fmtUnits(toUnits(x.amount))}`}>↺</button>
                 )}
               </span>
             ) : (

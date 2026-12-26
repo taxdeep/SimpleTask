@@ -286,6 +286,20 @@ func (s Sequences) Consume(ctx context.Context, tx platform.Tx, docType string, 
 	return u.Number, nil
 }
 
+// Take is Consume for a new document: a number already used is refused.
+func (s Sequences) Take(ctx context.Context, tx platform.Tx, docType string, u Use) (string, error) {
+	no, err := s.Consume(ctx, tx, docType, u)
+	if err != nil {
+		return "", err
+	}
+	if taken, err := s.Taken(ctx, tx, docType, no); err != nil {
+		return "", err
+	} else if taken {
+		return "", &NumberTakenError{Number: no}
+	}
+	return no, nil
+}
+
 // Taken reports whether number is already used by a document of the type.
 func (s Sequences) Taken(ctx context.Context, tx platform.Tx, docType, number string) (bool, error) {
 	t, ok := s.Types[docType]

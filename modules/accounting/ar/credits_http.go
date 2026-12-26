@@ -131,11 +131,10 @@ func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	lines := make([]InvoiceLineInput, 0, len(body.Lines))
-	for _, l := range body.Lines {
-		lines = append(lines, InvoiceLineInput{AccountCode: l.AccountCode, Description: l.Description,
-			Qty: mustMoney(l.Qty), UnitPrice: mustMoney(l.UnitPrice), TaxCodeID: l.TaxCodeID,
-			SourceLineID: l.SourceLineID})
+	lines, err := lineInputs(body.Lines)
+	if err != nil {
+		bizdoc.Fail(w, "ar", Settle, err, "ar.post_failed")
+		return
 	}
 	rate, err := bizdoc.ParseRate(body.ExchangeRate)
 	if err != nil {
@@ -165,7 +164,7 @@ func (s *Server) postCredit(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "ar.post_failed", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, out)
+	writeJSON(w, created(out.Replayed), out)
 }
 
 func (s *Server) voidHandler(void func(context.Context, platform.Tx, string, string) error) http.HandlerFunc {

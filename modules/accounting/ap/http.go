@@ -281,17 +281,10 @@ func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	lines := make([]BillLineInput, 0, len(body.Lines))
-	for _, l := range body.Lines {
-		lines = append(lines, BillLineInput{
-			AccountCode: l.AccountCode,
-			Description: l.Description,
-			Qty:         mustMoney(l.Qty),
-			UnitPrice:   mustMoney(l.UnitPrice),
-			TaxCodeID:   l.TaxCodeID,
-
-			SourceLineID: l.SourceLineID,
-		})
+	lines, err := lineInputs(body.Lines)
+	if err != nil {
+		bizdoc.Fail(w, "ap", Settle, err, "ap.post_failed")
+		return
 	}
 	ovr, err := overrides(body.TaxOverrides)
 	if err != nil {
@@ -333,7 +326,7 @@ func (s *Server) postBill(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "ap.post_failed", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, out)
+	writeJSON(w, created(out.Replayed), out)
 }
 
 type paymentJSON struct {
@@ -355,6 +348,8 @@ type paymentJSON struct {
 		CreditID string `json:"credit_id"`
 		DocID    string `json:"doc_id"`
 		Amount   string `json:"amount"`
+		// What the credit had left when the user looked; optional.
+		Expected string `json:"expected_unallocated"`
 	} `json:"credit_applications"`
 	// Optional (BL-01 §2.9): account_code defaults to the settings' bank account (1000).
 	AccountCode string `json:"account_code"`
@@ -388,7 +383,12 @@ func (s *Server) postPayment(w http.ResponseWriter, req *http.Request) {
 			writeErr(w, http.StatusUnprocessableEntity, "ap.alloc.bad_amount", "invalid credit application amount "+a.Amount)
 			return
 		}
-		apps = append(apps, CreditApplication{CreditID: a.CreditID, DocID: a.DocID, Amount: m})
+		expected, ok := settle.Expected(a.Expected)
+		if !ok {
+			writeErr(w, http.StatusUnprocessableEntity, "ap.alloc.bad_amount", "invalid expected amount "+a.Expected)
+			return
+		}
+		apps = append(apps, CreditApplication{CreditID: a.CreditID, DocID: a.DocID, Amount: m, Expected: expected})
 	}
 	if body.Amount == "" && len(apps) > 0 {
 		body.Amount = "0"
@@ -434,7 +434,34 @@ func (s *Server) postPayment(w http.ResponseWriter, req *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "ap.payment_failed", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, out)
+	writeJSON(w, created(out.Replayed), out)
+}
+
+// lineInputs decodes document lines; a quantity or price that is not a number
+// is refused.
+func lineInputs(in []billLineJSON) ([]BillLineInput, error) {
+	out := make([]BillLineInput, len(in))
+	for i, l := range in {
+		qty, err := bizdoc.LineNumber(i+1, l.Qty)
+		if err != nil {
+			return nil, err
+		}
+		price, err := bizdoc.LineNumber(i+1, l.UnitPrice)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = BillLineInput{AccountCode: l.AccountCode, Description: l.Description, Qty: qty, UnitPrice: price,
+			TaxCodeID: l.TaxCodeID, SourceLineID: l.SourceLineID}
+	}
+	return out, nil
+}
+
+// created is 201, or 200 for a document an earlier request already made.
+func created(replayed bool) int {
+	if replayed {
+		return http.StatusOK
+	}
+	return http.StatusCreated
 }
 
 func mustMoney(s string) platform.Money {

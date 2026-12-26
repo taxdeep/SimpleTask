@@ -4,6 +4,7 @@ import { ArrowLeft, Ban, Copy, Printer } from 'lucide-react';
 import { voidBankTransaction } from '../lib/api';
 import { getCheque, getChequeEntries, printPath, type WrittenCheque } from '../lib/cheques';
 import type { DocEntry } from '../lib/docs';
+import { useLatest } from '../lib/latest';
 import { useLang } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
@@ -23,14 +24,17 @@ export default function ChequeDetailPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const latest = useLatest();
   const load = useCallback(async () => {
+    const live = latest();
     try {
       const [doc, gl] = await Promise.all([getCheque(companyID, docID), getChequeEntries(companyID, docID)]);
+      if (!live()) return;
       setC(doc);
       setEntries(gl);
       setError('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('common.loadFailed'));
+      if (live()) setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, docID]);

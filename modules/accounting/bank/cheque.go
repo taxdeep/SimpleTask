@@ -59,7 +59,8 @@ func (s *Service) WriteCheque(ctx context.Context, tx platform.Tx, in ChequeInpu
 		return ChequeDetail{}, refuse("cheque_number_required", "enter the cheque number")
 	}
 	// Before its cheque number is looked at, which the first request took.
-	if err := sentOnce(ctx, tx, in.IdemKey); err != nil {
+	prev, err := recorded(ctx, tx, "entry", in.IdemKey)
+	if err != nil {
 		return ChequeDetail{}, err
 	}
 	if in.PayeeID != "" {
@@ -96,8 +97,10 @@ func (s *Service) WriteCheque(ctx context.Context, tx platform.Tx, in ChequeInpu
 		}
 		doc.Lines = append(doc.Lines, purchase.Line{Account: l.Account, Amount: l.Amount, TaxCode: strings.TrimSpace(l.TaxCode)})
 	}
-	if err := cheques.Check(ctx, tx, cheques.Doc{Source: cheques.SourceBank}, acc.code, []string{in.Number}); err != nil {
-		return ChequeDetail{}, err
+	if prev == nil {
+		if err := cheques.Check(ctx, tx, cheques.Doc{Source: cheques.SourceBank}, acc.code, []string{in.Number}); err != nil {
+			return ChequeDetail{}, err
+		}
 	}
 	if doc.Rate, err = s.rate(ctx, tx, acc.currency, in.Date, in.Rate); err != nil {
 		return ChequeDetail{}, err
@@ -117,7 +120,7 @@ func (s *Service) WriteCheque(ctx context.Context, tx platform.Tx, in ChequeInpu
 	}
 	lines = append(lines, purchase.PaidFrom(acc.code, p.Gross, doc.Rate, false, acc.currency, lines))
 
-	docNo, err := takeNumber(ctx, tx, "entry", in.Date, in.IdemKey)
+	docNo, err := takeNumber(ctx, tx, "entry", in.Date, prev)
 	if err != nil {
 		return ChequeDetail{}, err
 	}
@@ -134,7 +137,18 @@ func (s *Service) WriteCheque(ctx context.Context, tx platform.Tx, in ChequeInpu
 		Lines:          lines,
 	})
 	if err != nil {
-		return ChequeDetail{}, fmt.Errorf("bank: post cheque: %w", err)
+		return ChequeDetail{}, fmt.Errorf("bank: post cheque: %w", prev.sameAs(err))
+	}
+	if prev != nil {
+		c, err := s.Cheque(ctx, tx, prev.ID)
+		if err != nil {
+			return ChequeDetail{}, err
+		}
+		if c.Number != in.Number || c.Payee != in.Payee || c.PayeeID != strings.ToLower(in.PayeeID) {
+			return ChequeDetail{}, errDuplicate
+		}
+		c.Replayed = true
+		return c, nil
 	}
 	taxCode := ""
 	if len(doc.Lines) == 1 {
@@ -224,7 +238,11 @@ type ChequeDetail struct {
 	CreatedAt     string             `json:"created_at"`
 	CreatedByName string             `json:"created_by_name"`
 	VoidedAt      string             `json:"voided_at"`
+	// Replayed: the request had already written it, and it is returned again.
+	Replayed bool `json:"replayed,omitempty"`
 }
+
+func (c ChequeDetail) again() bool { return c.Replayed }
 
 // ChequeDetailLine is one line as it was entered.
 type ChequeDetailLine struct {

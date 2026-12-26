@@ -23,6 +23,7 @@ import { useLeaveGuard } from '../lib/leaveGuard';
 import { partyOptions, taxOptions } from '../lib/partyLabel';
 import type { Party, PeriodInfo } from '../lib/types';
 import Combobox, { type ComboOption } from '../components/Combobox';
+import { useIdemKey } from '../lib/idempotency';
 import LineGrid, { fmtAmount } from '../components/LineGrid';
 import { DatePicker } from '../ui';
 
@@ -121,7 +122,7 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const gridBox = useRef<HTMLDivElement>(null);
   // One key per form: a retry after a lost response posts nothing twice.
-  const idemKey = useRef(`web:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`);
+  const idemKey = useIdemKey('entry');
   // The corrected entry's own rate stays as posted until its date changes.
   const keepRate = useRef('');
 

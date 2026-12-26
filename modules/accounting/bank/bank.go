@@ -166,7 +166,12 @@ type Transaction struct {
 	FXAmount    platform.Money  `json:"fx_amount"`
 	// Lines are an entry's counter lines (split transactions).
 	Lines []SplitLine `json:"lines,omitempty"`
+	// Replayed: the request had already made it, and it is returned again.
+	Replayed bool `json:"replayed,omitempty"`
 }
+
+// again reports a transaction an earlier request made (see recTx).
+func (t Transaction) again() bool { return t.Replayed }
 
 // TransactionInput is the wire input for a bank transaction.
 type TransactionInput struct {
@@ -503,6 +508,10 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 		}
 	}
 
+	prev, err := recorded(ctx, tx, "entry", in.IdemKey)
+	if err != nil {
+		return Transaction{}, err
+	}
 	acc, err := postingAccount(ctx, tx, in.AccountID)
 	if err != nil {
 		return Transaction{}, err
@@ -530,7 +539,7 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 	lines = append(lines, fxLine(bankCode, absMoney(total), rate, deposit, currency, ""))
 	lines = balanced(lines)
 
-	docNo, err := takeNumber(ctx, tx, "entry", in.Date, in.IdemKey)
+	docNo, err := takeNumber(ctx, tx, "entry", in.Date, prev)
 	if err != nil {
 		return Transaction{}, err
 	}
@@ -543,7 +552,11 @@ func (s *Service) PostTransaction(ctx context.Context, tx platform.Tx, in Transa
 		Lines:          lines,
 	})
 	if err != nil {
-		return Transaction{}, fmt.Errorf("bank: post to gl: %w", err)
+		return Transaction{}, fmt.Errorf("bank: post to gl: %w", prev.sameAs(err))
+	}
+	if prev != nil {
+		prev.Lines = split
+		return *prev, nil
 	}
 
 	// The transaction's own tax code: the one code of an unsplit entry.

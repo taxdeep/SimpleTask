@@ -24,7 +24,7 @@ type Source struct {
 // (/api/c/{companyID}/ar or /ap):
 //
 //	GET    /allocations?payment_id=…  or  ?doc_id=…  (or ?credit_id=… with more)
-//	POST   /{paymentsPath}/{id}/allocations   {"allocations":[{"doc_id","amount"}]}
+//	POST   /{paymentsPath}/{id}/allocations   {"allocations":[{"doc_id","amount"}],"expected_unallocated":"…"}
 //	DELETE /allocations/{allocationID}
 //
 // more adds other allocating documents (credit notes) to the same routes:
@@ -66,6 +66,8 @@ func Mount(r chi.Router, db *platform.DB, gl glapi.Poster, s Spec, paymentsPath 
 					DocID  string `json:"doc_id"`
 					Amount string `json:"amount"`
 				} `json:"allocations"`
+				// What was left to allocate when the user looked; optional.
+				Expected string `json:"expected_unallocated"`
 			}
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"code": "bad_request", "message": err.Error()})
@@ -80,9 +82,14 @@ func Mount(r chi.Router, db *platform.DB, gl glapi.Poster, s Spec, paymentsPath 
 				}
 				items = append(items, Item{DocID: a.DocID, Amount: m})
 			}
+			expected, ok := Expected(body.Expected)
+			if !ok {
+				writeErr(w, src.Spec, fail("bad_amount", "invalid amount %q", body.Expected))
+				return
+			}
 			var out []Allocation
 			err := db.InTx(req.Context(), cid, func(tx platform.Tx) error {
-				if err := Allocate(req.Context(), tx, gl, src.Spec, pid, items); err != nil {
+				if err := AllocateExpecting(req.Context(), tx, gl, src.Spec, pid, items, expected); err != nil {
 					return err
 				}
 				var err error
@@ -122,6 +129,15 @@ func Mount(r chi.Router, db *platform.DB, gl glapi.Poster, s Spec, paymentsPath 
 	})
 }
 
+// Expected decodes an optional expected_unallocated: nil when absent.
+func Expected(s string) (*platform.Money, bool) {
+	if s = strings.TrimSpace(s); s == "" {
+		return nil, true
+	}
+	m, ok := platform.NewMoneyFromString(s)
+	return &m, ok
+}
+
 // ListForDoc returns every allocation to a document from all sources
 // (receipts and credit notes), oldest first.
 func ListForDoc(ctx context.Context, tx platform.Tx, sources []Source, docID string) ([]Allocation, error) {
@@ -144,6 +160,8 @@ func HTTPError(s Spec, err error) (int, string, string) {
 		status := http.StatusUnprocessableEntity
 		if strings.HasSuffix(e.Code, "not_found") {
 			status = http.StatusNotFound
+		} else if e.Code == "alloc.changed" {
+			status = http.StatusConflict
 		}
 		return status, s.Module + "." + e.Code, e.Message
 	}

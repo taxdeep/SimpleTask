@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { createParty, listParties, listTaxCodes, type TaxCode } from '../lib/api';
+import { decimals, isNumber } from '../lib/calc';
 import { COLL, CREATE, pageDocs, postDoc, useDocText, type Doc, type DocRequest, type Mod } from '../lib/docs';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { addMonths, todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
+import { useIdemKey } from '../lib/idempotency';
 import { useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import { NO_AUTOFILL } from '../lib/noAutofill';
@@ -15,7 +17,7 @@ import { addDays } from '../lib/reportPeriods';
 import type { Party, PartyInput } from '../lib/types';
 import Combobox from './Combobox';
 import { DocNumberField } from './DocNumberField';
-import DocTax, { lineAmount, type TaxOverrides } from './DocTax';
+import DocTax, { badTax, lineAmount, type TaxOverrides } from './DocTax';
 import { RateField, useExchangeRate } from './ExchangeRate';
 import LineGrid from './LineGrid';
 import { Combobox as PartyBox, confirm, DatePicker, Select, toast } from '../ui';
@@ -38,7 +40,6 @@ let nextId = 1;
 const DEFAULT_ACCOUNT: Record<Mod, string> = { ar: '4000', ap: '6000' };
 const mkLine = (mod: Mod, tax = ''): DraftLine => ({ id: nextId++, account: DEFAULT_ACCOUNT[mod], description: '', qty: '1', unit_price: '', tax });
 const isBlank = (l: DraftLine) => !l.unit_price.trim() && !l.description.trim();
-const isNumber = (s: string) => /^-?(\d[\d,]*\.?\d*|\.\d+)$/.test(s.trim());
 /** "2.5000" → "2.5": what the server stores, without the padding. */
 const trim0 = (s: string) => (s.includes('.') ? s.replace(/\.?0+$/, '') : s);
 const price = (s: string) => (/\.\d\d0*$/.test(s) ? plainUnits(toUnits(s)) : trim0(s));
@@ -100,8 +101,8 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  // One key per form: a retry after a lost response posts nothing twice.
-  const idemKey = useRef(`web:${mod}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`);
+  // One key per form: a retry after a lost response gets what the first one posted.
+  const idemKey = useIdemKey(mod);
   const release = useLeaveGuard(touched && !busy);
 
   useEffect(() => {
@@ -211,8 +212,11 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
       if (!l.account) return m('err.account').replace('{n}', n);
       if (l.qty.trim() && !isNumber(l.qty)) return m('err.qty').replace('{n}', n);
       if (!isNumber(l.unit_price)) return m('err.price').replace('{n}', n);
+      if (decimals(l.qty) > 4 || decimals(l.unit_price) > 4) return t('ar.err.decimals').replace('{n}', n);
     }
-    return any ? fx.problem : m('err.lines');
+    if (!any) return m('err.lines');
+    const tax = badTax(overrides);
+    return tax ? t('doc.err.tax').replace('{code}', tax) : fx.problem;
   }
 
   /** A bill's number is ours, so entering one vendor invoice twice is caught by the vendor's number. */

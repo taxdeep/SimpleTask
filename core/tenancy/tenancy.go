@@ -173,6 +173,8 @@ type Store interface {
 	AddMember(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, userID platform.UserID, role string) error
 	// SetMemberRole changes an existing member's role.
 	SetMemberRole(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, userID platform.UserID, role string) error
+	// LockOwners returns the ids of the company's owners, locking their rows.
+	LockOwners(ctx context.Context, tx platform.Tx, companyID platform.CompanyID) ([]string, error)
 	// RemoveMember revokes a user's membership.
 	RemoveMember(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, userID platform.UserID) error
 	// Members lists a company's members with their roles.
@@ -191,6 +193,9 @@ type Store interface {
 
 // ErrForbidden is returned when a user is not authorized for a company.
 var ErrForbidden = errors.New("tenancy: forbidden")
+
+// ErrLastOwner is returned for a change that would leave a company without an owner.
+var ErrLastOwner = errors.New("tenancy: a company needs at least one owner")
 
 // ErrMemberNotFound is returned when a user is not a member of the company.
 var ErrMemberNotFound = errors.New("tenancy: member not found")
@@ -293,6 +298,10 @@ func (s *Service) AddMember(ctx context.Context, tx platform.Tx, companyID platf
 	if !IsValidRole(role) {
 		return ErrInvalidRole
 	}
+	// Adding someone who is a member already changes their role.
+	if err := s.keepOwner(ctx, tx, companyID, userID, role); err != nil {
+		return err
+	}
 	return s.store.AddMember(ctx, tx, companyID, userID, role)
 }
 
@@ -301,12 +310,35 @@ func (s *Service) SetMemberRole(ctx context.Context, tx platform.Tx, companyID p
 	if !IsValidRole(role) {
 		return ErrInvalidRole
 	}
+	if err := s.keepOwner(ctx, tx, companyID, userID, role); err != nil {
+		return err
+	}
 	return s.store.SetMemberRole(ctx, tx, companyID, userID, role)
 }
 
 // RemoveMember revokes a user's membership.
 func (s *Service) RemoveMember(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, userID platform.UserID) error {
+	if err := s.keepOwner(ctx, tx, companyID, userID, ""); err != nil {
+		return err
+	}
 	return s.store.RemoveMember(ctx, tx, companyID, userID)
+}
+
+// keepOwner refuses to give the company's only owner another role ("" takes
+// them out): nobody could then manage the company. The owners stay locked
+// until the transaction ends, so two owners cannot take each other out.
+func (s *Service) keepOwner(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, userID platform.UserID, role string) error {
+	if role == RoleOwner {
+		return nil
+	}
+	owners, err := s.store.LockOwners(ctx, tx, companyID)
+	if err != nil {
+		return err
+	}
+	if len(owners) == 1 && strings.EqualFold(owners[0], string(userID)) {
+		return ErrLastOwner
+	}
+	return nil
 }
 
 // Members lists a company's members with their roles.

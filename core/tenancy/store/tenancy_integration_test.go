@@ -12,8 +12,10 @@ package tenancy_store_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/pressly/goose/v3"
 
@@ -247,5 +249,52 @@ func TestRemoveMemberRevokesAccess(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("verify: %v", err)
+	}
+}
+// TestCompanyKeepsAnOwner: the only owner cannot be given another role or
+// taken out, also by adding them again; with two, not both at once.
+func TestCompanyKeepsAnOwner(t *testing.T) {
+	pdb, svc := setup(t)
+	ctx := context.Background()
+	do := func(fn func(tx platform.Tx) error) error { return pdb.InTx(ctx, "", fn) }
+	role := func(u platform.UserID, r string) func(tx platform.Tx) error {
+		return func(tx platform.Tx) error { return svc.SetMemberRole(ctx, tx, companyA, u, r) }
+	}
+	if err := do(func(tx platform.Tx) error { return svc.AddMember(ctx, tx, companyA, userA, tenancy.RoleOwner) }); err != nil {
+		t.Fatal(err)
+	}
+	for name, fn := range map[string]func(tx platform.Tx) error{
+		"role":   role(userA, tenancy.RoleViewer),
+		"add":    func(tx platform.Tx) error { return svc.AddMember(ctx, tx, companyA, userA, tenancy.RoleViewer) },
+		"remove": func(tx platform.Tx) error { return svc.RemoveMember(ctx, tx, companyA, userA) },
+	} {
+		if err := do(fn); !errors.Is(err, tenancy.ErrLastOwner) {
+			t.Errorf("%s: %v, want ErrLastOwner", name, err)
+		}
+	}
+	if err := do(func(tx platform.Tx) error { return svc.AddMember(ctx, tx, companyA, userB, tenancy.RoleOwner) }); err != nil {
+		t.Fatal(err)
+	}
+	// Each takes the other out at the same time: A holds its transaction
+	// open while B starts.
+	started, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- do(func(tx platform.Tx) error {
+			err := svc.RemoveMember(ctx, tx, companyA, userB)
+			close(started)
+			<-release
+			return err
+		})
+	}()
+	<-started
+	second := make(chan error, 1)
+	go func() { second <- do(func(tx platform.Tx) error { return svc.RemoveMember(ctx, tx, companyA, userA) }) }()
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	if err := <-second; !errors.Is(err, tenancy.ErrLastOwner) {
+		t.Errorf("second: %v, want ErrLastOwner", err)
 	}
 }

@@ -14,6 +14,7 @@ import {
 } from '../lib/api';
 import { postableAccounts } from '../lib/accounts';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { useLatest } from '../lib/latest';
 import { useLang } from '../lib/i18n';
 import { entryNo } from '../lib/journal';
 import ChequeTag from '../components/ChequeTag';
@@ -109,7 +110,8 @@ export default function ReconcilePage() {
   const [ok, setOk] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const account = accounts.find((a) => a.id === accountID);
+  // What is shown belongs to the report's own account.
+  const account = accounts.find((a) => a.id === (report?.account_id ?? accountID));
   // A credit card is reconciled like a bank account; amounts stay
   // ledger-signed on the wire, and the page shows what is owed (sg flips).
   const card = account?.kind === 'credit_card';
@@ -164,12 +166,19 @@ export default function ReconcilePage() {
   }, [accountID, companyID]);
 
   // Load the account's reconciliation history; open a draft if present.
+  const latest = useLatest();
   async function reload(openID?: string) {
+    // An answer that comes after another account was picked is dropped.
+    const live = latest();
+    const acc = accounts.find((a) => a.id === accountID);
+    const sg = (u: bigint) => (acc?.kind === 'credit_card' ? -u : u);
     const list = await listReconciliations(companyID, accountID);
+    if (!live()) return;
     setHistory(list);
     const id = openID ?? list.find((r) => r.status === 'draft')?.id;
     if (id) {
       const rep = await getReconciliation(companyID, id);
+      if (!live()) return;
       setReport(rep);
       setStmtDate(rep.statement_date);
       setStmtBal(plainUnits(sg(toUnits(rep.statement_balance))));
@@ -180,12 +189,12 @@ export default function ReconcilePage() {
     } else {
       setReport(null);
       // A new reconciliation starts where the last one ended.
-      setStmtDate(defaultStatementDate(list, account));
+      setStmtDate(defaultStatementDate(list, acc));
     }
   }
 
   useEffect(() => {
-    setReport(null); setError(''); setOk('');
+    setReport(null); setHistory([]); setError(''); setOk('');
     setStmtDate(lastMonthEnd(todayStr())); setStmtBal('');
     setServiceCharge(''); setServiceAccount('');
     setInterest(''); setInterestAccount('');
@@ -297,7 +306,7 @@ export default function ReconcilePage() {
             <div className="form-row">
               <label className="grow">
                 {t('recon.selectAccount')}
-                <select value={accountID} onChange={(e) => setAccountID(e.target.value)}>
+                <select value={accountID} disabled={busy} onChange={(e) => setAccountID(e.target.value)}>
                   <optgroup label={t('bank.account')}>
                     {accounts.filter((a) => a.kind !== 'credit_card').map((a) => <option key={a.id} value={a.id}>{a.account_number ? `${a.account_number} · ${a.name}` : a.name}</option>)}
                   </optgroup>

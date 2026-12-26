@@ -8,6 +8,7 @@ import { nextCheque, useChequeBooks } from '../lib/cheques';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
+import { useIdemKey } from '../lib/idempotency';
 import { useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import { NO_AUTOFILL } from '../lib/noAutofill';
@@ -68,7 +69,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const idemKey = useRef(`web:${mod}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`);
+  const idemKey = useIdemKey(mod);
   const release = useLeaveGuard(touched && !busy);
 
   useEffect(() => {

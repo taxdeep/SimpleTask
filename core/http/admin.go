@@ -3,7 +3,9 @@ package http
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -170,7 +172,8 @@ func (s *Server) adminCreateUser(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *Server) adminSetUserActive(w http.ResponseWriter, req *http.Request) {
-	if _, ok := s.requireSysadmin(w, req); !ok {
+	uid, ok := s.requireSysadmin(w, req)
+	if !ok {
 		return
 	}
 	target := platform.UserID(chi.URLParam(req, "userID"))
@@ -179,6 +182,10 @@ func (s *Server) adminSetUserActive(w http.ResponseWriter, req *http.Request) {
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if !body.Active && strings.EqualFold(string(target), string(uid)) {
+		writeErr(w, http.StatusConflict, "user.self_disable", "不能停用自己的账号")
 		return
 	}
 	err := s.db.InTx(req.Context(), "", func(tx platform.Tx) error {
@@ -338,7 +345,10 @@ func (s *Server) addMember(w http.ResponseWriter, req *http.Request) {
 
 	if err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		return s.tenancy.AddMember(req.Context(), tx, companyID, target, body.Role)
-	}); err != nil {
+	}); errors.Is(err, tenancy.ErrLastOwner) {
+		writeErr(w, http.StatusConflict, "member.last_owner", "公司至少要有一个 owner")
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "member.add_failed", err.Error())
 		return
 	}
@@ -370,6 +380,8 @@ func (s *Server) setMemberRole(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	case tenancy.ErrMemberNotFound:
 		writeErr(w, http.StatusNotFound, "member.not_found", "该用户不是本公司成员")
+	case tenancy.ErrLastOwner:
+		writeErr(w, http.StatusConflict, "member.last_owner", "公司至少要有一个 owner")
 	default:
 		writeErr(w, http.StatusUnprocessableEntity, "member.update_failed", err.Error())
 	}
@@ -377,49 +389,18 @@ func (s *Server) setMemberRole(w http.ResponseWriter, req *http.Request) {
 
 func (s *Server) removeMember(w http.ResponseWriter, req *http.Request) {
 	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
-	uid, ok := s.requireCompanyAdmin(w, req, companyID)
-	if !ok {
+	if _, ok := s.requireCompanyAdmin(w, req, companyID); !ok {
 		return
 	}
 	target := platform.UserID(chi.URLParam(req, "userID"))
-
-	// Never let the last owner be removed: that would leave the company
-	// unmanageable.
-	var isLastOwner bool
-	if err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
-		members, err := s.tenancy.Members(req.Context(), tx, companyID)
-		if err != nil {
-			return err
-		}
-		owners := 0
-		for _, m := range members {
-			if m.Role == tenancy.RoleOwner {
-				owners++
-			}
-		}
-		if owners <= 1 {
-			for _, m := range members {
-				if m.UserID == string(target) && m.Role == tenancy.RoleOwner {
-					isLastOwner = true
-				}
-			}
-		}
-		return nil
-	}); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
-		return
-	}
-	if isLastOwner {
-		writeErr(w, http.StatusConflict, "member.last_owner", "不能移除公司唯一的 owner")
-		return
-	}
-
 	if err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
 		return s.tenancy.RemoveMember(req.Context(), tx, companyID, target)
-	}); err != nil {
+	}); errors.Is(err, tenancy.ErrLastOwner) {
+		writeErr(w, http.StatusConflict, "member.last_owner", "不能移除公司唯一的 owner")
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, "member.remove_failed", err.Error())
 		return
 	}
-	_ = uid
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

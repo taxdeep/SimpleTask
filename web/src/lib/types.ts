@@ -390,6 +390,8 @@ export interface BankTransaction {
   to_amount?: string;
   fx_amount?: string;
   lines?: BankSplitLine[];
+  /** The request had been recorded before; this is what it made then. */
+  replayed?: boolean;
 }
 
 /** One counter line of a split bank transaction: amount signed (+ in, - out), tax included. */

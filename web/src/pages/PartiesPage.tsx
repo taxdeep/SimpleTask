@@ -7,6 +7,7 @@ import {
   listTaxCodes,
   updateParty,
 } from '../lib/api';
+import { useLatest } from '../lib/latest';
 import { useLang } from '../lib/i18n';
 import { useCreateIntent } from '../lib/createIntent';
 import { rank } from '../lib/search';
@@ -51,12 +52,14 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cur.loaded, cur.base]);
 
+  const latest = useLatest();
   async function refresh() {
+    const live = latest();
     try {
       const list = await listParties(companyID, kind);
-      setParties(list ?? []);
+      if (live()) setParties(list ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('common.loadFailed'));
+      if (live()) setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
   }
 

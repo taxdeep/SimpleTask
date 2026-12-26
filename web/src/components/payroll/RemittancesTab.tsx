@@ -21,6 +21,7 @@ export default function RemittancesTab({ companyID, say, onSettings }: { company
   const [paidOn, setPaidOn] = useState(todayStr());
   const [amount, setAmount] = useState('');
   const [reference, setReference] = useState('');
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -48,13 +49,18 @@ export default function RemittancesTab({ companyID, say, onSettings }: { company
     setReference('');
   }
   async function act(fn: () => Promise<Remittances>) {
+    if (busy) return;
+    setBusy(true);
     try {
       setD(await fn());
       setOpen('');
       say.ok(t('payroll.saved') + ' ✓');
     } catch (e) {
       say.error(e);
+      // It may have been saved all the same: show what is there.
+      getRemittances(companyID, year).then(setD).catch(() => {});
     }
+    setBusy(false);
   }
   const save = (e: FormEvent) => { e.preventDefault(); act(() => addRemittance(companyID, { period_end: open, paid_on: paidOn, amount, reference })); };
 
@@ -94,7 +100,7 @@ export default function RemittancesTab({ companyID, say, onSettings }: { company
                       <tr key={x.id} className="pr-sub">
                         <td colSpan={8}>{t('remit.paidOn')} {x.paid_on}{x.reference && ` · ${x.reference}`}</td>
                         <td className="num">{fmt(x.amount)}</td><td />
-                        <td><button className="ghost" type="button" title={t('remit.remove')} aria-label={t('remit.remove')} onClick={() => act(() => deleteRemittance(companyID, x.id))}><X size={14} /></button></td>
+                        <td><button className="ghost" type="button" disabled={busy} title={t('remit.remove')} aria-label={t('remit.remove')} onClick={() => act(() => deleteRemittance(companyID, x.id))}><X size={14} /></button></td>
                       </tr>
                     ))}
                     {open === p.end && (
@@ -103,7 +109,7 @@ export default function RemittancesTab({ companyID, say, onSettings }: { company
                           <label>{t('remit.paidOn')}<input type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} required /></label>
                           <label>{t('payroll.amount')}<input className="w-120 num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required autoFocus /></label>
                           <label className="grow">{t('remit.reference')}<input value={reference} maxLength={100} onChange={(e) => setReference(e.target.value)} /></label>
-                          <button className="primary" type="submit">{t('common.save')}</button>
+                          <button className="primary" type="submit" disabled={busy}>{t('common.save')}</button>
                           <button className="ghost" type="button" onClick={() => setOpen('')}>{t('common.cancel')}</button>
                         </form>
                       </td></tr>

@@ -20,6 +20,7 @@ import {
 import { balanceSheetAsOf, listAPBills, listARInvoices, profitLoss } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
+import { amountOf } from '../lib/statement';
 import { todayStr } from '../lib/fiscalYear';
 import { presetRange } from '../lib/reportPeriods';
 import {
@@ -35,7 +36,7 @@ import {
   type ReportDef,
   type ReportSection,
 } from '../lib/reportCatalog';
-import type { Company, StatementNode } from '../lib/types';
+import type { Company } from '../lib/types';
 
 const SECTION_ICON: Record<ReportSection, LucideIcon> = {
   overview: BarChart3,
@@ -48,20 +49,6 @@ const SECTION_ICON: Record<ReportSection, LucideIcon> = {
 };
 
 const COLLAPSED_KEY = 'citus.reports.collapsed';
-
-/** First amount of the node with this key (a section's total, a line's amount); 0 when absent. */
-function amountOf(rows: StatementNode[] | undefined, key: string): bigint {
-  const find = (nodes: StatementNode[] | undefined): StatementNode | undefined => {
-    for (const n of nodes ?? []) {
-      if (n.key === key) return n;
-      const inner = find(n.children);
-      if (inner) return inner;
-    }
-    return undefined;
-  };
-  const n = find(rows);
-  return n ? toUnits((n.total ?? n.amounts ?? [])[0]) : 0n;
-}
 
 interface Kpis {
   cash?: bigint;

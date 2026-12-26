@@ -142,6 +142,8 @@ type Invoice struct {
 	Total     platform.Money
 	Status    string
 	GLEntryID string
+	// Replayed: the request had already made it, and it is returned again.
+	Replayed bool `json:",omitempty"`
 }
 
 // PaymentInput is the wire input for an AR receipt.
@@ -185,4 +187,6 @@ type Payment struct {
 	CreditApplied platform.Money
 	Status        string
 	GLEntryID     string
+	// Replayed: the request had already made it, and it is returned again.
+	Replayed bool `json:",omitempty"`
 }

@@ -15,6 +15,7 @@ import { useUrlTab } from '../lib/urlTab';
 import AISettings from '../components/admin/AISettings';
 import Backups from '../components/admin/Backups';
 import ServerStatus from '../components/admin/ServerStatus';
+import { confirm } from '../ui';
 
 const TABS = ['server', 'backups', 'accounts', 'ai'] as const;
 
@@ -87,6 +88,9 @@ export default function AdminPage(_props: { userId?: string }) {
   }
 
   async function toggleActive(u: AdminUser) {
+    if (u.Active && !(await confirm({
+      title: `${t('admin.disable')} · ${u.Email}`, body: t('admin.disableConfirm').replace('{email}', u.Email), confirmLabel: t('admin.disable'), danger: true,
+    }))) return;
     setError('');
     try {
       await setUserActive(u.ID, !u.Active);

@@ -1,9 +1,11 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { listBankAccounts, listBankTransfers, postBankTransfer, voidBankTransaction } from '../lib/api';
+import { parseMoney } from '../lib/calc';
 import { todayStr } from '../lib/fiscalYear';
+import { useIdemKey } from '../lib/idempotency';
 import { useLang } from '../lib/i18n';
-import { fmtUnits, toUnits } from '../lib/money';
+import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { BankAccount, BankTransaction } from '../lib/types';
 import { confirm } from '../ui';
 
@@ -33,6 +35,7 @@ export default function BankTransferPage() {
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
+  const idemKey = useIdemKey('bank-transfer');
 
   async function load() {
     try {
@@ -77,27 +80,35 @@ export default function BankTransferPage() {
   const cross = !!fromAcc && !!toAcc && fromAcc.currency !== toAcc.currency;
   // The rate the bank applied, for a cross-currency transfer.
   const implied = useMemo(() => {
-    const a = toUnits(amount), b = toUnits(toAmount);
+    const a = parseMoney(amount) ?? 0n, b = parseMoney(toAmount) ?? 0n;
     if (!cross || a <= 0n || b <= 0n) return '';
     return (Number(a) / Number(b)).toFixed(6);
   }, [cross, amount, toAmount]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setError(''); setOk('');
+    const out = parseMoney(amount), into = cross ? parseMoney(toAmount) : null;
+    if (out === null || out <= 0n || (cross && (into === null || into <= 0n))) {
+      setError(t('bank.err.notAmount').replace('{f}', out === null || out <= 0n ? t(cross ? 'transfer.amountOut' : 'bank.amount') : t('transfer.amountIn')));
+      return;
+    }
     setBusy(true);
     try {
       const res = await postBankTransfer(companyID, {
-        from_account_id: from, to_account_id: to, date, amount,
-        to_amount: cross ? toAmount : undefined,
+        from_account_id: from, to_account_id: to, date, amount: plainUnits(out),
+        to_amount: into === null ? undefined : plainUnits(into),
         description: desc || t('transfer.defaultDesc').replace('{from}', fromAcc?.name ?? '').replace('{to}', toAcc?.name ?? ''), reference: ref || undefined,
-        idempotency_key: `bank:transfer:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+        idempotency_key: idemKey.current,
       });
+      idemKey.renew();
       const fx = toUnits(res.fx_amount);
-      setOk(`${t('transfer.done')} ${res.doc_no}` + (fx !== 0n ? ` · ${fx > 0n ? t('transfer.fxGain') : t('transfer.fxLoss')} ${fmtUnits(fx < 0n ? -fx : fx)}` : ''));
+      setOk(`${t('transfer.done')} ${res.doc_no}` + (res.replayed ? ` · ${t('bank.replayed').replace('{n}', '1')}` : '') + (fx !== 0n ? ` · ${fx > 0n ? t('transfer.fxGain') : t('transfer.fxLoss')} ${fmtUnits(fx < 0n ? -fx : fx)}` : ''));
       setAmount(''); setToAmount(''); setDesc(''); setRef('');
       await load();
     } catch (err) {
+      await load(); // it may be in the list
       setError(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setBusy(false);

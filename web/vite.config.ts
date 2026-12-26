@@ -1,10 +1,15 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// The Go backend listens on 8081 by default (override with LISTEN_ADDR). In dev
-// Vite serves the SPA on 5173 and proxies /api to the backend so cookies are
-// same-origin. In production the Go server serves the built SPA directly.
-const apiPort = process.env.VITE_API_PORT || '8081'
+// In dev Vite serves the SPA on 5173 and proxies /api to a backend on this
+// computer, so cookies are same-origin: port 8081 (the backend's LISTEN_ADDR),
+// or VITE_API_PORT. Everything done in the dev page is written to that
+// backend's database, so another server is used only when VITE_API_TARGET
+// names it. In production the Go server serves the built SPA directly.
+const target = process.env.VITE_API_TARGET || `http://127.0.0.1:${process.env.VITE_API_PORT || '8081'}`
+if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(target)) {
+  console.warn(`\n  WARNING: /api goes to ${target}. What you do in the dev page changes the data there.\n`)
+}
 
 export default defineConfig({
   plugins: [react()],
@@ -12,7 +17,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: `http://192.168.2.97:8081`,
+        target,
         changeOrigin: true,
       },
     },

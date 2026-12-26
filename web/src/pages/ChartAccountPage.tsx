@@ -10,6 +10,7 @@ import {
   updateChartAccount,
 } from '../lib/api';
 import { fmtUnits, toUnits } from '../lib/money';
+import { useLatest } from '../lib/latest';
 import { useLang, type TKey } from '../lib/i18n';
 import { rank } from '../lib/search';
 import { useCompanyCurrencies } from '../lib/currencies';
@@ -73,13 +74,16 @@ export default function ChartAccountPage() {
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const latest = useLatest();
   async function refresh() {
+    const live = latest();
     try {
       const [list, rl] = await Promise.all([listChartAccounts(companyID), listAccountRoles(companyID)]);
+      if (!live()) return;
       setAccounts(list ?? []);
       setRoles(rl ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('common.loadFailed'));
+      if (live()) setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
   }
 
@@ -143,6 +147,10 @@ export default function ChartAccountPage() {
 
   async function handleRole(r: AccountRole, code: string) {
     if (!code || code === r.code) return;
+    if (!(await confirm({
+      title: roleLabel(r.role), confirmLabel: t('common.save'),
+      body: t('chart.roleConfirm').replace('{role}', roleLabel(r.role)).replace('{from}', r.code).replace('{to}', code),
+    }))) return;
     setError('');
     setOk('');
     try {

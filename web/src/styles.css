@@ -382,6 +382,8 @@ td.nowrap { white-space: nowrap; }
 .dash-list li b { margin-left: auto; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex: 0 0 10px; }
 .dash-list.bank li { justify-content: space-between; }
+.dash-error { margin-bottom: 14px; }
+.doc-tax input.invalid { border-color: #d1242f; background: #fff1f0; }
 .dash-card-link { display: block; margin-top: 14px; color: var(--accent); text-decoration: none; font-size: 13px; }
 
 .list-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
@@ -443,6 +445,7 @@ td.nowrap { white-space: nowrap; }
 }
 .bank-row.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .bank-row b { font-variant-numeric: tabular-nums; }
+.bank-draft { margin-left: 6px; font-size: 10px; color: #b45309; vertical-align: middle; }
 .bank-tx-form { margin-bottom: 12px; }
 .bank-tx-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .bank-tx-form input {

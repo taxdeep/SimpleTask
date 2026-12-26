@@ -66,7 +66,7 @@ func TestWriteCheque(t *testing.T) {
 	for q, want := range map[string]int{"155.00": 1, "$155": 1, "55": 0} {
 		same(t, "register search "+q, len(e.ok("GET", "/cheques?account="+code+"&q="+url.QueryEscape(q), nil)["items"].([]any)), want)
 	}
-	e.refused("bank.duplicate", "POST", path, first)
+	same(t, "sent again", e.ok("POST", path, first)["id"], id)
 	e.refused("cheque.number_taken", "POST", path, cheque("100", nil, line("6000", "10", "")))
 
 	// Tax included, with the vendor's own tax amount: the total stays.

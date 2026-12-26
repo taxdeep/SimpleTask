@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   bankRegister,
@@ -7,7 +7,6 @@ import {
   postBankDeposit,
   deactivateBankAccount,
   listBankAccounts,
-  postBankTransaction,
   reactivateBankAccount,
   updateBankAccount,
   voidBankTransaction,
@@ -16,12 +15,12 @@ import {
 import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
 import type { BankAccount, RegisterLine, UndepositedItem } from '../lib/types';
-import { RateField, useExchangeRate } from '../components/ExchangeRate';
-import LineGrid, { parseAmount } from '../components/LineGrid';
-import Combobox from '../components/Combobox';
+import BankEntry from '../components/BankEntry';
 import { entryNo, MODULE_LABEL, sourceNo } from '../lib/journal';
 import { useCompanyCurrencies } from '../lib/currencies';
-import { taxOptions } from '../lib/partyLabel';
+import { parseMoney } from '../lib/calc';
+import { useIdemKey } from '../lib/idempotency';
+import { useLatest } from '../lib/latest';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { TaxCode } from '../lib/api';
@@ -29,41 +28,7 @@ import { confirm } from '../ui';
 import { useCreateIntent } from '../lib/createIntent';
 import { lastBankKey } from '../components/CreateMenu';
 import ChequeTag from '../components/ChequeTag';
-import { nextCheque, useChequeBooks } from '../lib/cheques';
-import { chequeNumbers } from '../lib/payroll';
-
-/** One editable bank transaction line (Excel-style batch entry). */
-interface DraftTx {
-  id: number;
-  date: string;
-  desc: string;
-  dir: 'in' | 'out';
-  amount: string;
-  counter: string;
-  /** Tax code; the amount then includes the tax. */
-  tax: string;
-  /** Cheque number of a withdrawal. */
-  cheque: string;
-  /** Exchange rate of a foreign account's line; empty: the published one of the date. */
-  rate: string;
-}
-let nextTxId = 1;
-function mkTx(date: string): DraftTx {
-  return { id: nextTxId++, date, desc: '', dir: 'in', amount: '', counter: '', tax: '', cheque: '', rate: '' };
-}
-
-/** One counter line of a split transaction. */
-interface SplitDraft {
-  id: number;
-  account: string;
-  memo: string;
-  dir: 'in' | 'out';
-  amount: string;
-  tax: string;
-}
-function mkSplit(): SplitDraft {
-  return { id: nextTxId++, account: '', memo: '', dir: 'out', amount: '', tax: '' };
-}
+import { useChequeBooks } from '../lib/cheques';
 
 const money = (s: string) => fmtUnits(toUnits(s));
 
@@ -91,7 +56,6 @@ export default function BankPage() {
   // Chart of accounts, for the counter-account picker.
   const chart = useChartAccounts(companyID);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
-  const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
 
   // new account form (collapsed until asked for)
   const [showNew, setShowNew] = useState(false);
@@ -104,6 +68,7 @@ export default function BankPage() {
   const [accKind, setAccKind] = useState<'bank' | 'credit_card'>('bank');
   const [accLimit, setAccLimit] = useState('');
   const [accDay, setAccDay] = useState('');
+  const [newError, setNewError] = useState('');
 
   // edit selected account
   const [editing, setEditing] = useState(false);
@@ -112,17 +77,14 @@ export default function BankPage() {
   const [editLimit, setEditLimit] = useState('');
   const [editDay, setEditDay] = useState('');
 
-  // new transaction batch grid
-  const [txDate] = useState(() => todayStr());
-  const [txLines, setTxLines] = useState<DraftTx[]>(() => [mkTx(todayStr())]);
-
-  // split transaction: one bank line, several counter lines
-  const [spDate, setSpDate] = useState(() => todayStr());
-  const [spDesc, setSpDesc] = useState('');
-  const [spRef, setSpRef] = useState('');
-  const [spCheque, setSpCheque] = useState('');
   const { books, reload: reloadBooks } = useChequeBooks(companyID);
-  const [spLines, setSpLines] = useState<SplitDraft[]>(() => [mkSplit(), mkSplit()]);
+  // Entering transactions: every account opened for it keeps its own draft.
+  const [entering, setEntering] = useState<string[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, boolean>>({});
+  const onDraft = useCallback((id: string, has: boolean) => setDrafts((d) => ({ ...d, [id]: has })), []);
+  useEffect(() => {
+    if (tab === 'add' && selectedId) setEntering((l) => (l.includes(selectedId) ? l : [...l, selectedId]));
+  }, [tab, selectedId]);
 
   // bank deposit of undeposited receipts
   const [undeposited, setUndeposited] = useState<UndepositedItem[]>([]);
@@ -130,6 +92,7 @@ export default function BankPage() {
   const [depDate, setDepDate] = useState(() => todayStr());
   const [depDesc, setDepDesc] = useState('');
   const [depRef, setDepRef] = useState('');
+  const depKey = useIdemKey('bank-deposit');
 
   const [error, setError] = useState('');
   // A failed load shows in the page's error area instead of an empty list (A-22).
@@ -152,15 +115,23 @@ export default function BankPage() {
     }
   }
 
-  async function loadRegister(accountId: string) {
+  // The register always belongs to the account on screen: an answer that
+  // comes after another account was picked is dropped.
+  const latest = useLatest();
+  const onScreen = useRef(selectedId);
+  onScreen.current = selectedId;
+  async function loadRegister() {
+    const live = latest();
     setRegLoading(true);
     try {
-      setRegister(await bankRegister(companyID, accountId));
+      const lines = await bankRegister(companyID, onScreen.current);
+      if (live()) setRegister(lines);
     } catch (e) {
+      if (!live()) return;
       setRegister([]);
       fail(e, t('common.loadFailed'));
     } finally {
-      setRegLoading(false);
+      if (live()) setRegLoading(false);
     }
   }
 
@@ -208,17 +179,13 @@ export default function BankPage() {
 
   useEffect(() => {
     setEditing(false);
-    if (selectedId) loadRegister(selectedId);
+    setRegister([]);
+    if (selectedId) loadRegister();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
 
   const selected = accounts.find((a) => a.id === selectedId);
   const card = isCard(selected);
-  const chequeNext = nextCheque(books, selected?.gl_code ?? '');
-  const foreign = !!selected && !!cur.base && selected.currency !== cur.base;
-  /** Where the grid shows the exchange rate, after the cheque number. */
-  const rateCol = !foreign ? -1 : card ? 6 : 7;
-  const spFx = useExchangeRate(companyID, selected?.currency ?? '', cur.base, spDate);
   const activeBanks = accounts.filter((a) => a.is_active && !isCard(a));
   const activeCards = accounts.filter((a) => a.is_active && isCard(a));
   const inactive = accounts.filter((a) => !a.is_active);
@@ -229,16 +196,23 @@ export default function BankPage() {
   async function handleCreateAccount(e: FormEvent) {
     e.preventDefault();
     setError(''); setOk('');
+    const owed = accKind === 'credit_card';
+    const start = opening.trim() ? parseMoney(opening) : 0n;
+    const limit = owed && accLimit.trim() ? parseMoney(accLimit) : 0n;
+    if (start === null || limit === null) {
+      setNewError(t('bank.err.notAmount').replace('{f}', start !== null ? t('card.limit') : t(owed ? 'card.openingOwed' : 'bank.opening')));
+      return;
+    }
+    setNewError('');
     setBusy(true);
     try {
-      const owed = accKind === 'credit_card';
       const acc = await createBankAccount(companyID, {
         name: accName, account_number: accNo, currency: accCur || cur.base,
         // Ledger-signed: what a card owes is a credit.
-        opening_balance: owed ? (-parseAmount(opening || '0')).toFixed(2) : opening,
+        opening_balance: plainUnits(owed ? -start : start),
         opening_date: openingDate || undefined,
         kind: accKind,
-        credit_limit: owed ? accLimit || undefined : undefined,
+        credit_limit: limit ? plainUnits(limit) : undefined,
         statement_day: owed && accDay ? Number(accDay) : undefined,
       });
       setAccName(''); setAccNo(''); setOpening('0.00'); setOpeningDate(''); setAccLimit(''); setAccDay('');
@@ -247,7 +221,7 @@ export default function BankPage() {
       await refresh();
       if (acc.id) setSelectedId(acc.id);
     } catch (err) {
-      fail(err, t('common.actionFailed'));
+      setNewError(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
     }
@@ -307,7 +281,7 @@ export default function BankPage() {
     try {
       await voidBankTransaction(companyID, l.tx_id);
       setOk(t('bank.voided'));
-      await Promise.all([refresh(), loadRegister(selectedId)]);
+      await Promise.all([refresh(), loadRegister()]);
     } catch (err) {
       fail(err, t('common.actionFailed'));
     } finally {
@@ -315,177 +289,26 @@ export default function BankPage() {
     }
   }
 
-  function updateTx(id: number, patch: Partial<DraftTx>) {
-    setTxLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  /** Everything entered for an account was posted: show it in the register, unless another account is open by now. */
+  function entryPosted(accountID: string, message: string) {
+    setOk(message);
+    reloadBooks();
+    refresh();
+    if (accountID !== onScreen.current) return;
+    setTab('register');
+    loadRegister();
   }
-
-  function addTx() {
-    setTxLines((ls) => [...ls, mkTx(txDate)]);
+  function entryFailed(accountID: string) {
+    reloadBooks();
+    refresh();
+    if (accountID === onScreen.current) loadRegister();
   }
-
-  /**
-   * Paste a clipboard grid (TSV) anchored at `startRow`. Column order matches
-   * the visual grid: date, description, deposit, withdraw, counter, tax, cheque no. A
-   * value in the deposit column sets dir='in'; in the withdraw column
-   * dir='out'. The grid is grown so every pasted row lands on its own line.
-   */
-  function pasteGrid(startRow: number, data: string[][]) {
-    setTxLines((ls) => {
-      const need = startRow + data.length;
-      const next = ls.slice();
-      while (next.length < need) next.push(mkTx(txDate));
-      data.forEach((rowVals, i) => {
-        const target = next[startRow + i];
-        if (!target) return;
-        if (rowVals[0] !== undefined && rowVals[0].trim()) target.date = rowVals[0].trim();
-        if (rowVals[1] !== undefined) target.desc = rowVals[1].trim();
-        if (rowVals[2] !== undefined && rowVals[2].trim()) {
-          target.dir = 'in';
-          target.amount = rowVals[2].trim();
-        } else if (rowVals[3] !== undefined && rowVals[3].trim()) {
-          target.dir = 'out';
-          target.amount = rowVals[3].trim();
-        }
-        if (rowVals[4] !== undefined) target.counter = rowVals[4].trim();
-        if (rowVals[5] !== undefined) target.tax = rowVals[5].trim();
-        const rest = rowVals.slice(6);
-        if (!card && rest[0] !== undefined) target.cheque = rest.shift()!.trim();
-        if (foreign && rest[0] !== undefined) target.rate = rest[0].trim();
-      });
-      return next;
-    });
-  }
-
-  /** Fill handle (cheque numbers count up): copy `value` into the same column from startRow+1..endRow.
-   *  Rows beyond the current grid are appended (drag down to add many lines). */
-  function fillDown(startRow: number, col: number, value: string, endRow: number) {
-    setTxLines((ls) => {
-      const next = ls.slice();
-      while (next.length <= endRow) next.push(mkTx(txDate));
-      for (let i = startRow + 1; i <= endRow; i++) {
-        const l = next[i];
-        if (col === 0) next[i] = { ...l, date: value };
-        else if (col === 1) next[i] = { ...l, desc: value };
-        else if (col === 2) next[i] = { ...l, dir: 'in' as const, amount: value };
-        else if (col === 3) next[i] = { ...l, dir: 'out' as const, amount: value };
-        else if (col === 4) next[i] = { ...l, counter: value };
-        else if (col === 5) next[i] = { ...l, tax: value };
-        else if (col === rateCol) next[i] = { ...l, rate: value };
-        else if (col === 6) next[i] = { ...l, cheque: chequeNumbers(value, i - startRow + 1)[i - startRow] ?? '' };
-      }
-      return next;
-    });
-  }
-
-  /** Post every non-empty line, one at a time (bank tx is per-entry). */
-  async function handlePostTx(e: FormEvent) {
-    e.preventDefault();
-    setError(''); setOk('');
-    const valid = txLines.filter((l) => l.amount && parseAmount(l.amount) !== 0 && l.counter);
-    if (valid.length === 0) {
-      setError(t('bank.errEmpty'));
-      return;
-    }
-    if (valid.some((l) => l.cheque.trim() && l.dir === 'in' && !card)) {
-      setError(t('cheque.withdrawalOnly'));
-      return;
-    }
-    if (foreign && valid.some((l) => l.rate.trim() && !(Number(l.rate) > 0))) {
-      setError(t('rate.bad'));
-      return;
-    }
-    setBusy(true);
-    let done = 0;
-    const numbers: string[] = [];
-    const posted = new Set<number>();
-    try {
-      for (const l of valid) {
-        const n = parseAmount(l.amount);
-        const signed = l.dir === 'in' ? n.toFixed(2) : (-n).toFixed(2);
-        const tx = await postBankTransaction(companyID, {
-          account_id: selectedId,
-          date: l.date,
-          description: l.desc,
-          amount: signed,
-          counter_account: l.counter,
-          tax_code: l.tax || undefined,
-          cheque_no: (!card && l.cheque.trim()) || undefined,
-          exchange_rate: (foreign && l.rate.trim()) || undefined,
-          idempotency_key: `bank:web:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
-        });
-        posted.add(l.id);
-        numbers.push(tx.doc_no);
-        done++;
-      }
-      setTxLines([mkTx(txDate)]);
-      setOk(t('bank.post') + ' ✓ ' + t('bank.postedCount').replace('{n}', String(done))
-        + ` · ${numbers[0]}${done > 1 ? ` – ${numbers[done - 1]}` : ''}`);
-      setTab('register');
-    } catch (err) {
-      // Keep only the lines that did not post, so a retry cannot double-post.
-      setTxLines((ls) => {
-        const left = ls.filter((l) => !posted.has(l.id));
-        return left.length > 0 ? left : [mkTx(txDate)];
-      });
-      const why = err instanceof Error ? err.message : '';
-      setError(`${t('bank.postFailedPartial').replace('{n}', String(done))}${why ? `: ${why}` : ''}`);
-    } finally {
-      setBusy(false);
-      reloadBooks();
-      if (done > 0) await Promise.all([refresh(), loadRegister(selectedId)]);
-    }
-  }
-
-  /** Post a split transaction: one bank line for the signed total. */
-  async function handlePostSplit(e: FormEvent) {
-    e.preventDefault();
-    setError(''); setOk('');
-    const valid = spLines.filter((l) => l.account && parseAmount(l.amount) !== 0);
-    if (valid.length === 0) {
-      setError(t('bank.errEmpty'));
-      return;
-    }
-    if (spFx.problem) {
-      setError(spFx.problem);
-      return;
-    }
-    setBusy(true);
-    try {
-      await postBankTransaction(companyID, {
-        account_id: selectedId,
-        date: spDate,
-        description: spDesc,
-        amount: '',
-        reference: spRef || undefined,
-        cheque_no: (!card && spCheque.trim()) || undefined,
-        exchange_rate: spFx.value || undefined,
-        lines: valid.map((l) => {
-          const n = parseAmount(l.amount);
-          return { account: l.account, memo: l.memo, tax_code: l.tax || undefined, amount: (l.dir === 'in' ? n : -n).toFixed(2) };
-        }),
-        idempotency_key: `bank:split:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
-      });
-      setSpLines([mkSplit(), mkSplit()]); setSpDesc(''); setSpRef(''); setSpCheque(''); spFx.setTyped(null);
-      reloadBooks();
-      setOk(t('bank.splitPosted'));
-      setTab('register');
-      await Promise.all([refresh(), loadRegister(selectedId)]);
-    } catch (err) {
-      fail(err, t('common.actionFailed'));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const spTotal = spLines.reduce((sum, l) => {
-    const n = parseAmount(l.amount);
-    return sum + (l.dir === 'in' ? n : -n);
-  }, 0);
 
   /** Deposit the ticked receipts in one amount. */
   async function handleDeposit(e: FormEvent) {
     e.preventDefault();
     setError(''); setOk('');
+    if (busy) return;
     if (depPick.size === 0) {
       setError(t('deposit.pickSome'));
       return;
@@ -495,12 +318,13 @@ export default function BankPage() {
       const res = await postBankDeposit(companyID, {
         account_id: selectedId, date: depDate, line_ids: [...depPick],
         description: depDesc || t('deposit.defaultDesc').replace('{n}', String(depPick.size)), reference: depRef || undefined,
-        idempotency_key: `bank:deposit:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+        idempotency_key: depKey.current,
       });
+      depKey.renew();
       setOk(`${t('deposit.done').replace('{amt}', money(res.amount)).replace('{n}', String(depPick.size))} · ${res.doc_no}`);
       setDepDesc(''); setDepRef('');
       setTab('register');
-      await Promise.all([refresh(), loadRegister(selectedId)]);
+      await Promise.all([refresh(), loadRegister()]);
     } catch (err) {
       fail(err, t('common.actionFailed'));
     } finally {
@@ -534,11 +358,12 @@ export default function BankPage() {
     <button
       key={a.id}
       className={`bank-row ${a.id === selectedId ? 'active' : ''} ${a.is_active ? '' : 'inactive'}`}
-      onClick={() => setSelectedId(a.id)}
+      onClick={() => { setSelectedId(a.id); setError(''); setOk(''); }}
       type="button"
     >
       <div>
         <strong>{a.name}</strong>
+        {drafts[a.id] && <span className="bank-draft" title={t('bank.draft')} aria-label={t('bank.draft')}>●</span>}
         <span className="muted">{[a.gl_code, a.account_number, a.currency].filter(Boolean).join(' · ')}</span>
       </div>
       <b>{shownBalance(a, a.balance)}</b>
@@ -604,6 +429,7 @@ export default function BankPage() {
                   <input type="date" value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} />
                   <span className="muted small">{t('bank.openingDateHint')}</span>
                 </label>
+                {newError && <div className="error" role="alert">{newError}</div>}
                 <button className="primary" type="submit" disabled={busy}>{accKind === 'credit_card' ? t('card.addCard') : t('bank.addAccount')}</button>
               </form>
             )}
@@ -794,144 +620,10 @@ export default function BankPage() {
                   </div>
                 </form>
               ) : tab === 'add' && selected.is_active ? (
-                <>
                 <div className="report-tabs bank-add-mode">
                   <button type="button" className={`pill ${addMode === 'batch' ? 'active' : ''}`} onClick={() => setAddMode('batch')}>{t('bank.modeBatch')}</button>
                   <button type="button" className={`pill ${addMode === 'split' ? 'active' : ''}`} onClick={() => setAddMode('split')}>{t('bank.modeSplit')}</button>
                 </div>
-                {addMode === 'split' ? (
-                <form onSubmit={handlePostSplit}>
-                  <div className="form-row">
-                    <label>
-                      {t('bank.date')}
-                      <input type="date" value={spDate} onChange={(e) => setSpDate(e.target.value)} required />
-                    </label>
-                    <label className="grow">
-                      {t('bank.desc')}
-                      <input value={spDesc} onChange={(e) => setSpDesc(e.target.value)} />
-                    </label>
-                    <label>
-                      {t('transfer.reference')}
-                      <input value={spRef} onChange={(e) => setSpRef(e.target.value)} />
-                    </label>
-                    {!card && (
-                      <label>
-                        {t('cheque.number')}
-                        <input className="w-120" value={spCheque} inputMode="numeric" autoComplete="off" placeholder={chequeNext}
-                          onChange={(e) => setSpCheque(e.target.value)} />
-                      </label>
-                    )}
-                    <RateField fx={spFx} />
-                  </div>
-                  <LineGrid
-                    rows={spLines}
-                    keyOf={(l) => String(l.id)}
-                    onRemove={(idx) => setSpLines((ls) => (ls.length > 1 ? ls.filter((x) => x.id !== spLines[idx].id) : ls))}
-                    onEnterNewLine={() => setSpLines((ls) => [...ls, mkSplit()])}
-                    cols={[
-                      {
-                        title: t('bank.counter'), width: 240,
-                        get: (l) => l.account,
-                        render: (l) => (
-                          <Combobox className="cell" arrowOpens={false} value={l.account} onChange={(v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, account: v } : x)))} options={counterOptions} noMatchText={t('search.noMatch')} placeholder={t('search.typeAcct')} />
-                        ),
-                      },
-                      { title: t('bank.lineMemo'), className: 'grow', get: (l) => l.memo, set: (l, v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, memo: v } : x))), kind: 'text' },
-                      {
-                        title: inLabel, className: 'num', width: 120,
-                        get: (l) => (l.dir === 'in' ? l.amount : ''),
-                        set: (l, v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, dir: 'in', amount: v } : x))),
-                        kind: 'amount', placeholder: '0.00',
-                      },
-                      {
-                        title: outLabel, className: 'num', width: 120,
-                        get: (l) => (l.dir === 'out' ? l.amount : ''),
-                        set: (l, v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, dir: 'out', amount: v } : x))),
-                        kind: 'amount', placeholder: '0.00',
-                      },
-                      {
-                        title: t('bank.taxCode'), width: 160,
-                        get: (l) => l.tax,
-                        render: (l) => (
-                          <Combobox className="cell" arrowOpens={false} value={l.tax} onChange={(v) => setSpLines((ls) => ls.map((x) => (x.id === l.id ? { ...x, tax: v } : x)))} options={taxOpts} noMatchText={t('search.noMatch')} emptyLabel={t('doc.noTax')} placeholder={t('doc.noTax')} />
-                        ),
-                      },
-                    ]}
-                  />
-                  <div className="entry-actions">
-                    <button className="ghost" type="button" onClick={() => setSpLines((ls) => [...ls, mkSplit()])}>+ {t('doc.addLine')}</button>
-                    <span className="muted small">{card ? t('card.splitHint') : t('bank.splitHint')}</span>
-                    <div className="totals">
-                      <span className="lbl">{card
-                        ? (spTotal >= 0 ? t('card.splitCredit') : t('card.splitCharge'))
-                        : (spTotal >= 0 ? t('bank.splitIn') : t('bank.splitOut'))}</span>
-                      <b>{Math.abs(spTotal).toFixed(2)} {selected.currency}</b>
-                    </div>
-                    <button className="primary" type="submit" disabled={busy || spTotal === 0}>
-                      {busy ? t('ledger.posting') : t('bank.post')}
-                    </button>
-                  </div>
-                </form>
-                ) : (
-                <form onSubmit={handlePostTx} data-create="bank_tx">
-                  <LineGrid
-                    rows={txLines}
-                    keyOf={(l) => String(l.id)}
-                    onRemove={(idx) => setTxLines((ls) => (ls.length > 1 ? ls.filter((x) => x.id !== txLines[idx].id) : ls))}
-                    onEnterNewLine={addTx}
-                    onPasteGrid={pasteGrid}
-                    onFillDown={fillDown}
-                    cols={[
-                      { title: t('bank.date'), width: 130, get: (l) => l.date, set: (l, v) => updateTx(l.id, { date: v }), kind: 'date' },
-                      { title: t('bank.desc'), className: 'grow', get: (l) => l.desc, set: (l, v) => updateTx(l.id, { desc: v }), kind: 'text' },
-                      {
-                        title: inLabel, className: 'num', width: 120,
-                        get: (l) => (l.dir === 'in' ? l.amount : ''),
-                        set: (l, v) => updateTx(l.id, { dir: 'in', amount: v }),
-                        kind: 'amount', placeholder: '0.00',
-                      },
-                      {
-                        title: outLabel, className: 'num', width: 120,
-                        get: (l) => (l.dir === 'out' ? l.amount : ''),
-                        set: (l, v) => updateTx(l.id, { dir: 'out', amount: v }),
-                        kind: 'amount', placeholder: '0.00',
-                      },
-                      {
-                        title: t('bank.counter'), width: card ? 220 : 190,
-                        get: (l) => l.counter,
-                        render: (l) => (
-                          <Combobox className="cell" arrowOpens={false} value={l.counter} onChange={(v) => updateTx(l.id, { counter: v })} options={counterOptions} noMatchText={t('search.noMatch')} placeholder={t('search.typeAcct')} />
-                        ),
-                      },
-                      {
-                        title: t('bank.taxCode'), width: card ? 160 : 130,
-                        get: (l) => l.tax,
-                        render: (l) => (
-                          <Combobox className="cell" arrowOpens={false} value={l.tax} onChange={(v) => updateTx(l.id, { tax: v })} options={taxOpts} noMatchText={t('search.noMatch')} emptyLabel={t('doc.noTax')} placeholder={t('doc.noTax')} />
-                        ),
-                      },
-                      ...(card ? [] : [{ title: t('cheque.number'), width: 90, get: (l: DraftTx) => l.cheque, set: (l: DraftTx, v: string) => updateTx(l.id, { cheque: v }), kind: 'text' as const }]),
-                      ...(foreign ? [{ title: t('ledger.rate'), className: 'num', width: 90, get: (l: DraftTx) => l.rate, set: (l: DraftTx, v: string) => updateTx(l.id, { rate: v }), kind: 'text' as const, placeholder: t('rate.autoShort') }] : []),
-                    ]}
-                  />
-                  <div className="entry-actions">
-                    <button className="ghost" type="button" onClick={addTx}>+ {t('doc.addLine')}</button>
-                    <span className="muted small">{t('common.pasteHint')} · {t('bank.taxHint')}
-                      {!card && chequeNext && ` · ${t('cheque.nextIs').replace('{no}', chequeNext)}`}
-                      {foreign && ` · ${t('rate.gridHint')}`}</span>
-                    <div className="totals">
-                      <span className="lbl">{inLabel}</span>
-                      <b>{txLines.filter((l) => l.dir === 'in').reduce((s, l) => s + parseAmount(l.amount), 0).toFixed(2)}</b>
-                      <span className="lbl">{outLabel}</span>
-                      <b>{txLines.filter((l) => l.dir === 'out').reduce((s, l) => s + parseAmount(l.amount), 0).toFixed(2)}</b>
-                    </div>
-                    <button className="primary" type="submit" disabled={busy}>
-                      {busy ? t('ledger.posting') : t('bank.post')}
-                    </button>
-                  </div>
-                </form>
-                )}
-                </>
               ) : (
                 <>
                   <p className="muted small">{t('bank.registerHint')}</p>
@@ -994,6 +686,12 @@ export default function BankPage() {
                   </div>
                 </>
               )}
+              {/* Hidden, not removed: each account's draft stays its own. */}
+              {accounts.filter((a) => a.is_active && entering.includes(a.id)).map((a) => (
+                <BankEntry key={a.id} companyID={companyID} account={a} base={cur.base} mode={addMode} shown={tab === 'add' && a.id === selectedId}
+                  books={books} taxCodes={taxCodes} counterOptions={a.id === selectedId ? counterOptions : []}
+                  onDraft={onDraft} onStart={() => { setOk(''); setError(''); }} onPosted={entryPosted} onFailed={entryFailed} />
+              ))}
             </>
           )}
         </section>

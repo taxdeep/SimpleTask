@@ -132,11 +132,15 @@ export default function AllocationPanel(props: {
       const items = candidates
         .filter((d) => toUnits(amounts[d.id]) > 0n)
         .map((d) => ({ doc_id: d.id, amount: plainUnits(toUnits(amounts[d.id]), 4) }));
-      setExisting(await allocate(companyID, mod, payment.id, items, credit));
+      setExisting(await allocate(companyID, mod, payment.id, items, !!credit, payment.unallocated));
       setAmounts({});
       setOk(`${t('alloc.done')} ${fmtUnits(entered)} ${payment.currency}`);
       onChanged();
     } catch (e) {
+      // It may have been done, here or by someone else: show how things stand.
+      setAmounts({});
+      await reload();
+      onChanged();
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);

@@ -6,6 +6,7 @@ import {
   COLL, getDoc, getDocEntries, openDocs, useDocText, voidDoc, type Doc, type DocEntry, type DocKind, type DocRow, type Mod,
 } from '../lib/docs';
 import { todayStr } from '../lib/fiscalYear';
+import { useLatest } from '../lib/latest';
 import { useLang, type TKey } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
@@ -38,17 +39,20 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
   const [reason, setReason] = useState('');
   const [voidError, setVoidError] = useState('');
 
+  const latest = useLatest();
   const load = useCallback(async () => {
+    const live = latest();
     try {
       const [doc, gl] = await Promise.all([getDoc(companyID, mod, kind, docID), getDocEntries(companyID, mod, kind, docID)]);
       // A payment or credit can still be applied to these.
       const list = kind !== 'docs' && doc.status !== 'void' ? await openDocs(companyID, mod, doc.party_id) : [];
+      if (!live()) return;
       setD(doc);
       setEntries(gl);
       setOpen(list);
       setError('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('common.loadFailed'));
+      if (live()) setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, mod, kind, docID]);
@@ -67,6 +71,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
   })), [open]);
 
   async function doVoid() {
+    if (!d) return;
     if (!reason.trim()) {
       setVoidError(m('voidReasonNeeded'));
       return;
@@ -74,7 +79,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
     setBusy(true);
     setVoidError('');
     try {
-      await voidDoc(companyID, mod, kind, docID, reason.trim());
+      await voidDoc(companyID, mod, kind, d.id, reason.trim());
       setVoiding(false);
       toast.success(m('voided').replace('{no}', no));
       await load();

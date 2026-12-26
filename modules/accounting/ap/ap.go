@@ -139,6 +139,8 @@ type Bill struct {
 	Total     platform.Money
 	Status    string
 	GLEntryID string
+	// Replayed: the request had already made it, and it is returned again.
+	Replayed bool `json:",omitempty"`
 }
 
 // PaymentInput is the wire input for an AP payment.
@@ -181,6 +183,8 @@ type Payment struct {
 	CreditApplied platform.Money
 	Status        string
 	GLEntryID     string
+	// Replayed: the request had already made it, and it is returned again.
+	Replayed bool `json:",omitempty"`
 }
 
 // PostBill posts an AP bill: debit expense, credit AP control.
@@ -194,16 +198,16 @@ func (s *Service) PostBill(ctx context.Context, tx platform.Tx, b BillInput) (Bi
 	}
 	b.Currency = cur
 
-	no, err := Numbers.Consume(ctx, tx, "bill",
-		bizdoc.Use{Number: b.BillNo, Date: b.BillDate, Continue: b.ContinueNumbering})
+	prev, err := bizdoc.Request{Table: "ap.bills", NumberCol: "bill_no", PartyCol: "vendor_id",
+		Key: b.IdemKey, Number: b.BillNo, Party: b.VendorID}.Recorded(ctx, tx)
 	if err != nil {
 		return Bill{}, err
 	}
-	b.BillNo = no
-	if taken, err := Numbers.Taken(ctx, tx, "bill", no); err != nil {
+	if prev != nil {
+		b.BillNo = prev.Number
+	} else if b.BillNo, err = Numbers.Take(ctx, tx, "bill",
+		bizdoc.Use{Number: b.BillNo, Date: b.BillDate, Continue: b.ContinueNumbering}); err != nil {
 		return Bill{}, err
-	} else if taken {
-		return Bill{}, &bizdoc.NumberTakenError{Number: no}
 	}
 
 	// One rate for the whole bill: the one given, or the previous day's close
@@ -228,7 +232,11 @@ func (s *Service) PostBill(ctx context.Context, tx platform.Tx, b BillInput) (Bi
 		Lines:          lines,
 	})
 	if err != nil {
-		return Bill{}, err
+		return Bill{}, prev.Check(err)
+	}
+	if prev != nil {
+		return Bill{ID: prev.ID, BillNo: prev.Number, Total: gross, Status: prev.Status,
+			GLEntryID: post.EntryID, Replayed: true}, nil
 	}
 
 	// Persist the bill header and lines in the same transaction.
@@ -297,18 +305,18 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 	if err := bizdoc.CheckPayFromAccount(ctx, tx, p.AccountCode, p.Currency); err != nil {
 		return Payment{}, err
 	}
-	no, err := Numbers.Consume(ctx, tx, "payment",
-		bizdoc.Use{Number: p.PaymentNo, Date: p.PaymentDate, Continue: p.ContinueNumbering})
+	prev, err := bizdoc.Request{Table: "ap.payments", NumberCol: "payment_no", PartyCol: "vendor_id",
+		Key: p.IdemKey, Number: p.PaymentNo, Party: p.VendorID}.Recorded(ctx, tx)
 	if err != nil {
 		return Payment{}, err
 	}
-	p.PaymentNo = no
-	p.Reference = strings.TrimSpace(p.Reference)
-	if taken, err := Numbers.Taken(ctx, tx, "payment", no); err != nil {
+	if prev != nil {
+		p.PaymentNo = prev.Number
+	} else if p.PaymentNo, err = Numbers.Take(ctx, tx, "payment",
+		bizdoc.Use{Number: p.PaymentNo, Date: p.PaymentDate, Continue: p.ContinueNumbering}); err != nil {
 		return Payment{}, err
-	} else if taken {
-		return Payment{}, &bizdoc.NumberTakenError{Number: no}
 	}
+	p.Reference = strings.TrimSpace(p.Reference)
 
 	rate, err := s.resolveRate(ctx, tx, p.Currency, p.PaymentDate, p.Rate)
 	if err != nil {
@@ -343,7 +351,22 @@ func (s *Service) RecordPayment(ctx context.Context, tx platform.Tx, p PaymentIn
 		},
 	})
 	if err != nil {
-		return Payment{}, err
+		return Payment{}, prev.Check(err)
+	}
+	if prev != nil {
+		allocated, same, err := settle.Matches(ctx, tx, Settle, prev.ID, p.Allocations)
+		if err != nil {
+			return Payment{}, err
+		}
+		applied, done, err := creditsApplied(ctx, tx, p.CreditApplications)
+		if err != nil {
+			return Payment{}, err
+		}
+		if byBill := len(p.Allocations) == 0 && p.BillID != ""; !done || !same && !byBill {
+			return Payment{}, prev.Differs()
+		}
+		return Payment{ID: prev.ID, PaymentNo: prev.Number, Amount: p.Amount, Allocated: allocated,
+			CreditApplied: applied, Status: prev.Status, GLEntryID: post.EntryID, Replayed: true}, nil
 	}
 
 	// Persist the payment and (if a bill was referenced) its allocation.

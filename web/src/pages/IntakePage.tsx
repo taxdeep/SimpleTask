@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { FileText, Store, Trash2, UploadCloud } from 'lucide-react';
 import { friendlyError, listBankAccounts } from '../lib/api';
+import { useLatest } from '../lib/latest';
 import { useLang, type TKey } from '../lib/i18n';
 import {
   discardIntake, intakeOverview, isReading, listIntake, retryIntake, uploadIntake,
@@ -42,7 +43,11 @@ export default function IntakePage() {
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(() => listIntake(companyID).then((d) => setDocs(d ?? [])).catch((e) => setErrors([message(e)])), [companyID]);
+  const latest = useLatest();
+  const load = useCallback(() => {
+    const live = latest();
+    return listIntake(companyID).then((d) => { if (live()) setDocs(d ?? []); }).catch((e) => { if (live()) setErrors([message(e)]); });
+  }, [companyID, latest]);
   useEffect(() => {
     setDocs(null);
     setErrors([]);

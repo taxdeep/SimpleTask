@@ -170,7 +170,21 @@ export function friendlyError(body: Partial<ApiError>): string {
     case 'ar.void_reason_required':
       return zh ? '请填写作废原因' : 'Enter the reason for voiding';
     case 'gl.idempotency_conflict':
-      return zh ? '重复提交的内容与之前不同，请刷新后重试' : 'A different request was already submitted under this key; reload and retry';
+      return zh ? '上一次提交可能已经入账，而且内容与现在不同。请先到列表核对，再决定是否重新录入' : 'An earlier attempt may already be recorded, with different contents. Check the list before entering it again';
+    case 'doc.already_recorded': {
+      const no = /already recorded as (\S+?),/.exec(body.message ?? '')?.[1] ?? '';
+      return zh
+        ? `这张单据上一次提交时已经入账${no ? `（${no}）` : ''}，但内容与现在填写的不同。请先核对那一张；确实要另开一张，请重新打开录入页`
+        : `This was already recorded${no ? ` as ${no}` : ''}, with different contents. Check that document first; to enter another one, open a new form`;
+    }
+    case 'doc.too_many_decimals':
+      return zh ? '数量和单价最多 4 位小数' : 'A quantity or a price has at most 4 decimals';
+    case 'doc.bad_number':
+      return zh ? '数量或单价不是有效的数字' : 'A quantity or a price is not a number';
+    case 'member.last_owner':
+      return zh ? '公司至少要有一个所有者：请先把另一位成员设为所有者' : 'A company needs at least one owner: make another member an owner first';
+    case 'user.self_disable':
+      return zh ? '不能停用自己的账号' : 'You cannot disable your own account';
     case 'gl.reverse_module_entry':
       return zh
         ? '该凭证由业务模块生成（如发票、收付款、工资），请到对应模块中作废或冲销，以保持单据与账一致'
@@ -324,7 +338,7 @@ const BANK_ERRORS: Record<string, [string, string]> = {
   bad_due: ['到期日不能早于账单日期', 'The due date is before the bill date'],
   bad_amount: ['数量或单价不正确，且账单总额必须大于 0', 'A quantity or price is not valid, or the total is not above 0'],
   bad_input: ['账单内容不完整', 'The bill is incomplete'],
-  duplicate: ['该交易已登记过（重复提交）', 'This transaction was already recorded'],
+  duplicate: ['这一笔上一次提交时已经入账，但内容与现在填写的不同。请先核对登记簿；确实要另记一笔，请另加一行，或重新打开本页再填', 'This was already recorded, with different contents. Check the register first; to record another one, use a new line or open the page again'],
   receipt_deposited: ['这笔收款已存入银行；请先在银行页面作废那笔存款，再作废收款', 'This receipt is part of a bank deposit; void that deposit on the bank page first'],
   entry_reconciled: ['该分录已在完成的对账中勾对；需先撤销那次对账，才能作废或冲销', 'This entry is reconciled on a completed statement; reopen that reconciliation before voiding or reversing it'],
 };
@@ -552,12 +566,16 @@ const ALLOC_ERRORS: Record<string, [string, string]> = {
   exceeds_unallocated: ['核销金额超过收付款的未核销金额', 'Amount exceeds the unallocated amount of the payment'],
   bad_amount: ['核销金额必须大于 0', 'Allocation amount must be greater than 0'],
   doc_not_open: ['单据不是可核销状态', 'The document cannot be settled in its current status'],
+  changed: ['未核销金额刚刚有变动（上一次提交可能已经成功），本次没有核销；已重新载入，请核对后再试', 'The unallocated amount has just changed (an earlier attempt may have gone through), so nothing was allocated; it is reloaded, check it and try again'],
   payment_not_open: ['收付款不是可核销状态', 'The payment cannot be allocated in its current status'],
   not_found: ['核销记录不存在（可能已被撤销）', 'Allocation not found (already removed?)'],
   doc_not_found: ['单据不存在', 'Document not found'],
   payment_not_found: ['收付款不存在', 'Payment not found'],
   empty: ['请至少填写一笔核销金额', 'Enter at least one amount to allocate'],
 };
+
+/** RequestError.code when no answer came. */
+export const NO_ANSWER = 'network';
 
 /** What the server refused, with its code for those who can do something about it. */
 export class RequestError extends Error {
@@ -567,10 +585,27 @@ export class RequestError extends Error {
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(BASE + path, {
-    credentials: 'same-origin',
-    ...init,
-  });
+  // Without an answer nobody knows whether a write was done: say so, so that
+  // it is looked up instead of entered again.
+  const writes = !!init?.method && init.method !== 'GET';
+  const noAnswer = () => {
+    const zh = (document.documentElement.lang || 'zh') !== 'en';
+    return new RequestError(writes
+      ? zh ? '没有收到服务器的回复，这次操作可能已经入账或保存，请先核对列表' : 'No answer from the server. This may already be recorded: check the list first'
+      : zh ? '连接不上服务器，请检查网络后重试' : 'Cannot reach the server; check the connection and try again', NO_ANSWER);
+  };
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, {
+      credentials: 'same-origin',
+      ...init,
+    });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw noAnswer();
+  }
+  // A proxy's answer in place of the server's.
+  if ([502, 503, 504].includes(res.status) && !res.headers.get('Content-Type')?.includes('json')) throw noAnswer();
   if (!res.ok) {
     let body: Partial<ApiError> = {};
     try {
@@ -589,7 +624,11 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 204) {
     return undefined as T;
   }
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw noAnswer(); // cut off half way
+  }
 }
 
 /** GET /api/setup — whether the instance needs first-run bootstrap. */
@@ -840,13 +879,15 @@ export async function listAllocations(
 export async function allocate(
   companyID: string, mod: SettleModule, paymentID: string, allocations: AllocationInput[],
   /** The allocating document is a credit note, not a receipt or payment. */
-  credit = false,
+  credit: boolean,
+  /** What was left to allocate when the amounts were entered; refused when it is no longer so. */
+  expected: string,
 ): Promise<Allocation[]> {
   const coll = credit ? 'credits' : mod === 'ar' ? 'receipts' : 'payments';
   return (await request<Allocation[]>(`/c/${companyID}/${mod}/${coll}/${paymentID}/allocations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ allocations }),
+    body: JSON.stringify({ allocations, expected_unallocated: expected }),
   })) ?? [];
 }
 

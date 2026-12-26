@@ -90,13 +90,6 @@ export interface LineGridProps<T> {
   className?: string;
 }
 
-/** Parse a locale number string to a float, tolerating commas. */
-export function parseAmount(s: string): number {
-  if (!s) return 0;
-  const n = parseFloat(s.replace(/,/g, ''));
-  return Number.isFinite(n) ? n : 0;
-}
-
 /** Format a float as a right-aligned money string with two decimals. */
 export function fmtAmount(n: number, digits = 2): string {
   return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -352,7 +345,7 @@ export default function LineGrid<T>({
             {rowActions && <td className="grid-actions">{rowActions(r)}</td>}
             {onRemove && (
               <td className="grid-del">
-                <button className="ghost danger grid-del-btn" onClick={() => onRemove(r)} title={t('grid.removeRow')}>
+                <button type="button" className="ghost danger grid-del-btn" onClick={() => onRemove(r)} title={t('grid.removeRow')}>
                   ✕
                 </button>
               </td>

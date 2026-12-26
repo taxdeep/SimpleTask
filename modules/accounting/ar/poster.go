@@ -29,16 +29,16 @@ func (s *Service) postInvoice(ctx context.Context, tx platform.Tx, inv InvoiceIn
 	if len(inv.Lines) == 0 {
 		return Invoice{}, fmt.Errorf("ar: invoice has no lines")
 	}
-	no, err := Numbers.Consume(ctx, tx, "invoice",
-		bizdoc.Use{Number: inv.InvoiceNo, Date: inv.IssueDate, Continue: inv.ContinueNumbering})
+	prev, err := bizdoc.Request{Table: "ar.invoices", NumberCol: "invoice_no", PartyCol: "contact_id",
+		Key: inv.IdemKey, Number: inv.InvoiceNo, Party: inv.ContactID}.Recorded(ctx, tx)
 	if err != nil {
 		return Invoice{}, err
 	}
-	inv.InvoiceNo = no
-	if taken, err := Numbers.Taken(ctx, tx, "invoice", no); err != nil {
+	if prev != nil {
+		inv.InvoiceNo = prev.Number
+	} else if inv.InvoiceNo, err = Numbers.Take(ctx, tx, "invoice",
+		bizdoc.Use{Number: inv.InvoiceNo, Date: inv.IssueDate, Continue: inv.ContinueNumbering}); err != nil {
 		return Invoice{}, err
-	} else if taken {
-		return Invoice{}, &bizdoc.NumberTakenError{Number: no}
 	}
 
 	rate, err := s.resolveRate(ctx, tx, inv.Currency, inv.IssueDate, inv.Rate)
@@ -61,7 +61,11 @@ func (s *Service) postInvoice(ctx context.Context, tx platform.Tx, inv InvoiceIn
 		Lines:          lines,
 	})
 	if err != nil {
-		return Invoice{}, fmt.Errorf("ar: post invoice to gl: %w", err)
+		return Invoice{}, fmt.Errorf("ar: post invoice to gl: %w", prev.Check(err))
+	}
+	if prev != nil {
+		return Invoice{ID: prev.ID, InvoiceNo: prev.Number, Total: gross, Status: prev.Status,
+			GLEntryID: post.EntryID, Replayed: true}, nil
 	}
 
 	// Persist the invoice header and its lines in the same transaction, so the
@@ -129,16 +133,16 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 	if err := bizdoc.CheckCashAccount(ctx, tx, pay.AccountCode, pay.Currency); err != nil {
 		return Payment{}, err
 	}
-	no, err := Numbers.Consume(ctx, tx, "receipt",
-		bizdoc.Use{Number: pay.PaymentNo, Date: pay.PaymentDate, Continue: pay.ContinueNumbering})
+	prev, err := bizdoc.Request{Table: "ar.payments", NumberCol: "payment_no", PartyCol: "contact_id",
+		Key: pay.IdemKey, Number: pay.PaymentNo, Party: pay.ContactID}.Recorded(ctx, tx)
 	if err != nil {
 		return Payment{}, err
 	}
-	pay.PaymentNo = no
-	if taken, err := Numbers.Taken(ctx, tx, "receipt", no); err != nil {
+	if prev != nil {
+		pay.PaymentNo = prev.Number
+	} else if pay.PaymentNo, err = Numbers.Take(ctx, tx, "receipt",
+		bizdoc.Use{Number: pay.PaymentNo, Date: pay.PaymentDate, Continue: pay.ContinueNumbering}); err != nil {
 		return Payment{}, err
-	} else if taken {
-		return Payment{}, &bizdoc.NumberTakenError{Number: no}
 	}
 
 	rate, err := s.resolveRate(ctx, tx, pay.Currency, pay.PaymentDate, pay.Rate)
@@ -176,7 +180,22 @@ func (s *Service) recordReceipt(ctx context.Context, tx platform.Tx, pay Payment
 		},
 	})
 	if err != nil {
-		return Payment{}, fmt.Errorf("ar: post receipt to gl: %w", err)
+		return Payment{}, fmt.Errorf("ar: post receipt to gl: %w", prev.Check(err))
+	}
+	if prev != nil {
+		allocated, same, err := settle.Matches(ctx, tx, Settle, prev.ID, pay.Allocations)
+		if err != nil {
+			return Payment{}, err
+		}
+		applied, done, err := creditsApplied(ctx, tx, pay.CreditApplications)
+		if err != nil {
+			return Payment{}, err
+		}
+		if byInvoice := len(pay.Allocations) == 0 && pay.InvoiceID != ""; !done || !same && !byInvoice {
+			return Payment{}, prev.Differs()
+		}
+		return Payment{ID: prev.ID, PaymentNo: prev.Number, Amount: pay.Amount, Allocated: allocated,
+			CreditApplied: applied, Status: prev.Status, GLEntryID: post.EntryID, Replayed: true}, nil
 	}
 
 	// Persist the receipt and (if an invoice was referenced) its allocation.

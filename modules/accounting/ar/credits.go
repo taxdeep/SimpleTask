@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	glapi "citus/core/gl/api"
 	"citus/core/platform"
@@ -51,6 +52,8 @@ type Credit struct {
 	Allocated platform.Money `json:"allocated"`
 	Status    string         `json:"status"`
 	GLEntryID string         `json:"gl_entry_id"`
+	// Replayed: the request had already made it, and it is returned again.
+	Replayed bool `json:"replayed,omitempty"`
 }
 
 // PostCredit posts a credit note: debit income (+ output tax), credit AR
@@ -85,16 +88,16 @@ func (s *Service) PostCredit(ctx context.Context, tx platform.Tx, in CreditInput
 				Msg: "a credit note must have the customer and currency of its source invoice"}
 		}
 	}
-	no, err := Numbers.Consume(ctx, tx, "credit",
-		bizdoc.Use{Number: in.CreditNo, Date: in.IssueDate, Continue: in.ContinueNumbering})
+	prev, err := bizdoc.Request{Table: "ar.credits", NumberCol: "credit_no", PartyCol: "contact_id",
+		Key: in.IdemKey, Number: in.CreditNo, Party: in.ContactID}.Recorded(ctx, tx)
 	if err != nil {
 		return Credit{}, err
 	}
-	in.CreditNo = no
-	if taken, err := Numbers.Taken(ctx, tx, "credit", no); err != nil {
+	if prev != nil {
+		in.CreditNo = prev.Number
+	} else if in.CreditNo, err = Numbers.Take(ctx, tx, "credit",
+		bizdoc.Use{Number: in.CreditNo, Date: in.IssueDate, Continue: in.ContinueNumbering}); err != nil {
 		return Credit{}, err
-	} else if taken {
-		return Credit{}, &bizdoc.NumberTakenError{Number: no}
 	}
 	cur, cerr := glapi.DocumentCurrency(ctx, tx, in.Currency)
 	if cerr != nil {
@@ -121,7 +124,15 @@ func (s *Service) PostCredit(ctx context.Context, tx platform.Tx, in CreditInput
 		Lines:          sl.gl,
 	})
 	if err != nil {
-		return Credit{}, fmt.Errorf("ar: post credit note to gl: %w", err)
+		return Credit{}, fmt.Errorf("ar: post credit note to gl: %w", prev.Check(err))
+	}
+	if prev != nil {
+		allocated, _, err := settle.Matches(ctx, tx, CreditSettle, prev.ID, nil)
+		if err != nil {
+			return Credit{}, err
+		}
+		return Credit{ID: prev.ID, CreditNo: prev.Number, Total: sl.gross, Allocated: allocated,
+			Status: prev.Status, GLEntryID: post.EntryID, Replayed: true}, nil
 	}
 	srcType := ""
 	if in.SourceID != "" {
@@ -162,6 +173,36 @@ type CreditApplication struct {
 	CreditID string
 	DocID    string
 	Amount   platform.Money
+	// Expected is what the credit had left when the user chose the amount;
+	// nil is not checked (settle.AllocateExpecting).
+	Expected *platform.Money
+}
+
+// creditsApplied reports whether a resent request's credits are applied, at
+// least as far as it asks, and their total.
+func creditsApplied(ctx context.Context, tx platform.Tx, apps []CreditApplication) (platform.Money, bool, error) {
+	total := platform.ZeroMoney()
+	want := map[[2]string]platform.Money{}
+	for _, a := range apps {
+		k := [2]string{a.CreditID, strings.ToLower(a.DocID)}
+		want[k] = want[k].Add(a.Amount)
+		total = total.Add(a.Amount)
+	}
+	for k, amount := range want {
+		have, err := settle.List(ctx, tx, CreditSettle, k[0], "")
+		if err != nil {
+			return total, false, err
+		}
+		found := false
+		for _, h := range have {
+			m, _ := platform.NewMoneyFromString(h.Amount)
+			found = found || h.DocID == k[1] && m.Cmp(amount) >= 0
+		}
+		if !found {
+			return total, false, nil
+		}
+	}
+	return total, true, nil
 }
 
 // applyCredits allocates credit notes to invoices for a receipt of the given
@@ -170,7 +211,11 @@ type CreditApplication struct {
 func applyCredits(ctx context.Context, tx platform.Tx, gl glapi.Poster, contact, currency string, apps []CreditApplication) (platform.Money, error) {
 	total := platform.ZeroMoney()
 	by := map[string][]settle.Item{}
+	expected := map[string]*platform.Money{}
 	for _, a := range apps {
+		if a.Expected != nil {
+			expected[a.CreditID] = a.Expected
+		}
 		by[a.CreditID] = append(by[a.CreditID], settle.Item{DocID: a.DocID, Amount: a.Amount})
 		total = total.Add(a.Amount)
 	}
@@ -192,7 +237,7 @@ func applyCredits(ctx context.Context, tx platform.Tx, gl glapi.Poster, contact,
 				return platform.ZeroMoney(), err
 			}
 		}
-		if err := settle.Allocate(ctx, tx, gl, CreditSettle, id, by[id]); err != nil {
+		if err := settle.AllocateExpecting(ctx, tx, gl, CreditSettle, id, by[id], expected[id]); err != nil {
 			return platform.ZeroMoney(), err
 		}
 	}

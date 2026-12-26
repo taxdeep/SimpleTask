@@ -102,7 +102,9 @@ requireCompanyAdmin  → sysadmin OR company_members.role IN (owner, admin)
 
 ### 5.1 安全约束
 
-- **不能移除公司唯一的 owner** —— 否则公司失去管理者（返回 `409 member.last_owner`）。
+- **公司必须保留至少一个 owner** —— 移除、改角色、以较低角色重新添加都会检查，否则公司失去管理者（返回 `409 member.last_owner`）。
+- **sysadmin 不能停用自己** —— 避免把自己锁在系统外。
+- 界面上改角色、移除、停用都要先确认。
 - **添加成员要求用户已存在** —— 不按邮箱自动建号（防钓鱼）。
 - **角色白名单校验** —— 非法角色返回 `ErrInvalidRole`。
 

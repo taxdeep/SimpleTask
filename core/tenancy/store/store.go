@@ -223,6 +223,26 @@ func (s *Store) SetMemberRole(ctx context.Context, tx platform.Tx, companyID pla
 	return nil
 }
 
+// LockOwners returns the ids of the company's owners, locking their rows.
+func (s *Store) LockOwners(ctx context.Context, tx platform.Tx, companyID platform.CompanyID) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT user_id::text FROM tenancy.company_members
+		WHERE company_id = $1 AND role = 'owner' ORDER BY user_id FOR UPDATE`, string(companyID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) RemoveMember(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, userID platform.UserID) error {
 	res, err := tx.ExecContext(ctx, `
 		DELETE FROM tenancy.company_members

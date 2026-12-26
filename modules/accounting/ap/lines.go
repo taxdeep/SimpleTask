@@ -37,6 +37,9 @@ func (s *Service) buildPurchase(ctx context.Context, tx platform.Tx, currency st
 	d := purchase.Document{Currency: currency, Date: date, Rate: rate, Reverse: credit, Overrides: overrides,
 		Lines: make([]purchase.Line, len(in))}
 	for i, l := range in {
+		if err := bizdoc.CheckLine(i+1, l.Qty, l.UnitPrice); err != nil {
+			return purchased{}, err
+		}
 		d.Lines[i] = purchase.Line{Account: l.AccountCode, TaxCode: l.TaxCodeID,
 			Amount: l.UnitPrice.MulNoRound(l.Qty.Decimal()).RoundToMinorUnits(2)}
 	}

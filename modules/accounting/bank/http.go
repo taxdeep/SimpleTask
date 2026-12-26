@@ -78,7 +78,7 @@ func (s *Server) recTx(w http.ResponseWriter, req *http.Request, okStatus int, f
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeJSON(w, okStatus, out)
+	writeJSON(w, done(okStatus, out), out)
 }
 
 // writeBankErr writes a coded error: a rule violation (reconciliation, bank,
@@ -296,7 +296,11 @@ func (s *Server) createAccount(w http.ResponseWriter, req *http.Request) {
 		})
 		return
 	}
-	ob, _ := platform.NewMoneyFromString(body.OpeningBalance)
+	ob, ok := money(body.OpeningBalance)
+	if !ok {
+		badRequest(w, "opening_balance: not an amount")
+		return
+	}
 	limit, ok := money(body.CreditLimit)
 	if !ok {
 		badRequest(w, "credit_limit: not an amount")
@@ -414,7 +418,16 @@ func (s *Server) postTransaction(w http.ResponseWriter, req *http.Request) {
 		writeBankErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, out)
+	writeJSON(w, done(http.StatusCreated, out), out)
+}
+
+// done is the status of a request that worked: 200 when what it asked for was
+// already there from an earlier one.
+func done(status int, out any) int {
+	if r, ok := out.(interface{ again() bool }); ok && r.again() {
+		return http.StatusOK
+	}
+	return status
 }
 
 func (s *Server) writeCheque(w http.ResponseWriter, req *http.Request) {

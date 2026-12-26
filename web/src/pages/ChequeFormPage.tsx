@@ -6,9 +6,11 @@ import { amountInWords } from '../lib/amountInWords';
 import { getCheque, nextCheque, useChequeBooks, writeCheque, type WrittenCheque } from '../lib/cheques';
 import { newPath, openDocs, type DocRow } from '../lib/docs';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
+import { decimals, isNumber } from '../lib/calc';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
+import { useIdemKey } from '../lib/idempotency';
 import { useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import { NO_AUTOFILL } from '../lib/noAutofill';
@@ -18,7 +20,7 @@ import type { BankAccount, Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
 import Combobox from '../components/Combobox';
 import { lastBankKey } from '../components/CreateMenu';
-import DocTax, { type TaxOverrides } from '../components/DocTax';
+import DocTax, { badTax, type TaxOverrides } from '../components/DocTax';
 import { RateField, useExchangeRate } from '../components/ExchangeRate';
 import LineGrid from '../components/LineGrid';
 import { Combobox as PayeeBox, DatePicker, MessageBar, Select, toast } from '../ui';
@@ -36,7 +38,6 @@ const FIELDS = ['account', 'description', 'tax', 'amount'] as const;
 let nextId = 1;
 const mkLine = (tax = ''): DraftLine => ({ id: nextId++, account: '', description: '', tax, amount: '' });
 const isBlank = (l: DraftLine) => !l.amount.trim() && !l.description.trim();
-const isNumber = (s: string) => /^-?(\d[\d,]*\.?\d*|\.\d+)$/.test(s.trim());
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Write a cheque (?copy=<id> starts from another, ?account=<gl code> picks the account). */
@@ -124,7 +125,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const idemKey = useRef(`web:cheque:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`);
+  const idemKey = useIdemKey('cheque');
   const release = useLeaveGuard(touched && !busy);
 
   useEffect(() => {
@@ -227,9 +228,11 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
       if (isBlank(l)) continue;
       const n = String(i + 1);
       if (!l.account) return t('ar.err.account').replace('{n}', n);
-      if (!isNumber(l.amount)) return t('chq.err.amount').replace('{n}', n);
+      if (!isNumber(l.amount) || decimals(l.amount) > 2) return t('chq.err.amount').replace('{n}', n);
     }
     if (lines.every(isBlank)) return t('ar.err.lines');
+    const tax = badTax(overrides);
+    if (tax) return t('doc.err.tax').replace('{code}', tax);
     return toUnits(gross) > 0n ? fx.problem : t('chq.err.total');
   }
 

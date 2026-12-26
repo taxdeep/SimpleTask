@@ -146,7 +146,7 @@ type txRow struct {
 	toAmount                                                                        *platform.Money
 }
 
-var errDuplicate = refuse("duplicate", "this transaction was already recorded (same idempotency key)")
+var errDuplicate = refuse("duplicate", "this request was already recorded, with different contents or since voided")
 
 func insertTx(ctx context.Context, tx platform.Tx, r txRow) (Transaction, error) {
 	toAmount := ""
@@ -226,6 +226,10 @@ func (s *Service) Transfer(ctx context.Context, tx platform.Tx, in TransferInput
 	if !isUUID(in.FromAccountID) || !isUUID(in.ToAccountID) {
 		return Transaction{}, refuse("account_not_found", "bank account not found")
 	}
+	prev, err := recorded(ctx, tx, "transfer", in.IdemKey)
+	if err != nil {
+		return Transaction{}, err
+	}
 	if err := lockAccounts(ctx, tx, in.FromAccountID, in.ToAccountID); err != nil {
 		return Transaction{}, err
 	}
@@ -286,7 +290,7 @@ func (s *Service) Transfer(ctx context.Context, tx platform.Tx, in TransferInput
 	if d := strings.TrimSpace(in.Description); d != "" {
 		memo += " " + d
 	}
-	docNo, err := takeNumber(ctx, tx, "transfer", in.Date, in.IdemKey)
+	docNo, err := takeNumber(ctx, tx, "transfer", in.Date, prev)
 	if err != nil {
 		return Transaction{}, err
 	}
@@ -299,7 +303,10 @@ func (s *Service) Transfer(ctx context.Context, tx platform.Tx, in TransferInput
 		Lines:          lines,
 	})
 	if err != nil {
-		return Transaction{}, fmt.Errorf("bank: post transfer: %w", err)
+		return Transaction{}, fmt.Errorf("bank: post transfer: %w", prev.sameAs(err))
+	}
+	if prev != nil {
+		return *prev, nil
 	}
 	desc := strings.TrimSpace(in.Description)
 	if desc == "" {
@@ -432,6 +439,11 @@ func (s *Service) Deposit(ctx context.Context, tx platform.Tx, in DepositInput) 
 			return Transaction{}, refuse("deposit_item_unavailable", "receipt line %s is not in undeposited funds", id)
 		}
 	}
+	if prev, err := recorded(ctx, tx, "deposit", in.IdemKey); err != nil {
+		return Transaction{}, err
+	} else if prev != nil {
+		return sameDeposit(ctx, tx, *prev, in)
+	}
 	if _, err := lockAccount(ctx, tx, in.AccountID); err != nil {
 		return Transaction{}, err
 	}
@@ -477,7 +489,7 @@ func (s *Service) Deposit(ctx context.Context, tx platform.Tx, in DepositInput) 
 	if desc == "" {
 		desc = fmt.Sprintf("Deposit (%d)", len(items))
 	}
-	docNo, err := takeNumber(ctx, tx, "deposit", in.Date, in.IdemKey)
+	docNo, err := takeNumber(ctx, tx, "deposit", in.Date, nil)
 	if err != nil {
 		return Transaction{}, err
 	}
@@ -511,6 +523,31 @@ func (s *Service) Deposit(ctx context.Context, tx platform.Tx, in DepositInput) 
 		}
 	}
 	return t, nil
+}
+
+// sameDeposit returns the deposit a request already made, when it asks for
+// the same receipts on the same day to the same account. Its receipts are no
+// longer in undeposited funds, so it cannot be worked out again to compare.
+func sameDeposit(ctx context.Context, tx platform.Tx, prev Transaction, in DepositInput) (Transaction, error) {
+	ids := dedupe(in.LineIDs)
+	var all, asked int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT count(*), count(*) FILTER (WHERE journal_line_id::text = ANY($2))
+		FROM bank.deposit_items WHERE transaction_id = $1::uuid`, prev.ID, lower(ids)).Scan(&all, &asked); err != nil {
+		return Transaction{}, fmt.Errorf("bank: read deposit: %w", err)
+	}
+	if prev.AccountID != strings.ToLower(in.AccountID) || prev.Date != in.Date || all != len(ids) || asked != len(ids) {
+		return Transaction{}, errDuplicate
+	}
+	return prev, nil
+}
+
+func lower(ids []string) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = strings.ToLower(id)
+	}
+	return out
 }
 
 func dedupe(ids []string) []string {

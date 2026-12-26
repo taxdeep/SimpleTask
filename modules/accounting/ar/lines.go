@@ -48,6 +48,9 @@ func (s *Service) buildSale(ctx context.Context, tx platform.Tx, currency string
 	}
 	calc, taxErr := s.eng.Tax()
 	for i, l := range in {
+		if err := bizdoc.CheckLine(i+1, l.Qty, l.UnitPrice); err != nil {
+			return sale{}, err
+		}
 		amt := l.UnitPrice.MulNoRound(l.Qty.Decimal()).RoundToMinorUnits(2)
 		out.gl = append(out.gl, glLine(l.AccountCode, amt, rate, credit, currency, contact, l.TaxCodeID))
 		out.net = out.net.Add(amt)

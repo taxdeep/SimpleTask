@@ -9,6 +9,7 @@ import {
   setMemberRole,
 } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
+import { confirm } from '../ui';
 
 const ROLE_KEY: Record<string, TKey> = {
   owner: 'role.owner',
@@ -17,7 +18,7 @@ const ROLE_KEY: Record<string, TKey> = {
   viewer: 'role.viewer',
 };
 
-export default function MembersPage(_props: { userId?: string }) {
+export default function MembersPage({ userId = '' }: { userId?: string }) {
   const { companyID = '' } = useParams();
   const { t } = useLang();
   const roleLabel = (r: string) => (ROLE_KEY[r] ? t(ROLE_KEY[r]) : r);
@@ -61,26 +62,41 @@ export default function MembersPage(_props: { userId?: string }) {
   }
 
   async function changeRole(m: Member, next: string) {
+    if (busy || next === m.Role) return;
+    const body = t('members.roleConfirm').replace('{email}', m.Email).replace('{from}', roleLabel(m.Role)).replace('{to}', roleLabel(next));
+    if (!(await confirm({
+      title: t('members.roleTitle'), confirmLabel: t('members.roleTitle'),
+      body: m.UserID === userId ? `${body} ${t('members.roleSelf')}` : body,
+    }))) return;
     setError('');
     setOk('');
+    setBusy(true);
     try {
       await setMemberRole(companyID, m.UserID, next);
       setOk(t('members.roleChanged').replace('{email}', m.Email).replace('{role}', roleLabel(next)));
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('members.roleFailed'));
+    } finally {
+      setBusy(false);
     }
   }
 
   async function handleRemove(m: Member) {
+    if (busy || !(await confirm({
+      title: `${t('mem.remove')} · ${m.Email}`, body: t('members.removeConfirm').replace('{email}', m.Email), confirmLabel: t('mem.remove'), danger: true,
+    }))) return;
     setError('');
     setOk('');
+    setBusy(true);
     try {
       await removeMember(companyID, m.UserID);
       setOk(t('members.removed').replace('{email}', m.Email));
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('members.removeFailed'));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -123,7 +139,7 @@ export default function MembersPage(_props: { userId?: string }) {
                 <tr key={m.UserID}>
                   <td>{m.Email}</td>
                   <td>
-                    <select value={m.Role} onChange={(e) => changeRole(m, e.target.value)}>
+                    <select value={m.Role} disabled={busy} onChange={(e) => changeRole(m, e.target.value)}>
                       {ROLES.map((r) => (
                         <option key={r} value={r}>{roleLabel(r)}</option>
                       ))}
@@ -131,7 +147,7 @@ export default function MembersPage(_props: { userId?: string }) {
                   </td>
                   <td><span className={m.Active ? 'badge-ok' : 'badge-muted'}>{m.Active ? 'active' : 'disabled'}</span></td>
                   <td>
-                    <button className="ghost danger" onClick={() => handleRemove(m)}>{t('mem.remove')}</button>
+                    <button className="ghost danger" type="button" disabled={busy} onClick={() => handleRemove(m)}>{t('mem.remove')}</button>
                   </td>
                 </tr>
               ))}

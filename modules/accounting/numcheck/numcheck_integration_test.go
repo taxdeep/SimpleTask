@@ -180,7 +180,7 @@ func TestBankNumbers(t *testing.T) {
 	}
 	again := e.entry(a, "2026-03-03", "9")
 	e.want(e.ok("POST", "/bank/transactions", again)["doc_no"], "BNK-000002")
-	e.refused("bank.duplicate", "POST", "/bank/transactions", again)
+	e.want(e.ok("POST", "/bank/transactions", again)["doc_no"], "BNK-000002")
 
 	// A deposit of a receipt, voided and made again: a new number.
 	udf := obj{"account_id": a, "date": "2026-03-04", "description": "till", "amount": "-20",

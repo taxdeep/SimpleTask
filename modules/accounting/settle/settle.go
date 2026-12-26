@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 
 	glapi "citus/core/gl/api"
 	"citus/core/platform"
@@ -135,7 +136,10 @@ type payment struct {
 
 func (p payment) unallocated() platform.Money { return p.amount.Sub(p.allocated) }
 
-// lockPayment locks the payment row and reads its allocated total.
+// lockPayment locks the payment row and then reads its allocated total. The
+// total needs a statement of its own: one that waited for the lock still sees
+// the allocations as they were before it waited, because allocating does not
+// change the payment row, and would let two requests use the same money.
 func lockPayment(ctx context.Context, tx platform.Tx, s Spec, id string) (payment, error) {
 	if !IsUUID(id) {
 		return payment{}, fail("payment_not_found", "payment %s not found", id)
@@ -143,16 +147,20 @@ func lockPayment(ctx context.Context, tx platform.Tx, s Spec, id string) (paymen
 	var p payment
 	var amount, allocated string
 	err := tx.QueryRowContext(ctx, fmt.Sprintf(`
-		SELECT p.%[4]s, p.status, p.currency, COALESCE(p.%[2]s::text,''), p.%[5]s::text,
-		       (SELECT COALESCE(sum(a.amount),0)::text FROM %[3]s a WHERE a.%[6]s = p.id)
-		FROM %[1]s p WHERE p.id = $1::uuid
-		FOR UPDATE OF p`, s.Payments, s.PayParty, s.Allocs, s.payNo(), s.payAmount(), s.payFK()), id).
-		Scan(&p.no, &p.status, &p.currency, &p.party, &amount, &allocated)
+		SELECT %[3]s, status, currency, COALESCE(%[2]s::text,''), %[4]s::text
+		FROM %[1]s WHERE id = $1::uuid
+		FOR UPDATE`, s.Payments, s.PayParty, s.payNo(), s.payAmount()), id).
+		Scan(&p.no, &p.status, &p.currency, &p.party, &amount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return payment{}, fail("payment_not_found", "payment %s not found", id)
 	}
 	if err != nil {
 		return payment{}, fmt.Errorf("settle: lock payment: %w", err)
+	}
+	if err := tx.QueryRowContext(ctx, fmt.Sprintf(
+		`SELECT COALESCE(sum(amount),0)::text FROM %s WHERE %s = $1::uuid`, s.Allocs, s.payFK()), id).
+		Scan(&allocated); err != nil {
+		return payment{}, fmt.Errorf("settle: read allocated: %w", err)
 	}
 	p.amount, _ = platform.NewMoneyFromString(amount)
 	p.allocated, _ = platform.NewMoneyFromString(allocated)
@@ -204,6 +212,14 @@ func setPaid(ctx context.Context, tx platform.Tx, s Spec, id string, d doc, paid
 // same document are merged; an existing allocation to a document is increased.
 // gl posts the realized exchange difference of a foreign pair (fx.go).
 func Allocate(ctx context.Context, tx platform.Tx, gl glapi.Poster, s Spec, paymentID string, items []Item) error {
+	return AllocateExpecting(ctx, tx, gl, s, paymentID, items, nil)
+}
+
+// AllocateExpecting is Allocate for a request that says what the payment had
+// left to allocate when it was made: when that is no longer so (the request
+// was sent twice, or someone else allocated meanwhile), nothing is allocated.
+// A nil expected is not checked.
+func AllocateExpecting(ctx context.Context, tx platform.Tx, gl glapi.Poster, s Spec, paymentID string, items []Item, expected *platform.Money) error {
 	if len(items) == 0 {
 		return fail("empty", "nothing to allocate")
 	}
@@ -230,6 +246,9 @@ func Allocate(ctx context.Context, tx platform.Tx, gl glapi.Poster, s Spec, paym
 	}
 	if p.status != "posted" {
 		return fail("payment_not_open", "payment %s is %s", p.no, p.status)
+	}
+	if expected != nil && !expected.Equal(p.unallocated()) {
+		return fail("changed", "payment %s now has %s unallocated, not %s", p.no, p.unallocated(), *expected)
 	}
 	want := platform.ZeroMoney()
 	for _, id := range ids {
@@ -285,6 +304,27 @@ func Allocate(ctx context.Context, tx platform.Tx, gl glapi.Poster, s Spec, paym
 		}
 	}
 	return nil
+}
+
+// Matches reports whether a payment is allocated exactly as items ask, and
+// how much that is. It recognises a payment request that is sent again.
+func Matches(ctx context.Context, tx platform.Tx, s Spec, paymentID string, items []Item) (platform.Money, bool, error) {
+	want := map[string]platform.Money{}
+	for _, it := range items {
+		want[strings.ToLower(it.DocID)] = want[strings.ToLower(it.DocID)].Add(it.Amount)
+	}
+	total, same := platform.ZeroMoney(), true
+	have, err := List(ctx, tx, s, paymentID, "")
+	if err != nil {
+		return total, false, err
+	}
+	for _, a := range have {
+		m, _ := platform.NewMoneyFromString(a.Amount)
+		w, ok := want[a.DocID]
+		same = same && ok && w.Equal(m)
+		total = total.Add(m)
+	}
+	return total, same && len(have) == len(want), nil
 }
 
 // AllocateUpTo settles one document with as much of the payment as both
