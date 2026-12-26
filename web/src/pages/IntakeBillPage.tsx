@@ -181,7 +181,7 @@ export default function IntakeBillPage({ onStatement }: {
     <div className="page">
       <main className="content ik-review">
         <header className="page-head">
-          <Link to={`${base}/intake`} className="back-link"><ArrowLeft size={15} /> {t('intake.title')}</Link>
+          <Link to={`${base}/intake`} className="back-link"><ArrowLeft size={16} /> {t('intake.title')}</Link>
           <h1>{r?.file_name}</h1>
           {bill && !notBill && <span className="badge-muted">{t(credit ? 'ap.one.credits' : 'ap.one.docs')}</span>}
           <div className="grow" />
@@ -195,7 +195,7 @@ export default function IntakeBillPage({ onStatement }: {
             <button type="button" className="act" disabled={busy} title={t('intake.retry')} aria-label={t('intake.retry')} onClick={retry}><RefreshCw size={14} /></button>
           )}
           {canEdit && r && !posted && status !== 'reading' && (
-            <button type="button" className="act" disabled={busy} title={t('intake.discard')} aria-label={t('intake.discard')} onClick={discard}><Trash2 size={14} /></button>
+            <button type="button" className="act danger" disabled={busy} title={t('intake.discard')} aria-label={t('intake.discard')} onClick={discard}><Trash2 size={14} /></button>
           )}
           {canEdit && posted && <button type="button" className="act" disabled={busy} onClick={undo}><Undo2 size={14} /> {t('intake.undoOne')}</button>}
         </header>

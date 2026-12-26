@@ -1,11 +1,19 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { getItem, removeItem, setItem } from './storage';
 
 export type Language = 'zh' | 'en';
 
 /** The language this browser's user chose; missing until they do. */
-const STORAGE_KEY = 'workbuddy.lang';
+const STORAGE_KEY = 'citus.lang';
+/** Its name before v0.41: carried over the first time it is read. */
+const OLD_KEY = 'workbuddy.lang';
 const chosen = (): Language | null => {
-  const saved = localStorage.getItem(STORAGE_KEY);
+  const old = getItem(OLD_KEY);
+  if (old !== null) {
+    if (getItem(STORAGE_KEY) === null) setItem(STORAGE_KEY, old);
+    removeItem(OLD_KEY);
+  }
+  const saved = getItem(STORAGE_KEY);
   return saved === 'en' || saved === 'zh' ? saved : null;
 };
 
@@ -2717,7 +2725,7 @@ export function LanguageProvider({ children, initial = 'zh' }: { children: React
 
   function setLang(l: Language) {
     setLangState(l);
-    localStorage.setItem(STORAGE_KEY, l);
+    setItem(STORAGE_KEY, l);
     document.documentElement.lang = l;
   }
   const offerLang = (l?: Language) => { if (l && !chosen()) setLangState(l); };

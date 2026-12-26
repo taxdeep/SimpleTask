@@ -190,7 +190,7 @@ export default function ProfilePage() {
 
         {!canEdit && <div className="error">{t('profile.forbidden')}</div>}
 
-        <section className="card" style={{ marginBottom: 14 }}>
+        <section className="card section">
           <h3>{t('profile.general')}</h3>
           <div className="form-row">
             <label className="grow">
@@ -201,7 +201,7 @@ export default function ProfilePage() {
               {t('profile.taxId')}
               <input value={taxID} onChange={(e) => setTaxID(e.target.value)} placeholder={t('profile.taxIdPh')} disabled={!canEdit} />
             </label>
-            <label style={{ width: 170 }}>
+            <label className="w-170">
               {t('profile.incorporated')}
               <DatePicker value={incorporated} onChange={setIncorporated} max={todayStr()} disabled={!canEdit} ariaLabel={t('profile.incorporated')} />
             </label>
@@ -215,7 +215,6 @@ export default function ProfilePage() {
                 placeholder={t('profile.addressPh')}
                 rows={3}
                 disabled={!canEdit}
-                style={{ width: '100%', padding: '5px 8px', border: '1px solid var(--border)', borderRadius: 6, fontFamily: 'inherit', fontSize: 13, background: '#fff', color: 'var(--text)' }}
               />
             </label>
           </div>
@@ -231,10 +230,10 @@ export default function ProfilePage() {
           </div>
         </section>
 
-        <section className="card" style={{ marginBottom: 14 }}>
+        <section className="card section">
           <h3>{t('profile.fiscal')}</h3>
           <div className="form-row">
-            <label style={{ minWidth: 110 }}>
+            <label>
               {t('profile.fiscalStart')}
               <select
                 value={fiscalMonth}
@@ -244,16 +243,16 @@ export default function ProfilePage() {
                   if (Number(fiscalDay) > daysInMonth(m)) setFiscalDay(String(daysInMonth(m)));
                 }}
                 disabled={!canEdit}
-                style={{ width: 100 }}
+                className="w-100"
               >
                 {(lang === 'en' ? MONTH_NAMES_EN : MONTH_NAMES_ZH).map((label, i) => (
                   <option key={label} value={String(i + 1)}>{label}</option>
                 ))}
               </select>
             </label>
-            <label style={{ minWidth: 80 }}>
+            <label>
               {t('profile.fiscalDay')}
-              <select value={fiscalDay} onChange={(e) => setFiscalDay(e.target.value)} disabled={!canEdit} style={{ width: 80 }}>
+              <select value={fiscalDay} onChange={(e) => setFiscalDay(e.target.value)} disabled={!canEdit} className="w-80">
                 {Array.from({ length: daysInMonth(fiscalMonth) }, (_, i) => String(i + 1)).map((d) => (
                   <option key={d} value={d}>{d}</option>
                 ))}
@@ -263,10 +262,10 @@ export default function ProfilePage() {
           </div>
         </section>
 
-        <section className="card" style={{ marginBottom: 14 }}>
+        <section className="card section">
           <h3>{t('profile.currency')}</h3>
           <div className="form-row">
-            <label style={{ minWidth: 180 }}>
+            <label className="w-170">
               {t('profile.baseCurrency')}
               <select value={baseCurrency} onChange={(e) => setBaseCurrency(normCurrency(e.target.value))} disabled={!canEdit}>
                 {baseOptions.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -275,8 +274,8 @@ export default function ProfilePage() {
             <span className="muted">{t('profile.baseCurrencyHint')}</span>
           </div>
 
-          <label style={{ marginTop: 8 }}>{t('profile.allowed')}</label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+          <div className="profile-allowed-label">{t('profile.allowed')}</div>
+          <div className="profile-allowed">
             {allowed.length === 0 && <span className="muted">{t('profile.noneAllowed')}</span>}
             {allowed.map((code) => (
               <button
@@ -291,8 +290,8 @@ export default function ProfilePage() {
               </button>
             ))}
           </div>
-          <div className="form-row" style={{ marginBottom: 0 }}>
-            <select value={normCurrency(extraCurrency)} onChange={(e) => setExtraCurrency(e.target.value)} disabled={!canEdit} style={{ width: 120 }}>
+          <div className="form-row profile-add">
+            <select value={normCurrency(extraCurrency)} onChange={(e) => setExtraCurrency(e.target.value)} disabled={!canEdit} className="w-120">
               <option value="">—</option>
               {addable.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>

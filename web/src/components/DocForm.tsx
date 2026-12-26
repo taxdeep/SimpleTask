@@ -302,7 +302,7 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
             placeholder={t('search.typeParty')} ariaLabel={t(mod === 'ar' ? 'party.customer' : 'party.vendor')} disabled={!!against} />
           {start?.newParty && !contact && (
             <button type="button" className="link doc-newparty" disabled={busy} onClick={addParty}>
-              <Plus size={13} aria-hidden /> {t('intake.bill.addVendor').replace('{n}', start.newParty.name)}
+              <Plus size={14} aria-hidden /> {t('intake.bill.addVendor').replace('{n}', start.newParty.name)}
             </button>
           )}
         </div>

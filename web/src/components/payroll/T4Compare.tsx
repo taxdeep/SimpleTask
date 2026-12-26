@@ -183,7 +183,7 @@ export default function T4Compare({ companyID, r, say, onBack }: { companyID: st
                       <b>{x.name}</b><span className="pr-hint muted">{x.slip?.employee_no} {x.province}</span>
                       {!x.slip && <span className="badge-bad">{t('t4c.noSlip')}</span>}
                       {!x.slip && <button className="ghost no-print" type="button" title={t('t4c.remove')} aria-label={`${t('t4c.remove')} ${x.name}`} onClick={() => edit(() => setSlips(({ [x.key]: _, ...rest }) => rest))}><X size={14} /></button>}
-                      {x.slip && off === 0 && !missing && <span className="badge-ok"><Check size={12} aria-hidden /> {t('t4c.agree')}</span>}
+                      {x.slip && off === 0 && !missing && <span className="badge-ok"><Check size={14} aria-hidden /> {t('t4c.agree')}</span>}
                     </td>
                     <td className="muted whose">Citus</td>{boxes.map((b) => <td key={b} className="num">{fmtUnits(ours(x.slip, b))}</td>)}
                   </tr>

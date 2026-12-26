@@ -20,14 +20,14 @@
   text-align: right;
   color: var(--color-text);
   background: var(--color-surface);
-  border: var(--border-width) solid var(--color-border-strong);
+  border: var(--border-width) solid var(--color-control-border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-none);
   outline: none;
 }
 
 .ui-rateinput:hover:not(.is-disabled):not(.is-readonly):not(.is-calculated) {
-  border-color: var(--n-400);
+  border-color: var(--color-control-border-hover);
 }
 
 .ui-rateinput.is-readonly {

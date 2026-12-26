@@ -85,7 +85,7 @@ export default function AIRecords({ companyID }: { companyID: string }) {
                   <td>{a.made_no && (MADE[a.made_kind] ? <Link to={`${base}/${MADE[a.made_kind]}/${a.made_id}`}>{a.made_no}</Link> : a.made_no)}</td>
                   <td className="ik-more">
                     <button type="button" className="ghost" aria-expanded={open === a.id} aria-label={`${t('ai.rec.details')} ${a.summary}`} title={t('ai.rec.details')}
-                      onClick={() => setOpen(open === a.id ? '' : a.id)}>{open === a.id ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>
+                      onClick={() => setOpen(open === a.id ? '' : a.id)}>{open === a.id ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button>
                   </td>
                 </tr>
                 {open === a.id && <tr className="ik-open"><td colSpan={6}>{details(a)}</td></tr>}

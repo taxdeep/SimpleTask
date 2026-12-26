@@ -80,7 +80,7 @@ function Tile({ label, value, notes, pct = null, warn = 100, warnText = '' }: { 
   const high = pct !== null && pct >= warn ? t('ops.high') : warnText;
   return (
     <div className="ops-tile">
-      <span className="ops-label">{label}{high && <em><AlertTriangle size={13} aria-hidden /> {high}</em>}</span>
+      <span className="ops-label">{label}{high && <em><AlertTriangle size={14} aria-hidden /> {high}</em>}</span>
       <b>{value}</b>
       {pct !== null && (
         <div className={high ? 'ops-meter high' : 'ops-meter'} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>

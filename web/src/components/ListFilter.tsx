@@ -1,6 +1,7 @@
 import { RefObject, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useLang } from '../lib/i18n';
+import { scrollBehavior } from '../lib/motion';
 
 /**
  * The list filter text, kept in the URL as `?q=` so the global search can
@@ -18,7 +19,7 @@ export function useListFilter<T extends HTMLElement = HTMLElement>(): [string, (
   const revealRef = useRef<T | null>(null);
   useEffect(() => {
     if (!q || document.activeElement?.closest('.list-filter')) return;
-    revealRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    revealRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
   }, [q]);
   function setQ(v: string) {
     setParams(

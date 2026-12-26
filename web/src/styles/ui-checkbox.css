@@ -33,7 +33,7 @@
   align-items: center;
   justify-content: center;
   background: var(--color-surface);
-  border: var(--border-width) solid var(--color-border-strong);
+  border: var(--border-width) solid var(--color-control-border);
   border-radius: var(--radius-sm);
   color: var(--n-0);
 }

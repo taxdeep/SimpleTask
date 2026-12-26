@@ -350,7 +350,7 @@ export default function IntakeReviewPage({ onBill }: {
     <div className="page">
       <main className="content ik-review">
         <header className="page-head">
-          <Link to={`${base}/intake`} className="back-link"><ArrowLeft size={15} /> {t('intake.title')}</Link>
+          <Link to={`${base}/intake`} className="back-link"><ArrowLeft size={16} /> {t('intake.title')}</Link>
           <h1>{r?.file_name}</h1>
           <div className="grow" />
           {r && visual && (
@@ -366,7 +366,7 @@ export default function IntakeReviewPage({ onBill }: {
             <button type="button" className="act" title={t('intake.retry')} aria-label={t('intake.retry')} onClick={retry}><RefreshCw size={14} /></button>
           )}
           {canEdit && r && posted === 0 && status !== 'reading' && (
-            <button type="button" className="act" title={t('intake.discard')} aria-label={t('intake.discard')} onClick={discard}><Trash2 size={14} /></button>
+            <button type="button" className="act danger" title={t('intake.discard')} aria-label={t('intake.discard')} onClick={discard}><Trash2 size={14} /></button>
           )}
           {editable && posted > 0 && <button type="button" className="act" onClick={() => undo()}><Undo2 size={14} /> {t('intake.undoAll')}</button>}
         </header>
@@ -450,7 +450,7 @@ export default function IntakeReviewPage({ onBill }: {
                                   : (
                                     <button type="button" className="ghost" aria-expanded={open === l.id} title={t('intake.details')} aria-label={`${t('intake.details')} ${l.description}`}
                                       onClick={() => setOpen(open === l.id ? '' : l.id)}>
-                                      {open === l.id ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                                      {open === l.id ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                                     </button>
                                   ))}
                               </td>
@@ -472,7 +472,7 @@ export default function IntakeReviewPage({ onBill }: {
                   </div>
                   {editable && (adding
                     ? <AddLine date={lines[lines.length - 1]?.date ?? r.period_end} onAdd={(l) => run(() => addIntakeLine(companyID, docID, l))} onClose={() => setAdding(false)} />
-                    : <button type="button" className="link ik-plus" onClick={() => setAdding(true)}><Plus size={13} /> {t('intake.addLine')}</button>)}
+                    : <button type="button" className="link ik-plus" onClick={() => setAdding(true)}><Plus size={14} /> {t('intake.addLine')}</button>)}
                 </div>
 
                 {editable && (

@@ -22,6 +22,7 @@ import ListFilter, { useListFilter } from '../components/ListFilter';
 import { REPORT_GROUPS, type AccountRole, type ChartAccount, type ChartInput } from '../lib/types';
 import { confirm } from '../ui';
 import { useCreateIntent } from '../lib/createIntent';
+import { scrollBehavior } from '../lib/motion';
 
 const emptyForm: ChartInput = {
   code: '', name: '', type: 'asset', currency: 'CAD', is_postable: true, report_group: '', parent_code: '',
@@ -149,7 +150,7 @@ export default function ChartAccountPage() {
       currency: a.currency, is_postable: a.is_postable,
       report_group: a.report_group, parent_code: a.parent_code, version: a.version,
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 
   async function handleReactivate(a: ChartAccount) {

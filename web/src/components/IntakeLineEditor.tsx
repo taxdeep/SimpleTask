@@ -55,7 +55,7 @@ function Splits({ line, accounts, taxes, busy, onEdit }: LineEditorProps) {
                 onFocus={() => { if (!r.amount && left > 0n) set(i, { amount: plainUnits(left) }); }}
                 onChange={(e) => set(i, { amount: e.target.value })} /></td>
               <td><input value={r.memo} aria-label={`${t('ledger.memo')} ${i + 1}`} onChange={(e) => set(i, { memo: e.target.value })} /></td>
-              <td><button type="button" className="ghost" aria-label={t('intake.discard')} onClick={() => setRows((x) => x.filter((_, n) => n !== i))}><Trash2 size={13} /></button></td>
+              <td><button type="button" className="ghost" aria-label={t('intake.discard')} onClick={() => setRows((x) => x.filter((_, n) => n !== i))}><Trash2 size={14} /></button></td>
             </tr>
           ))}
         </tbody>

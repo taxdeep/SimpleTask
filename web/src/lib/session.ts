@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { setItem } from './storage';
 
 /** The e-mail of who is logged in; '' while nobody is. */
 export const UserEmail = createContext('');
@@ -9,7 +10,7 @@ const KEY = 'citus.session';
 
 /** Tells the other tabs who is logged in now, '' for nobody. */
 export function announceSession(userId: string): void {
-  localStorage.setItem(KEY, userId);
+  setItem(KEY, userId);
 }
 
 /** Calls fn when another tab logs in or out. */

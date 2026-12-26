@@ -3,7 +3,7 @@
 .ui-segmented {
   display: inline-flex;
   height: var(--control-h-sm);
-  border: var(--border-width) solid var(--color-border-strong);
+  border: var(--border-width) solid var(--color-control-border);
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--color-surface);
@@ -20,7 +20,7 @@
   color: var(--color-text-secondary);
   background: var(--color-surface);
   border: none;
-  border-left: var(--border-width) solid var(--color-border-strong);
+  border-left: var(--border-width) solid var(--color-control-border);
   cursor: pointer;
   outline: none;
 }

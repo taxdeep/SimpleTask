@@ -31,7 +31,7 @@ export default function IntakeDocPage() {
     return (
       <div className="page">
         <main className="content ik-review">
-          {error && <><MessageBar tone="error" dismissible={false}>{error}</MessageBar><Link to={`/c/${companyID}/intake`} className="back-link"><ArrowLeft size={15} /> {t('intake.title')}</Link></>}
+          {error && <><MessageBar tone="error" dismissible={false}>{error}</MessageBar><Link to={`/c/${companyID}/intake`} className="back-link"><ArrowLeft size={16} /> {t('intake.title')}</Link></>}
         </main>
       </div>
     );

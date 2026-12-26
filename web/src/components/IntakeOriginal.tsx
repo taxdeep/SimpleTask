@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { useLang } from '../lib/i18n';
 import { intakeFileURL, type IntakeDoc } from '../lib/intake';
+import { getItem, setItem } from '../lib/storage';
 
 const HIDE_KEY = 'citus.intake.hideOriginal';
 
 /** Whether the original is hidden, remembered in this browser. */
 export function useHideOriginal(): [boolean, (hide: boolean) => void] {
-  const [hide, setHide] = useState(() => localStorage.getItem(HIDE_KEY) === '1');
-  return [hide, (h) => { localStorage.setItem(HIDE_KEY, h ? '1' : ''); setHide(h); }];
+  const [hide, setHide] = useState(() => getItem(HIDE_KEY) === '1');
+  return [hide, (h) => { setItem(HIDE_KEY, h ? '1' : ''); setHide(h); }];
 }
 
 /** The uploaded file, beside what was read from it. */

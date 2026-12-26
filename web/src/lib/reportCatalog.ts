@@ -1,4 +1,5 @@
 import type { TKey } from './i18n';
+import { getList, setJSON } from './storage';
 
 /**
  * The report catalogue shown on the reports home: every report Citus can
@@ -49,26 +50,17 @@ export const sectionKey = (s: ReportSection) => `rpt.section.${s}` as TKey;
 export const titleKey = (id: string) => `rpt.${id}` as TKey;
 export const descKey = (id: string) => `rpt.${id}.desc` as TKey;
 
-/** Favourites and recently opened reports, per company, in localStorage. */
+/** Favourites and recently opened reports, per company, remembered in this browser. */
 const favKey = (cid: string) => `citus.reports.fav.${cid}`;
 const recentKey = (cid: string) => `citus.reports.recent.${cid}`;
 const DEFAULT_FAV = ['pl', 'bs', 'tb'];
 
-function readList(key: string, fallback: string[]): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(key) ?? 'null');
-    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-export const readFavourites = (cid: string) => readList(favKey(cid), DEFAULT_FAV);
-export const writeFavourites = (cid: string, ids: string[]) => localStorage.setItem(favKey(cid), JSON.stringify(ids));
-export const readRecent = (cid: string) => readList(recentKey(cid), []);
+export const readFavourites = (cid: string) => getList(favKey(cid), DEFAULT_FAV);
+export const writeFavourites = (cid: string, ids: string[]) => setJSON(favKey(cid), ids);
+export const readRecent = (cid: string) => getList(recentKey(cid));
 
 /** Remember a report as opened (most recent first, at most 6). */
 export function noteOpened(cid: string, id: string) {
   const list = [id, ...readRecent(cid).filter((x) => x !== id)].slice(0, 6);
-  localStorage.setItem(recentKey(cid), JSON.stringify(list));
+  setJSON(recentKey(cid), list);
 }

@@ -37,6 +37,7 @@ import {
   type ReportSection,
 } from '../lib/reportCatalog';
 import type { Company } from '../lib/types';
+import { getList, setJSON } from '../lib/storage';
 
 const SECTION_ICON: Record<ReportSection, LucideIcon> = {
   overview: BarChart3,
@@ -77,13 +78,7 @@ export default function ReportsHome({ companyID, company, loaded }: { companyID:
   const [query, setQuery] = useState('');
   const [fav, setFav] = useState<string[]>(() => readFavourites(companyID));
   const [recent] = useState<string[]>(() => readRecent(companyID));
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
-    try {
-      return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]'));
-    } catch {
-      return new Set();
-    }
-  });
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(getList(COLLAPSED_KEY)));
   const searchRef = useRef<HTMLInputElement>(null);
 
   // "/" jumps to the search box.
@@ -151,7 +146,7 @@ export default function ReportsHome({ companyID, company, loaded }: { companyID:
       const n = new Set(s);
       if (n.has(id)) n.delete(id);
       else n.add(id);
-      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...n]));
+      setJSON(COLLAPSED_KEY, [...n]);
       return n;
     });
   }
@@ -181,7 +176,7 @@ export default function ReportsHome({ companyID, company, loaded }: { companyID:
           title={starLabel}
           aria-label={`${starLabel} · ${t(titleKey(r.id))}`}
         >
-          <Star size={15} fill={starred ? 'currentColor' : 'none'} />
+          <Star size={16} fill={starred ? 'currentColor' : 'none'} />
         </button>
       </li>
     );
@@ -223,7 +218,7 @@ export default function ReportsHome({ companyID, company, loaded }: { companyID:
         <header className="rh-head">
           <h1>{t('rpt.home.title')}</h1>
           <div className="rh-search">
-            <Search size={15} className="rh-search-icon" aria-hidden />
+            <Search size={16} className="rh-search-icon" aria-hidden />
             <input
               ref={searchRef}
               value={query}
@@ -250,7 +245,7 @@ export default function ReportsHome({ companyID, company, loaded }: { companyID:
                 {k.value === undefined ? '—' : fmtUnits(k.value)} <small>{cur}</small>
               </span>
               <span className={`rh-kpi-note${k.late ? ' late' : ''}`}>
-                {k.late && <AlertCircle size={12} aria-hidden />}
+                {k.late && <AlertCircle size={14} aria-hidden />}
                 {k.note}
               </span>
             </Link>

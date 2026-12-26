@@ -1,3 +1,4 @@
+import { getJSON, setJSON } from './storage';
 /**
  * Where a cheque's fields go on the paper, and what the user changed about
  * it. Kept in this browser, per account: it depends on the cheques and on
@@ -26,19 +27,11 @@ export const DEFAULT_SETUP: PrintSetup = { dateFormat: 'YYYYMMDD', company: fals
 const key = (companyID: string, account: string) => `citus.cheque.print.${companyID}.${account}`;
 
 export function loadSetup(companyID: string, account: string): PrintSetup {
-  try {
-    return { ...DEFAULT_SETUP, ...JSON.parse(localStorage.getItem(key(companyID, account)) ?? '{}') };
-  } catch {
-    return DEFAULT_SETUP;
-  }
+  return { ...DEFAULT_SETUP, ...getJSON<Partial<PrintSetup>>(key(companyID, account), {}) };
 }
 
 export function saveSetup(companyID: string, account: string, s: PrintSetup) {
-  try {
-    localStorage.setItem(key(companyID, account), JSON.stringify(s));
-  } catch {
-    // Without storage it lasts until the page is closed.
-  }
+  setJSON(key(companyID, account), s);
 }
 
 /** A date's parts in the chosen order: "2026-12-24" → [["Y","2026"],["M","12"],["D","24"]]. */

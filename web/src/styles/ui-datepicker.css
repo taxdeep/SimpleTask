@@ -16,7 +16,7 @@
   line-height: 20px;
   color: var(--color-text);
   background: var(--color-surface);
-  border: var(--border-width) solid var(--color-border-strong);
+  border: var(--border-width) solid var(--color-control-border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-none);
   outline: none;
@@ -28,7 +28,7 @@
 }
 
 .ui-datepicker:hover:not(.is-disabled):not(.is-readonly) {
-  border-color: var(--n-400);
+  border-color: var(--color-control-border-hover);
 }
 
 .ui-datepicker.is-readonly {
@@ -221,4 +221,9 @@
 
 .ui-datepicker-today:hover {
   text-decoration: underline;
+}
+
+.ui-datepicker-anchor svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
 }

@@ -26,7 +26,7 @@
   line-height: 20px; /* UI-FONT-012 */
   color: var(--color-text);
   background: var(--color-surface);
-  border: var(--border-width) solid var(--color-border-strong);
+  border: var(--border-width) solid var(--color-control-border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-none);
   outline: none;
@@ -37,7 +37,7 @@
 }
 
 .ui-searchbox input:hover {
-  border-color: var(--n-400);
+  border-color: var(--color-control-border-hover);
 }
 
 .ui-searchbox input:focus {

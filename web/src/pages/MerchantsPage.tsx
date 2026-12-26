@@ -118,7 +118,7 @@ export default function MerchantsPage() {
     <div className="page">
       <main className="content ik-page mr-page">
         <header className="page-head">
-          <Link to={`/c/${companyID}/intake`} className="back-link"><ArrowLeft size={15} /> {t('intake.title')}</Link>
+          <Link to={`/c/${companyID}/intake`} className="back-link"><ArrowLeft size={16} /> {t('intake.title')}</Link>
           <h1>{t('merchant.title')}</h1>
           <div className="grow" />
           {canEdit && !rows && <button type="button" className="act" disabled={busy || !m} onClick={learn}><BookOpen size={14} /> {t('merchant.learn')}</button>}
@@ -191,7 +191,7 @@ export default function MerchantsPage() {
                         {first && names(r.merchant).length > 0 && (
                           <div className="small muted mr-also">{t('merchant.also')}
                             {names(r.merchant).map((n) => (
-                              <span key={n}>{n}{canEdit && <button type="button" className="ghost" disabled={busy} title={t('merchant.split')} aria-label={`${t('merchant.split')} ${n}`} onClick={() => split(n)}><X size={12} /></button>}</span>
+                              <span key={n}>{n}{canEdit && <button type="button" className="ghost" disabled={busy} title={t('merchant.split')} aria-label={`${t('merchant.split')} ${n}`} onClick={() => split(n)}><X size={14} /></button>}</span>
                             ))}
                           </div>
                         )}
@@ -211,7 +211,7 @@ export default function MerchantsPage() {
                         {canEdit && first && merchants.length > 1 && (
                           <button type="button" className="ghost" disabled={busy} title={t('merchant.merge')} aria-label={`${t('merchant.merge')} ${r.merchant}`} onClick={() => { setMerging(r.merchant); setInto(''); setError(''); }}><Merge size={14} /></button>
                         )}
-                        {canEdit && <button type="button" className="ghost" disabled={busy} title={t('merchant.delete')} aria-label={`${t('merchant.delete')} ${who}`} onClick={() => forget(r)}><Trash2 size={14} /></button>}
+                        {canEdit && <button type="button" className="ghost danger" disabled={busy} title={t('merchant.delete')} aria-label={`${t('merchant.delete')} ${who}`} onClick={() => forget(r)}><Trash2 size={14} /></button>}
                       </td>
                     </tr>
                   );

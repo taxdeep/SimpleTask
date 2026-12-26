@@ -16,6 +16,7 @@ import type { BankAccount } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
 import { useRefreshOnFocus } from '../lib/refresh';
 import { confirm, MessageBar, Segmented } from '../ui';
+import { getItem, setItem } from '../lib/storage';
 
 const ACCEPT: Record<DocKind, string> = {
   statement: '.pdf,.jpg,.jpeg,.png,.webp,.csv,.txt,.ofx,.qfx,.qbo', bill: '.pdf,.jpg,.jpeg,.png,.webp',
@@ -40,7 +41,7 @@ export default function IntakePage() {
   const [docs, setDocs] = useState<IntakeDoc[] | null>(null);
   const bankList = useNeeded(async () => ((await listBankAccounts(companyID)) ?? []).filter((b) => b.is_active), [] as BankAccount[], [companyID]);
   const { data: banks } = bankList;
-  const [kind, setKind] = useState<DocKind>(() => (localStorage.getItem(KIND_KEY) === 'bill' ? 'bill' : 'statement'));
+  const [kind, setKind] = useState<DocKind>(() => (getItem(KIND_KEY) === 'bill' ? 'bill' : 'statement'));
   const [account, setAccount] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -134,13 +135,13 @@ export default function IntakePage() {
           <section className="card ik-upload">
             <div className="ik-kind">
               <Segmented value={kind} ariaLabel={t('intake.kindOf')} options={(['statement', 'bill'] as const).map((k) => ({ value: k, label: t(`intake.kindOf.${k}`) }))}
-                onChange={(k) => { localStorage.setItem(KIND_KEY, k); setKind(k as DocKind); }} />
+                onChange={(k) => { setItem(KIND_KEY, k); setKind(k as DocKind); }} />
               <span className="muted small">{t(`intake.hint.${kind}`)}</span>
             </div>
             <button type="button" className={`ik-drop${over ? ' over' : ''}`} disabled={uploading}
               onClick={() => picker.current?.click()} onDrop={drop}
               onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}>
-              <UploadCloud size={26} strokeWidth={1.5} aria-hidden />
+              <UploadCloud size={16} strokeWidth={1.5} aria-hidden />
               <b>{t(uploading ? 'intake.uploading' : 'intake.drop')}</b>
               <span>{t(bill ? 'intake.formatsBill' : 'intake.formats')}</span>
             </button>
@@ -187,7 +188,7 @@ export default function IntakePage() {
                         <button type="button" className="ghost" onClick={() => act(() => retryIntake(companyID, d.id))}>{t('intake.retry')}</button>
                       )}
                       {canEdit && !d.counts?.posted && !d.brief?.posted_no && d.status !== 'reading' && (
-                        <button type="button" className="ghost" title={t('intake.discard')} aria-label={`${t('intake.discard')} ${d.file_name}`} onClick={async () => {
+                        <button type="button" className="ghost danger" title={t('intake.discard')} aria-label={`${t('intake.discard')} ${d.file_name}`} onClick={async () => {
                           if (await confirm({ title: t('intake.discardAsk').replace('{f}', d.file_name), body: t('intake.discardBody'), confirmLabel: t('intake.discard'), danger: true })) act(() => discardIntake(companyID, d.id));
                         }}><Trash2 size={14} /></button>
                       )}

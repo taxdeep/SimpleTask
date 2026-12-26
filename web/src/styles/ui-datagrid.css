@@ -45,7 +45,7 @@
 .ui-datagrid thead th {
   position: sticky;
   top: 0;
-  z-index: var(--z-sticky);
+  z-index: calc(var(--z-sticky) + 1); /* over the sticky first and last columns */
   height: var(--header-row-h);
   background: var(--color-surface-alt);
   color: var(--color-text-secondary);
@@ -129,6 +129,13 @@
   z-index: var(--z-sticky);
 }
 
+/* The corners stay over both the head and the sticky columns. */
+.ui-datagrid thead th.is-check,
+.ui-datagrid thead th.is-first-data,
+.ui-datagrid thead th.is-actions {
+  z-index: calc(var(--z-sticky) + 2);
+}
+
 .ui-datagrid th.is-check,
 .ui-datagrid td.is-check,
 .ui-datagrid th.is-actions,
@@ -174,8 +181,8 @@
 
 .ui-datagrid-sort svg {
   flex: none;
-  width: var(--text-sm);
-  height: var(--text-sm);
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
   stroke-width: 1.5;
 }
 
@@ -183,7 +190,6 @@
   transform: rotate(180deg);
 }
 
-.ui-datagroid-sort,
 .ui-datagrid .is-numeric .ui-datagrid-sort {
   justify-content: flex-end;
 }
@@ -206,7 +212,7 @@
 .ui-datagrid tfoot td {
   position: sticky;
   bottom: 0;
-  z-index: var(--z-sticky);
+  z-index: calc(var(--z-sticky) + 1);
   height: var(--header-row-h);
   background: var(--color-surface-alt);
   font-weight: var(--font-weight-semibold);

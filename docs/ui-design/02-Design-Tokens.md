@@ -44,13 +44,14 @@
 | UI-COLOR-011 | `--color-surface` | `--n-0` | 面板、表格、对话框、输入框（可编辑） | — |
 | UI-COLOR-012 | `--color-surface-alt` | `--n-50` | 表头、行号列、工具栏、ActionBar、StatusBar、只读输入框 | — |
 | UI-COLOR-013 | `--color-surface-calc` | `--n-100` | 自动计算单元格、汇总行 | — |
-| UI-COLOR-014 | `--color-border` | `--n-200` | 面板边框、输入框边框、表格行分隔线 | — |
+| UI-COLOR-014 | `--color-border` | `--n-200` | 面板边框、表格行分隔线 | 不用于可操作控件 |
 | UI-COLOR-015 | `--color-border-strong` | `--n-300` | 表头下边线、合计行上边线、分区分隔线 | — |
+| UI-COLOR-017 | `--color-control-border` / `--color-control-border-hover` | `#7C8BA1` / `--n-500` | 输入框、下拉、日期、复选框、分段控件的边框与悬停 | 对白底与页面底色 ≥ 3:1；不用于分隔线 |
 | UI-COLOR-016 | `--color-hover` | `--n-50` | 行 hover、次要按钮 hover、菜单项 hover | — |
 | UI-COLOR-020 | `--color-text` | `--n-900` | 正文、金额、输入值 | — |
 | UI-COLOR-021 | `--color-text-secondary` | `--n-600` | 字段标签、表头文字、次要信息 | — |
-| UI-COLOR-022 | `--color-text-muted` | `--n-500` | 说明文字、行号、空值「—」、停用项 | 不用于需要阅读的金额 |
-| UI-COLOR-023 | `--color-text-placeholder` | `--n-400` | placeholder | 不用于任何真实数据 |
+| UI-COLOR-022 | `--color-text-muted` | `#5B6B82` | 说明文字、行号、空值「—」、停用项 | 不用于需要阅读的金额 |
+| UI-COLOR-023 | `--color-text-placeholder` | `--n-500` | placeholder | 不用于任何真实数据 |
 | UI-COLOR-024 | `--color-text-disabled` | `--n-400` | 禁用控件文字 | — |
 | UI-COLOR-025 | `--color-text-on-primary` | `--n-0` | 主按钮文字 | — |
 | UI-COLOR-030 | `--color-success` / `-bg` / `-border` | `--g-700` / `--g-50` / `--g-200` | 已结清、已平衡、成功提示 | 不用于正数金额着色 |
@@ -67,7 +68,7 @@
 | UI-COLOR-052 | `--color-rail-hover` | `--n-800` | 导航 hover 与当前项背景 | — |
 | UI-COLOR-053 | `--color-rail-active-text` | `--n-0` | 导航 hover/当前项文字 | — |
 | UI-COLOR-054 | `--color-rail-indicator` | `--b-500` | 当前项左侧 3px 指示条 | — |
-| UI-COLOR-055 | `--color-rail-group` | `--n-500` | 导航分组标题 | — |
+| UI-COLOR-055 | `--color-rail-group` | `--n-400` | 导航分组标题 | — |
 | UI-COLOR-060 | `--color-overlay` | `rgba(15,23,42,0.40)` | Dialog / Drawer 遮罩 | — |
 
 ### 1.3 单元格与控件状态色（UI-STATE-xxx）
@@ -131,7 +132,7 @@
 | UI-BORDER-001 | `--border-width` | 1px | 所有边框与分隔线 |
 | UI-BORDER-002 | `--focus-width` | 2px | 焦点环、当前单元格描边 |
 | UI-BORDER-003 | `--indicator-width` | 3px | 导航当前项指示条、MessageBar 左侧色条 |
-| UI-Z-001 | `--z-sticky` `--z-shell` `--z-popover` `--z-drawer` `--z-dialog` `--z-toast` `--z-tooltip` | 10 / 20 / 100 / 200 / 300 / 400 / 500 | 只能用这 7 层 |
+| UI-Z-001 | `--z-sticky` `--z-shell` `--z-drawer` `--z-dialog` `--z-popover` `--z-toast` `--z-tooltip` | 10 / 20 / 200 / 300 / 350 / 400 / 500 | 只能用这 7 层 |
 | UI-MOTION-001 | `--motion-fast` | `100ms linear` | 仅用于 hover 背景色、Drawer / Dialog / Toast 的出现（opacity）。其他一律无过渡 |
 
 ## 4. 尺寸（随密度变化，UI-SIZE-xxx）
@@ -167,7 +168,8 @@
 
 | 编号 | Token | 值 | 用途 |
 |---|---|---|---|
-| UI-SIZE-030 | `--icon-size` | 16px | 所有图标（线宽 1.5px）；导航图标同为 16px |
+| UI-SIZE-030 | `--icon-size` | 16px | 图标的默认尺寸（线宽 1.5px）；导航图标同为 16px |
+| UI-SIZE-033 | `--icon-size-sm` | 14px | 表格行内、徽标和小按钮里的图标 |
 | UI-SIZE-031 | `--row-num-w` | 36px | EditableDataGrid 行号列宽 |
 | UI-SIZE-032 | `--row-action-w` | 32px | EditableDataGrid 行删除列宽 |
 | UI-SIZE-033 | `--check-col-w` | 32px | 勾选列宽 |
@@ -207,7 +209,7 @@
 | 编号 | 级别 | 规则 |
 |---|---|---|
 | UI-ICON-001 | MUST | 图标统一使用 Lucide 图标集（`lucide-react`，按名称逐个 import）。MUST NOT 使用 emoji、图片或其他图标库作为界面图标（现有导航 emoji 全部替换）。 |
-| UI-ICON-002 | MUST | 尺寸 `--icon-size`，`stroke-width: 1.5`，颜色 `currentColor`。 |
+| UI-ICON-002 | MUST | 尺寸 `--icon-size`，表格行内用 `--icon-size-sm`，不用其他尺寸；`stroke-width: 1.5`，颜色 `currentColor`。 |
 | UI-ICON-003 | MUST | 只有图标没有文字的按钮必须有 `aria-label` 和 Tooltip（C-TOOLTIP）。 |
 
 图标名称表（唯一来源；未列出的图标 MUST NOT 使用）：

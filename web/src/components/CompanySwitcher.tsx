@@ -4,22 +4,16 @@ import { Check, ChevronDown } from 'lucide-react';
 import { myCompanies } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import type { Company } from '../lib/types';
+import { getItem, getList, setItem, setJSON } from '../lib/storage';
 
-/** localStorage: company ids, last opened first, and how many books the menu lists. */
+/** Remembered here: company ids, last opened first, and how many books the menu lists. */
 const RECENT = 'citus.books.recent';
 const SHOW = 'citus.books.show';
 const SIZES = [5, 10, 15, 20, 25];
 
-function readRecent(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(RECENT) ?? '[]');
-    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
-}
+const readRecent = () => getList(RECENT);
 const readShow = () => {
-  const n = Number(localStorage.getItem(SHOW));
+  const n = Number(getItem(SHOW));
   return SIZES.includes(n) ? n : 10;
 };
 
@@ -41,7 +35,7 @@ export default function CompanySwitcher({ companyID, name }: { companyID?: strin
 
   useEffect(() => {
     if (!companyID) return;
-    localStorage.setItem(RECENT, JSON.stringify([companyID, ...readRecent().filter((x) => x !== companyID)].slice(0, 50)));
+    setJSON(RECENT, [companyID, ...readRecent().filter((x) => x !== companyID)].slice(0, 50));
   }, [companyID]);
 
   // Read on each open, so a new company shows up.
@@ -143,7 +137,7 @@ export default function CompanySwitcher({ companyID, name }: { companyID?: strin
                 {t('books.show')}
                 <select value={show} onChange={(e) => {
                   setShow(Number(e.target.value));
-                  localStorage.setItem(SHOW, e.target.value);
+                  setItem(SHOW, e.target.value);
                 }}>
                   {SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>

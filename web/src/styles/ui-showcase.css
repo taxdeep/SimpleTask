@@ -3,7 +3,7 @@
   color: var(--color-text);
   background: var(--color-bg);
   font-size: var(--text-base);
-  line-height: var(--line-height-base);
+  line-height: 20px;
 }
 
 .ui-showcase-header {
@@ -36,7 +36,7 @@
 .ui-showcase-brand h1 {
   margin: 0;
   font-size: var(--text-lg);
-  line-height: var(--line-height-lg);
+  line-height: 24px;
   font-weight: var(--font-weight-semibold);
 }
 
@@ -129,7 +129,7 @@
 .ui-showcase-section-head h2 {
   margin: 0;
   font-size: var(--text-md);
-  line-height: var(--line-height-base);
+  line-height: 20px;
   font-weight: var(--font-weight-semibold);
 }
 

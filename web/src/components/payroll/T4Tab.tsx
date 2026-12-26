@@ -201,7 +201,7 @@ function Prepared({ f, busy, download, discard, filed }: { f: T4Filing; busy: bo
           </form>
         </li>
       </ol>
-      <button className="link" type="button" disabled={busy} onClick={discard}>{t('t4.discard')}</button>
+      <button className="link danger" type="button" disabled={busy} onClick={discard}>{t('t4.discard')}</button>
     </div>
   );
 }

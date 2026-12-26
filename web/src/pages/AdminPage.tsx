@@ -180,7 +180,7 @@ export default function AdminPage(_props: { userId?: string }) {
                   <td>{u.IsSysadmin ? t('common.yes') : '—'}</td>
                   <td><span className={u.Active ? 'badge-ok' : 'badge-muted'}>{u.Active ? 'active' : 'disabled'}</span></td>
                   <td>
-                    <button className="ghost" onClick={() => toggleActive(u)}>
+                    <button className={u.Active ? 'ghost danger' : 'ghost'} onClick={() => toggleActive(u)}>
                       {u.Active ? t('admin.disable') : t('admin.active')}
                     </button>
                   </td>

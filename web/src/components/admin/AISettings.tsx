@@ -193,7 +193,7 @@ export default function AISettings() {
                 <div className="grow" />
                 <button type="button" className="ghost act" disabled={busy} onClick={() => setOpen(`${p.id}/new`)}><Plus size={14} /> {t('ai.addModel')}</button>
                 <button type="button" className="ghost" disabled={busy} title={t('ai.edit')} aria-label={`${t('ai.edit')} ${p.name}`} onClick={() => setOpen(p.id)}><Pencil size={14} /></button>
-                <button type="button" className="ghost" disabled={busy} title={t('ai.delete')} aria-label={`${t('ai.delete')} ${p.name}`} onClick={() => remove(p.name, () => deleteAIProvider(p.id))}><Trash2 size={14} /></button>
+                <button type="button" className="ghost danger" disabled={busy} title={t('ai.delete')} aria-label={`${t('ai.delete')} ${p.name}`} onClick={() => remove(p.name, () => deleteAIProvider(p.id))}><Trash2 size={14} /></button>
               </div>
             )}
             {p.models.length > 0 && (
@@ -212,7 +212,7 @@ export default function AISettings() {
                       <td className="ops-actions">
                         {testButton(m.id, m.name)}
                         <button type="button" className="ghost" disabled={busy} title={t('ai.edit')} aria-label={`${t('ai.edit')} ${m.name}`} onClick={() => setOpen(`${p.id}/${m.id}`)}><Pencil size={14} /></button>
-                        <button type="button" className="ghost" disabled={busy} title={t('ai.delete')} aria-label={`${t('ai.delete')} ${m.name}`} onClick={() => remove(m.name, () => deleteAIModel(m.id))}><Trash2 size={14} /></button>
+                        <button type="button" className="ghost danger" disabled={busy} title={t('ai.delete')} aria-label={`${t('ai.delete')} ${m.name}`} onClick={() => remove(m.name, () => deleteAIModel(m.id))}><Trash2 size={14} /></button>
                       </td>
                     </tr>
                   )))}

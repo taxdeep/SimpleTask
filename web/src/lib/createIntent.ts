@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
+import { scrollBehavior } from './motion';
 
 /**
  * The "＋ New" menu opens a page with ?new=<form>. The page marks the form's
@@ -43,7 +44,7 @@ export function useCreateFocus() {
         else drop();
         return;
       }
-      el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      el.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
       el.querySelector<HTMLElement>(FIELD)?.focus({ preventScroll: true });
       el.classList.remove('create-flash');
       void el.offsetWidth; // restart the animation

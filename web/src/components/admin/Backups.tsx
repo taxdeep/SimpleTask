@@ -64,7 +64,7 @@ export default function Backups() {
                   <td className="muted small">{f.name}</td>
                   <td className="ops-actions">
                     <a className="ghost act" href={backupURL(f.name)} download={f.name}><Download size={14} /> {t('backup.download')}</a>
-                    <button className="ghost" type="button" disabled={working} title={t('backup.delete')} aria-label={`${t('backup.delete')} ${f.name}`} onClick={async () => {
+                    <button className="ghost danger" type="button" disabled={working} title={t('backup.delete')} aria-label={`${t('backup.delete')} ${f.name}`} onClick={async () => {
                       if (await confirm({ title: t('backup.deleteAsk').replace('{t}', when(f.at)), body: t('backup.deleteBody'), confirmLabel: t('backup.delete'), danger: true })) act(() => deleteBackup(f.name), 'backup.deleted');
                     }}><Trash2 size={14} /></button>
                   </td>

@@ -9,7 +9,7 @@
   line-height: 20px; /* UI-FONT-012: --text-base伴随行高 20px */
   color: var(--color-text);
   background: var(--color-surface);
-  border: var(--border-width) solid var(--color-border-strong);
+  border: var(--border-width) solid var(--color-control-border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-none);
   outline: none;
@@ -25,7 +25,7 @@
 
 /* Hover — not when Disabled (UI-INPUT-002). */
 .ui-input:hover:not(.is-disabled):not(.is-readonly) {
-  border-color: var(--n-400);
+  border-color: var(--color-control-border-hover);
 }
 
 /* Read-only — UI-STATE-002. */

@@ -85,7 +85,7 @@
 | 1 ID | `C-SEGMENTED` |
 | 2 用途 | 2～4 个互斥选项的即时切换，且切换的是**同一内容的呈现方式或范围**（语言 中 / EN；列表范围 我的 / 全部）。 |
 | 3 禁止用途 | 不用于切换页面内容分区（用 C-TABS）；不用于超过 4 项（用 C-SELECT）。 |
-| 4 尺寸 | 整体高 `--control-h-sm`；每段左右内边距 `--space-2`；字号 `--text-sm`；外边框 `--color-border-strong`，圆角 `--radius-md`；段之间 1px 分隔线。 |
+| 4 尺寸 | 整体高 `--control-h-sm`；每段左右内边距 `--space-2`；字号 `--text-sm`；外边框 `--color-control-border`，圆角 `--radius-md`；段之间 1px 分隔线。 |
 | 5 结构 | `role="radiogroup"` → 多个 `role="radio"` 按钮。 |
 | 6 状态 | 未选：背景 `--color-surface`、文字 `--color-text-secondary`；Hover：背景 `--color-hover`；选中：背景 `--color-primary-soft`、文字 `--color-primary`、字重 600；Disabled：UI-STATE-009。 |
 | 7 鼠标 | 点击某段即选中。 |

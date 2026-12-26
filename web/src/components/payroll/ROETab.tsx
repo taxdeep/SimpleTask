@@ -283,7 +283,7 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
                 </form>
               </li>
             </ol>
-            <button className="link" type="button" disabled={busy} onClick={async () => {
+            <button className="link danger" type="button" disabled={busy} onClick={async () => {
               if (await confirm({ title: t('roe.delete'), confirmLabel: t('roe.deleteYes'), danger: true })) await act(async () => { await deleteROE(companyID, x.id); release(); show(''); });
             }}>{t('roe.delete')}</button>
           </>

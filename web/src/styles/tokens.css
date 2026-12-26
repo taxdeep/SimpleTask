@@ -51,12 +51,15 @@
   --color-surface-calc: var(--n-100);
   --color-border: var(--n-200);
   --color-border-strong: var(--n-300);
+  /* 可操作控件的边界，对白底、页面底色都 ≥ 3:1（WCAG 1.4.11）；分隔线仍用上面两个。 */
+  --color-control-border: #7C8BA1;
+  --color-control-border-hover: var(--n-500);
   --color-hover: var(--n-50);
 
   --color-text: var(--n-900);
   --color-text-secondary: var(--n-600);
-  --color-text-muted: var(--n-500);
-  --color-text-placeholder: var(--n-400);
+  --color-text-muted: #5B6B82; /* 在 --color-bg 上也 ≥ 4.5:1 */
+  --color-text-placeholder: var(--n-500);
   --color-text-disabled: var(--n-400);
   --color-text-on-primary: var(--n-0);
 
@@ -85,7 +88,7 @@
   --color-rail-hover: var(--n-800);
   --color-rail-active-text: var(--n-0);
   --color-rail-indicator: var(--b-500);
-  --color-rail-group: var(--n-500);
+  --color-rail-group: var(--n-400);
 
   --color-overlay: rgba(15, 23, 42, 0.40);
 
@@ -130,9 +133,9 @@
 
   --z-sticky: 10;
   --z-shell: 20;
-  --z-popover: 100;
   --z-drawer: 200;
   --z-dialog: 300;
+  --z-popover: 350; /* 菜单、下拉也会在对话框里打开 */
   --z-toast: 400;
   --z-tooltip: 500;
 
@@ -164,6 +167,7 @@
 
   /* 不随密度变化的固定尺寸。 */
   --icon-size: 16px;
+  --icon-size-sm: 14px; /* 表格行内、徽标和小按钮 */
   --row-num-w: 36px;
   --row-action-w: 32px;
   --check-col-w: 32px;

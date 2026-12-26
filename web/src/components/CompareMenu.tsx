@@ -97,7 +97,7 @@ export default function CompareMenu({ groups, value, onChange }: {
                           return (
                             <button key={x.id} type="button" role="menuitemcheckbox" aria-checked={ticked}
                               onClick={() => (ticked ? remove(x.id) : add(x.id))}>
-                              <span className="cmp-box">{ticked && <Check size={12} strokeWidth={3} aria-hidden />}</span>
+                              <span className="cmp-box">{ticked && <Check size={14} strokeWidth={3} aria-hidden />}</span>
                               {x.label}
                             </button>
                           );

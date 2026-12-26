@@ -23,6 +23,7 @@ import type { Party, PartyInput } from '../lib/types';
 import type { TaxCode } from '../lib/api';
 import { taxOptions } from '../lib/partyLabel';
 import { confirm } from '../ui';
+import { scrollBehavior } from '../lib/motion';
 
 type Kind = 'customer' | 'vendor';
 
@@ -126,7 +127,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
       address: p.address, tax_reg_no: p.tax_reg_no, currency: p.currency,
       notes: p.notes, default_tax_code: p.default_tax_code ?? '', version: p.version,
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 
   async function handleDelete(p: Party) {

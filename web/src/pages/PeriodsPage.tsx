@@ -144,12 +144,12 @@ export default function PeriodsPage() {
         </div>
 
         <section className="card list-card">
-          <div className="form-row" style={{ marginBottom: 12, alignItems: 'center' }}>
+          <div className="form-row period-tools">
             <select
               value={closeYear ?? currentYear}
               onChange={(e) => setCloseYear(Number(e.target.value))}
               aria-label={t('period.year')}
-              style={{ width: 96 }}
+              className="w-90"
             >
               {(years.includes(currentYear) ? years : [currentYear, ...years]).map((y) => (
                 <option key={y} value={y}>{y}</option>
@@ -158,14 +158,14 @@ export default function PeriodsPage() {
             <button className="primary" onClick={handleYearEnd} disabled={busy}>{t('period.yearEnd')}</button>
             <span className="muted">{t('period.yearEndHint')}</span>
           </div>
-          <div className="form-row" style={{ marginBottom: 12, alignItems: 'center' }}>
+          <div className="form-row period-tools">
             <input
               value={openYear}
               onChange={(e) => setOpenYear(e.target.value.replace(/\D/g, '').slice(0, 4))}
               placeholder={String((years[years.length - 1] ?? currentYear) - 1)}
               inputMode="numeric"
               aria-label={t('period.openYear')}
-              style={{ width: 96 }}
+              className="w-90"
             />
             <button className="ghost" onClick={handleOpenYear} disabled={busy || !openYear}>{t('period.openYear')}</button>
             <span className="muted">{t('period.openYearHint')}</span>

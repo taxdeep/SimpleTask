@@ -92,7 +92,7 @@ function ReportTabs({ companyID, active }: { companyID: string; active: Tab | Ag
   return (
     <div className="report-tabs no-print">
       <Link className="pill link report-home-link" to={`/c/${companyID}/reports`}>
-        <ArrowLeft size={13} /> {t('report.allReports')}
+        <ArrowLeft size={14} /> {t('report.allReports')}
       </Link>
       {[...TABS, 'ar_aging' as const, 'ap_aging' as const].map((id) => (
         <button

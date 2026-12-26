@@ -8,6 +8,7 @@ import { differs, newTab, useLeaveGuard } from '../../lib/leaveGuard';
 import { fmtUnits, toUnits } from '../../lib/money';
 import { FREQUENCIES, missingForT4, nextEmployeeNo, PROVINCES, vacationRateLow } from '../../lib/payroll';
 import type { DeductionType, Employee, PaymentMethod, RecurringDeduction, VacationMethod, YTDOpening } from '../../lib/types';
+import { scrollBehavior } from '../../lib/motion';
 
 const fmt = (s: string | undefined) => fmtUnits(toUnits(s));
 
@@ -92,7 +93,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
   async function startEdit(id: string) {
     try {
       start(await getEmployee(companyID, id));
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: scrollBehavior() });
     } catch (e) {
       say.error(e);
     }
@@ -396,7 +397,7 @@ function YTDForm({ companyID, employee, onSaved, say }: {
   }
 
   return (
-    <form onSubmit={save} style={{ marginTop: 24, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+    <form onSubmit={save} className="pr-ytd">
       <h3>{t('payroll.ytdTitle')}</h3>
       <p className="muted small">{t('payroll.ytdHint')}</p>
       <div className="form-row">

@@ -573,10 +573,10 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
                 onCellKey={onCellKey}
                 rowActions={(idx) => (
                   <span className="je-row-actions">
-                    <button className="ghost" tabIndex={-1} title={t('je.row.insert')} aria-label={t('je.row.insert')} onClick={() => insertAbove(idx)}><ListPlus size={13} /></button>
-                    <button className="ghost" tabIndex={-1} title={t('je.row.duplicate')} aria-label={t('je.row.duplicate')} onClick={() => duplicate(idx)}><Copy size={13} /></button>
-                    <button className="ghost" tabIndex={-1} title={t('je.row.up')} aria-label={t('je.row.up')} disabled={idx === 0} onClick={() => moveLine(idx, -1)}><ArrowUp size={13} /></button>
-                    <button className="ghost" tabIndex={-1} title={t('je.row.down')} aria-label={t('je.row.down')} disabled={idx === lines.length - 1} onClick={() => moveLine(idx, 1)}><ArrowDown size={13} /></button>
+                    <button className="ghost" tabIndex={-1} title={t('je.row.insert')} aria-label={t('je.row.insert')} onClick={() => insertAbove(idx)}><ListPlus size={14} /></button>
+                    <button className="ghost" tabIndex={-1} title={t('je.row.duplicate')} aria-label={t('je.row.duplicate')} onClick={() => duplicate(idx)}><Copy size={14} /></button>
+                    <button className="ghost" tabIndex={-1} title={t('je.row.up')} aria-label={t('je.row.up')} disabled={idx === 0} onClick={() => moveLine(idx, -1)}><ArrowUp size={14} /></button>
+                    <button className="ghost" tabIndex={-1} title={t('je.row.down')} aria-label={t('je.row.down')} disabled={idx === lines.length - 1} onClick={() => moveLine(idx, 1)}><ArrowDown size={14} /></button>
                   </span>
                 )}
                 cols={[

@@ -143,7 +143,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
         <header className="page-head">
           <Link className="ghost back-link" to={`${base}${inv ? '' : `?tab=${COLL[mod][kind]}`}`}><ArrowLeft size={14} /> {m('back')}</Link>
           <div className="grow" />
-          {act && <button className="ghost act" onClick={() => { setReason(''); setVoidError(''); setVoiding(true); }}><Ban size={14} /> {m('void')}</button>}
+          {act && <button className="ghost act danger" onClick={() => { setReason(''); setVoidError(''); setVoiding(true); }}><Ban size={14} /> {m('void')}</button>}
           {d && !isVoid && mod === 'ap' && kind === 'payments' && d.method === 'cheque' && d.reference && (
             <Link className="ghost act" to={printPath(companyID, 'ap', d.id)}><Printer size={14} /> {t('chq.print')}</Link>
           )}
@@ -237,7 +237,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
                       <td>{inv ? a.created_at.slice(0, 10) : a.doc_date}</td>
                       <td className="num">{amt(a.amount)}</td>
                       {inv && act && (
-                        <td className="num"><button className="link" disabled={busy} onClick={() => removeAllocation(a.id, `${a.payment_no} · ${amt(a.amount)}`)}>{t('alloc.remove')}</button></td>
+                        <td className="num"><button className="link danger" disabled={busy} onClick={() => removeAllocation(a.id, `${a.payment_no} · ${amt(a.amount)}`)}>{t('alloc.remove')}</button></td>
                       )}
                     </tr>
                   );

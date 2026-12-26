@@ -321,7 +321,7 @@ export default function RunWizard(p: Props) {
           <li key={s} className={s === step ? 'active' : i < at || !draft ? 'past' : ''}>
             <button type="button" disabled={busy || (draft && (s === 'done' || lines.length === 0 && i > 0))}
               aria-current={s === step ? 'step' : undefined} onClick={() => s !== step && go(s)}>
-              <i>{i < at || (!draft && s !== step) ? <Check size={12} /> : i + 1}</i> {t(`payroll.step.${s}` as TKey)}
+              <i>{i < at || (!draft && s !== step) ? <Check size={14} /> : i + 1}</i> {t(`payroll.step.${s}` as TKey)}
             </button>
           </li>
         ))}

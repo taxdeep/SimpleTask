@@ -12,6 +12,7 @@ import {
   BarChart3, Banknote, BookOpen, Building2, ChevronDown, ChevronRight, FileText, Landmark,
   LayoutDashboard, Library, Receipt, Settings, type LucideIcon,
 } from 'lucide-react';
+import { getJSON, setJSON } from '../lib/storage';
 
 /**
  * AppShell — the two-column layout:
@@ -97,19 +98,13 @@ export default function AppShell({
     ...(isSysadmin ? [{ to: '/admin', key: 'nav.admin' }] : []),
   ].map((n) => ({ to: n.to, key: n.key, icon: '' }));
 
-  // Group expansion, remembered (UI-BL-013: localStorage
+  // Group expansion, remembered (UI-BL-013:
   // 'citus.ui.rail.groups', { "ar": true, … }); the current page's group is
   // always open.
-  const [groups, setGroups] = useState<Record<string, boolean>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('citus.ui.rail.groups') ?? '{}') as Record<string, boolean>;
-    } catch {
-      return {};
-    }
-  });
+  const [groups, setGroups] = useState<Record<string, boolean>>(() => getJSON('citus.ui.rail.groups', {}));
   const toggle = (id: string, now: boolean) => setGroups((g) => {
     const n = { ...g, [id]: !now };
-    localStorage.setItem('citus.ui.rail.groups', JSON.stringify(n));
+    setJSON('citus.ui.rail.groups', n);
     return n;
   });
 
@@ -182,8 +177,8 @@ export default function AppShell({
                 <Icon className="shell-rail-icon" size={16} strokeWidth={1.5} aria-hidden />
                 <span className="shell-rail-label">{t(n.key as any)}</span>
                 {!here && (expanded
-                  ? <ChevronDown className="shell-rail-caret" size={12} aria-hidden />
-                  : <ChevronRight className="shell-rail-caret" size={12} aria-hidden />)}
+                  ? <ChevronDown className="shell-rail-caret" size={14} aria-hidden />
+                  : <ChevronRight className="shell-rail-caret" size={14} aria-hidden />)}
               </button>
               {expanded && n.items.map((c) => (
                 <Link key={c.to} to={c.to} className={`shell-rail-item sub ${active(c.to) ? 'active' : ''}`} title={t(c.key as any)}>

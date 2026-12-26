@@ -199,7 +199,7 @@ export default function DocListPage({ mod }: { mod: Mod }) {
     return (
       <th className={num ? 'num' : undefined} aria-sort={dir === 'up' ? 'ascending' : dir === 'down' ? 'descending' : undefined}>
         <button type="button" className="ar-sort" onClick={() => patch({ sort: dir === '' ? first : dir === 'up' ? `-${by}` : by })}>
-          {label}{dir === 'up' && <ArrowUp size={12} aria-hidden />}{dir === 'down' && <ArrowDown size={12} aria-hidden />}
+          {label}{dir === 'up' && <ArrowUp size={14} aria-hidden />}{dir === 'down' && <ArrowDown size={14} aria-hidden />}
         </button>
       </th>
     );
@@ -211,11 +211,11 @@ export default function DocListPage({ mod }: { mod: Mod }) {
         <header className="page-head">
           <h1>{m('title')}</h1>
           <div className="grow" />
-          {canPost && !inv && <Link className="btn-primary-link" to={newPath(companyID, mod, tab)}><Plus size={15} /> {m(`new.${tab}`)}</Link>}
+          {canPost && !inv && <Link className="btn-primary-link" to={newPath(companyID, mod, tab)}><Plus size={16} /> {m(`new.${tab}`)}</Link>}
           {canPost && inv && (
             <>
               <Link className="ghost act" to={newPath(companyID, mod, 'payments')}>{m('new.payments')}</Link>
-              <Link className="btn-primary-link" to={newPath(companyID, mod, 'docs')}><Plus size={15} /> {m('new.docs')}</Link>
+              <Link className="btn-primary-link" to={newPath(companyID, mod, 'docs')}><Plus size={16} /> {m('new.docs')}</Link>
             </>
           )}
         </header>

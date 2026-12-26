@@ -35,6 +35,7 @@ import { useCreateIntent } from '../lib/createIntent';
 import { lastBankKey } from '../components/CreateMenu';
 import ChequeTag from '../components/ChequeTag';
 import { useChequeBooks } from '../lib/cheques';
+import { setItem } from '../lib/storage';
 
 const money = (s: string) => fmtUnits(toUnits(s));
 
@@ -191,7 +192,7 @@ export default function BankPage() {
 
   // The "＋ New" menu prefers the account last opened here.
   useEffect(() => {
-    if (selectedId) localStorage.setItem(lastBankKey(companyID), selectedId);
+    if (selectedId) setItem(lastBankKey(companyID), selectedId);
   }, [companyID, selectedId]);
 
   // "＋ New" menu: open the asked-for form.
@@ -596,7 +597,7 @@ export default function BankPage() {
                   <div className="bank-acct-btns">
                     <button className="ghost small" type="button" onClick={() => startEdit()} disabled={busy}>{t('bank.edit')}</button>
                     {selected.is_active ? (
-                      <button className="ghost small" type="button" onClick={() => setActive(selected, false)} disabled={busy}>{t('bank.deactivate')}</button>
+                      <button className="ghost small danger" type="button" onClick={() => setActive(selected, false)} disabled={busy}>{t('bank.deactivate')}</button>
                     ) : (
                       <button className="ghost small" type="button" onClick={() => setActive(selected, true)} disabled={busy}>{t('bank.reactivate')}</button>
                     )}
@@ -727,7 +728,7 @@ export default function BankPage() {
                               </td>
                               <td className="nowrap">
                                 {canVoid && (
-                                  <button className="link" type="button" disabled={busy} onClick={() => handleVoid(l)}>
+                                  <button className="link danger" type="button" disabled={busy} onClick={() => handleVoid(l)}>
                                     {t('bank.voidAction')}
                                   </button>
                                 )}

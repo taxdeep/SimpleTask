@@ -188,7 +188,7 @@ export default function AllocationPanel(props: {
               <td>{docPath ? <Link to={docPath(a.doc_id)}>{a.doc_no}</Link> : a.doc_no}</td>
               <td>{a.doc_date}</td>
               <td className="num">{fmtUnits(toUnits(a.amount))}</td>
-              <td className="num"><button className="link" disabled={busy} onClick={() => remove(a)}>{t('alloc.remove')}</button></td>
+              <td className="num"><button className="link danger" disabled={busy} onClick={() => remove(a)}>{t('alloc.remove')}</button></td>
             </tr>
           ))}
         </tbody>

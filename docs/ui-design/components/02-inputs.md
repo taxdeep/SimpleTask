@@ -7,8 +7,8 @@
 
 | 编号 | 级别 | 规则 |
 |---|---|---|
-| UI-INPUT-001 | MUST | 高 `--control-h`；左右内边距 `--control-px`；字号 `--text-base`；圆角 `--radius-md`；边框 `--border-width` `--color-border-strong`；背景按状态 UI-STATE-001/002/009/010；无阴影、无内阴影。 |
-| UI-INPUT-002 | MUST | Hover（非 Disabled）：边框 `--n-400`。Focus：UI-STATE-008。Invalid：UI-STATE-010；Invalid + Focus：焦点环颜色改为 `--color-error-solid`。 |
+| UI-INPUT-001 | MUST | 高 `--control-h`；左右内边距 `--control-px`；字号 `--text-base`；圆角 `--radius-md`；边框 `--border-width` `--color-control-border`；背景按状态 UI-STATE-001/002/009/010；无阴影、无内阴影。 |
+| UI-INPUT-002 | MUST | Hover（非 Disabled）：边框 `--color-control-border-hover`。Focus：UI-STATE-008。Invalid：UI-STATE-010；Invalid + Focus：焦点环颜色改为 `--color-error-solid`。 |
 | UI-INPUT-003 | MUST | 聚焦文本类控件时**全选**已有内容（`onFocus → select()`），鼠标点击聚焦时也全选（第二次点击才定位光标）。SearchBox 例外：不全选。 |
 | UI-INPUT-004 | MUST | 宽度由父级（C-FIELD 的 `width`）决定，控件自身 `width: 100%`。 |
 | UI-INPUT-005 | MUST | placeholder 只用于格式示例（如 `YYYY-MM-DD`）或搜索提示，颜色 `--color-text-placeholder`；MUST NOT 用作标签或必填提示。 |
@@ -121,7 +121,7 @@
 | 1 ID | `C-CHECKBOX` |
 | 2 用途 | 独立的布尔值（「停用」「显示零余额」）；表格行勾选（对账、核销）。 |
 | 3 禁止用途 | 互斥选项（C-SEGMENTED / C-SELECT）；触发立即执行的操作（用 C-BUTTON）。 |
-| 4 尺寸 | 方框 `--checkbox-size`，边框 1px `--color-border-strong`，圆角 `--radius-sm`；与文字间距 `--space-1-5`；整体可点击区高 `--control-h-sm`。 |
+| 4 尺寸 | 方框 `--checkbox-size`，边框 1px `--color-control-border`，圆角 `--radius-sm`；与文字间距 `--space-1-5`；整体可点击区高 `--control-h-sm`。 |
 | 5 结构 | `<label>` → 视觉隐藏的 `<input type="checkbox">` + 自绘方框 + 文字。表格中无文字时须 `aria-label`。 |
 | 6 状态 | 未选：背景 `--color-surface`；选中：背景与边框 `--color-primary`，白色 `Check`（12px，线宽 2）；半选（`indeterminate`，仅表头全选）：背景 `--color-primary`，白色横线；Hover：边框 `--color-primary`；Disabled：UI-STATE-009；Focus：UI-STATE-008 画在方框上。 |
 | 7 鼠标 | 点击方框或文字切换。表格行勾选列：点击该单元格任意位置切换。 |

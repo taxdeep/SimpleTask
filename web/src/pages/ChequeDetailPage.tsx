@@ -72,7 +72,7 @@ export default function ChequeDetailPage() {
         <header className="page-head">
           <Link className="ghost back-link" to={`${base}${c ? `?account=${encodeURIComponent(c.account_code)}` : ''}`}><ArrowLeft size={14} /> {t('nav.cheques')}</Link>
           <div className="grow" />
-          {c && canPost && !isVoid && <button className="ghost act" disabled={busy} onClick={doVoid}><Ban size={14} /> {t('bank.voidAction')}</button>}
+          {c && canPost && !isVoid && <button className="ghost act danger" disabled={busy} onClick={doVoid}><Ban size={14} /> {t('bank.voidAction')}</button>}
           {c && canPost && <Link className="ghost act" to={`${base}/new?copy=${c.id}`}><Copy size={14} /> {t('chq.copy')}</Link>}
           {c && !isVoid && <Link className="btn-primary-link" to={printPath(companyID, 'bank', c.id)}><Printer size={14} /> {t('chq.print')}</Link>}
         </header>

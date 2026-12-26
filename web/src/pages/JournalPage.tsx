@@ -118,7 +118,7 @@ export default function JournalPage() {
           <div className="grow" />
           {canPost && (
             <Link className="btn-primary-link" to={`/c/${companyID}/entries/new`}>
-              <Plus size={15} /> {t('je.new')}
+              <Plus size={16} /> {t('je.new')}
             </Link>
           )}
         </header>

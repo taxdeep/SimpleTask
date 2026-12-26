@@ -32,7 +32,7 @@
   top: 0;
   left: 0;
   right: 0;
-  z-index: var(--z-popover);
+  z-index: calc(var(--z-sticky) + 3); /* over a sticky table head, under menus */
   height: 2px;
   overflow: hidden;
   pointer-events: none;
@@ -79,8 +79,4 @@
   height: 8px;
   border-radius: var(--radius-sm);
   background: var(--n-200);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ui-loading-bar-track { animation: none; }
 }

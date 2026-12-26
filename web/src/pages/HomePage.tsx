@@ -46,7 +46,7 @@ export default function HomePage({ isSysadmin = false }: { isSysadmin?: boolean 
           <p className="muted">{t('home.subtitle')}</p>
         </div>
 
-        <section style={{ marginBottom: 18 }}>
+        <section className="home-books">
           <div className="home-section-head">
             <h2>{scope === 'all' ? t('home.booksAll') : t('home.books')}</h2>
             {isSysadmin && (

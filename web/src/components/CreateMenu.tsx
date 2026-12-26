@@ -4,8 +4,9 @@ import { Plus } from 'lucide-react';
 import { listBankAccounts } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
 import type { BankAccount } from '../lib/types';
+import { getItem } from '../lib/storage';
 
-/** localStorage key of the bank account last opened on the bank page. */
+/** Storage key of the bank account last opened on the bank page. */
 export const lastBankKey = (companyID: string) => `citus.bank.last.${companyID}`;
 
 type Item = { key: TKey; to: string };
@@ -68,7 +69,7 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
   // Banking: the account last used on the bank page, else the first active
   // one; deposits go to a bank account, card payments to a card.
   const active = (banks ?? []).filter((b) => b.is_active);
-  const last = localStorage.getItem(lastBankKey(companyID)) ?? '';
+  const last = getItem(lastBankKey(companyID)) ?? '';
   const prefer = (list: BankAccount[]) => list.find((b) => b.id === last) ?? list[0];
   const anyAcc = prefer(active);
   const bankAcc = prefer(active.filter((b) => b.kind !== 'credit_card'));

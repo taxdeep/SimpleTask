@@ -26,6 +26,7 @@ import { RateField, useExchangeRate } from '../components/ExchangeRate';
 import LineGrid from '../components/LineGrid';
 import LoadProblem from '../components/LoadProblem';
 import { Combobox as PayeeBox, DatePicker, MessageBar, Select, toast } from '../ui';
+import { getItem } from '../lib/storage';
 
 interface DraftLine {
   id: number;
@@ -111,7 +112,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
   const [open, setOpen] = useState<DocRow[]>([]);
 
   const [accountID, setAccountID] = useState(() => {
-    const last = localStorage.getItem(lastBankKey(companyID));
+    const last = getItem(lastBankKey(companyID));
     const first = accounts.find((a) => a.gl_code === wanted) ?? accounts.find((a) => a.id === from?.account_id)
       ?? accounts.find((a) => a.id === last) ?? accounts[0];
     return first.id;

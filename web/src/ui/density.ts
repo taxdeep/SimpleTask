@@ -1,6 +1,8 @@
 // 密度状态：默认 Compact（UI-DENSITY-001）；视口过矮时强制 Compact
 // （UI-DENSITY-004）。强制逻辑不覆盖用户偏好，视口恢复后自动还原。
 
+import { getItem, setItem } from '../lib/storage';
+
 export type Density = 'compact' | 'comfortable';
 
 const STORAGE_KEY = 'citus.ui.density';
@@ -12,19 +14,11 @@ export function isComfortableAvailable(): boolean {
 }
 
 export function readDensity(): Density {
-  try {
-    return localStorage.getItem(STORAGE_KEY) === 'comfortable' ? 'comfortable' : 'compact';
-  } catch {
-    return 'compact';
-  }
+  return getItem(STORAGE_KEY) === 'comfortable' ? 'comfortable' : 'compact';
 }
 
 export function writeDensity(density: Density): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, density);
-  } catch {
-    // 存储不可用时只影响持久化，本次会话的密度仍生效。
-  }
+  setItem(STORAGE_KEY, density);
   applyDensity();
 }
 

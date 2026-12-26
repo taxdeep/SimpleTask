@@ -1,6 +1,4 @@
-/* Base reset and global rules. This file is loaded BEFORE the legacy
-   styles.css so legacy pages keep their exact appearance during migration;
-   new pages opt in once html[data-shell="v2"] is set (TASK-030). */
+/* Base reset and global rules, loaded BEFORE the legacy styles.css. */
 
 * {
   box-sizing: border-box;
@@ -17,11 +15,15 @@ html {
   font-variant-numeric: var(--font-numeric);
 }
 
-/* UI-LAYOUT-001: shell fills the viewport and body never scrolls. Scoped to
-   v2 so legacy pages keep document scrolling until TASK-030 opens the shell. */
-html[data-shell="v2"],
-html[data-shell="v2"] body,
-html[data-shell="v2"] #root {
-  height: 100%;
-  overflow: hidden;
+/* The user asked the system for less motion. Not 0: a dialog is taken away
+   when its transition ends. Scrolling from code: lib/motion.ts. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

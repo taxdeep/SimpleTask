@@ -24,6 +24,7 @@ import type { ComboOption } from '../components/Combobox';
 import type { BankAccount, ChartAccount, RecLine, RecReport, Reconciliation } from '../lib/types';
 import { useRefreshOnFocus } from '../lib/refresh';
 import { confirm } from '../ui';
+import { getItem, setItem } from '../lib/storage';
 
 /** Last day of the month before `iso` (a typical statement date). */
 function lastMonthEnd(iso: string): string {
@@ -74,7 +75,7 @@ function defaultStatementDate(history: Reconciliation[], account?: BankAccount):
 const money = (s: string) => fmtUnits(toUnits(s));
 const moneyU = (u: bigint) => fmtUnits(u);
 
-/** localStorage key: last reconciled account, isolated per company. */
+/** Remembered here: last reconciled account, isolated per company. */
 const lastAccountKey = (companyID: string) => `citus.recon.lastAccount.${companyID}`;
 
 /**
@@ -155,7 +156,7 @@ export default function ReconcilePage() {
         if (!alive) return;
         setAccounts(accs ?? []);
         setChart(ch ?? []);
-        const wanted = params.get('account') || localStorage.getItem(lastAccountKey(companyID)) || '';
+        const wanted = params.get('account') || getItem(lastAccountKey(companyID)) || '';
         const pick = accs?.find((a) => a.id === wanted) ?? accs?.[0];
         if (pick) setAccountID(pick.id);
       })
@@ -167,7 +168,7 @@ export default function ReconcilePage() {
 
   // Remember account selection.
   useEffect(() => {
-    if (accountID) localStorage.setItem(lastAccountKey(companyID), accountID);
+    if (accountID) setItem(lastAccountKey(companyID), accountID);
   }, [accountID, companyID]);
 
   // Load the account's reconciliation history; open a draft if present.
@@ -460,7 +461,7 @@ export default function ReconcilePage() {
                 {editing && diff === 0n && !statementChanged && <p className="ok small">{t('recon.balanced')}</p>}
                 {editing ? (
                   <>
-                    <button className="ghost" disabled={busy} onClick={discard}>{t('recon.discard')}</button>
+                    <button className="ghost danger" disabled={busy} onClick={discard}>{t('recon.discard')}</button>
                     <button className="primary" disabled={busy || diff !== 0n || statementChanged} onClick={complete}>{t('recon.reconcileNow')}</button>
                   </>
                 ) : (

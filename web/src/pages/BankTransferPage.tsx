@@ -259,7 +259,7 @@ export default function BankTransferPage() {
                       </td>
                       <td className="nowrap">
                         {!isVoid && (
-                          <button className="link" type="button" disabled={busy} onClick={() => voidTransfer(tr)}>{t('bank.voidAction')}</button>
+                          <button className="link danger" type="button" disabled={busy} onClick={() => voidTransfer(tr)}>{t('bank.voidAction')}</button>
                         )}
                       </td>
                     </tr>
