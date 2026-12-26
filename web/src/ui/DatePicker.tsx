@@ -27,6 +27,8 @@ export interface DatePickerProps {
   readOnly?: boolean;
   disabled?: boolean;
   invalid?: boolean;
+  /** Its form is not submitted while this is empty. */
+  required?: boolean;
   ariaLabel?: string;
   /** Grid cell editor: no border/radius/background (05 §B.6). */
   inGrid?: boolean;
@@ -141,15 +143,17 @@ export function DatePicker({
   readOnly = false,
   disabled = false,
   invalid = false,
+  required = false,
   ariaLabel,
   inGrid = false,
   onKeyDown,
   id,
 }: DatePickerProps) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const gridId = useId();
+  const errorId = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<'invalid' | 'outOfRange' | null>(null);
   const [open, setOpen] = useState(false);
@@ -168,7 +172,11 @@ export function DatePicker({
   const display = draft ?? value;
   const resolvedYear = defaultYear ?? new Date().getFullYear();
   const isInvalid = invalid || error !== null;
-  const errorText = error === 'outOfRange' ? t('ui.date.outOfRange') : t('ui.date.invalid');
+  const errorText = error ? t(error === 'outOfRange' ? 'ui.date.outOfRange' : 'ui.date.invalid') : '';
+
+  // What is typed is not what `value` says: the form must not go out with the
+  // old date (lib/validity.ts asks the same of the screens without a form).
+  useEffect(() => inputRef.current?.setCustomValidity(errorText), [errorText]);
 
   function commit() {
     if (draft === null) return;
@@ -228,6 +236,7 @@ export function DatePicker({
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing) return;
     // Caller handler wins: preventDefault short-circuits internal logic.
     onKeyDown?.(e);
     if (e.defaultPrevented) return;
@@ -312,6 +321,8 @@ export function DatePicker({
         }
         return;
       case 'Enter':
+        // The first Enter takes what was typed; the next one is the form's.
+        if (draft === null) return;
         e.preventDefault();
         commit();
         return;
@@ -340,6 +351,8 @@ export function DatePicker({
   const today = todayStr();
   const activeId = `${gridId}-active`;
   const monthKey = `month.${viewMonth}` as TKey;
+  const dayName = new Intl.DateTimeFormat(lang === 'zh' ? 'zh-CN' : 'en-CA', { dateStyle: 'long', timeZone: 'UTC' });
+  const weeks = [0, 1, 2, 3, 4, 5].map((w) => grid.slice(w * 7, w * 7 + 7));
 
   return (
     <>
@@ -352,14 +365,18 @@ export function DatePicker({
           className={cls}
           value={display}
           placeholder="YYYY-MM-DD"
+          required={required}
+          role="combobox"
+          aria-autocomplete="none"
           readOnly={readOnly}
           disabled={disabled}
           aria-invalid={isInvalid || undefined}
           aria-label={ariaLabel}
           aria-haspopup="dialog"
           aria-expanded={open}
+          aria-controls={open ? gridId : undefined}
           aria-activedescendant={open ? activeId : undefined}
-          title={error ? errorText : undefined}
+          aria-describedby={error ? errorId : undefined}
           onChange={handleChange}
           onFocus={handleFocus}
           onMouseDown={handleMouseDown}
@@ -388,6 +405,7 @@ export function DatePicker({
         >
           <Calendar aria-hidden="true" />
         </button>
+        {error && !inGrid && <span id={errorId} className="ui-datepicker-error" role="alert">{errorText}</span>}
       </div>
       {open && pos && createPortal(
         <div
@@ -419,8 +437,8 @@ export function DatePicker({
           <div className="ui-datepicker-weekdays" aria-hidden="true">
             {WEEKDAY_KEYS.map((k) => <span key={k}>{t(k)}</span>)}
           </div>
-          <div className="ui-datepicker-grid" role="grid">
-            {grid.map((cell) => {
+          <div id={gridId} className="ui-datepicker-grid" role="grid" aria-label={`${t(monthKey)} ${viewYear}`}>
+            {weeks.map((week) => <div key={week[0]} className="ui-datepicker-week" role="row">{week.map((cell) => {
               const outside = Number(cell.slice(5, 7)) !== viewMonth;
               const isToday = cell === today;
               const isSelected = cell === value;
@@ -432,6 +450,8 @@ export function DatePicker({
                   id={isActive ? activeId : undefined}
                   role="gridcell"
                   aria-selected={isSelected}
+                  aria-label={dayName.format(new Date(`${cell}T00:00:00Z`))}
+                  tabIndex={-1}
                   className={[
                     'ui-datepicker-cell',
                     outside ? 'is-outside' : '',
@@ -444,7 +464,7 @@ export function DatePicker({
                   {Number(cell.slice(8, 10))}
                 </button>
               );
-            })}
+            })}</div>)}
           </div>
           <div className="ui-datepicker-foot">
             <button type="button" className="ui-datepicker-today" onClick={() => pickDate(today)}>

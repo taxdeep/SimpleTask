@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useLang, type Language, type TKey } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
+import { useUrlText } from '../lib/useUrlText';
 import type { Party } from '../lib/types';
 import type { TaxCode } from '../lib/api';
 import {
@@ -283,10 +284,10 @@ function CheckboxDemo({ initial = false, ...props }: { initial?: boolean } & Omi
 
 function SearchDemo() {
   const { t } = useLang();
-  const [value, setValue] = useState('');
+  const box = useUrlText('demo');
   return (
     <div className="ui-showcase-stack">
-      <SearchBox value={value} onChange={setValue} placeholder={t('journal.searchPh')} ariaLabel={t('journal.search')} />
+      <SearchBox box={box} placeholder={t('journal.searchPh')} ariaLabel={t('journal.search')} />
       <span className="ui-showcase-muted">{t('ui.showcase.searchHint')}</span>
     </div>
   );

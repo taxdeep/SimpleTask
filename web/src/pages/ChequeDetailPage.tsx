@@ -10,7 +10,8 @@ import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
 import { useCompany } from '../lib/useCompany';
 import DocEntries from '../components/DocEntries';
-import { confirm, toast } from '../ui';
+import { Badge, confirm, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 const amt = (s?: string) => fmtUnits(toUnits(s));
 
@@ -76,7 +77,7 @@ export default function ChequeDetailPage() {
           {c && canPost && <Link className="ghost act" to={`${base}/new?copy=${c.id}`}><Copy size={14} /> {t('chq.copy')}</Link>}
           {c && !isVoid && <Link className="btn-primary-link" to={printPath(companyID, 'bank', c.id)}><Printer size={14} /> {t('chq.print')}</Link>}
         </header>
-        {error && <div className="error" role="alert">{error}</div>}
+        <ActionError text={error} />
         {!c && !error && <p className="muted">{t('common.loading')}</p>}
         {c && (
           <section className="card je-sheet">
@@ -84,9 +85,9 @@ export default function ChequeDetailPage() {
               <div>
                 <h1>
                   {title}{' '}
-                  <span className={isVoid ? 'badge-muted' : c.cleared ? 'badge-ok' : 'badge-info'}>
+                  <Badge tone={isVoid ? 'neutral' : c.cleared ? 'success' : 'info'}>
                     {t(isVoid ? 'cheque.void' : c.cleared ? 'cheque.cleared' : 'cheque.issued')}
-                  </span>
+                  </Badge>
                 </h1>
                 <p className="je-memo">{c.payee}</p>
               </div>

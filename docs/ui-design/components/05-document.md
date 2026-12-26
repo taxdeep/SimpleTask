@@ -95,7 +95,7 @@
 | 7～11 | 无交互、无校验、无 Loading。 |
 | 12 props | `tone`；`children`（文字）。业务封装：`DocStatusBadge({status})`、`AllocStatusBadge({status, amount, unallocated})`（保持现有判定逻辑）、`PeriodStatusBadge`、`ActiveBadge`。状态 → tone / 文案的映射表唯一来源是 UI-ACC-040。 |
 | 13 组合 | 表格的状态列；PageHeader 标题旁。同一单元格只放一个徽标。 |
-| 14 现有实现 | 改造 `components/StatusBadge.tsx`（保留 `switch` 与 BigInt 判定逻辑），样式类 `.badge-ok/.badge-warn/.badge-info/.badge-muted` 换成 tone；补上未定义的 `.badge` 用法。 |
+| 14 现有实现 | **已完成（v0.42）**：`ui/Badge.tsx`，旧文件已删除。原计划：改造 `components/StatusBadge.tsx`（保留 `switch` 与 BigInt 判定逻辑），样式类 `.badge-ok/.badge-warn/.badge-info/.badge-muted` 换成 tone；补上未定义的 `.badge` 用法。 |
 | 15 验收 | ①映射与 UI-ACC-040 一致；②中英文下均不换行；③五种 tone 色值正确。 |
 
 ## C-PANEL · Panel

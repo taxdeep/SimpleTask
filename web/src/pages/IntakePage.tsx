@@ -15,15 +15,15 @@ import { usePageTitle } from '../lib/pageTitle';
 import type { BankAccount } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
 import { useRefreshOnFocus } from '../lib/refresh';
-import { confirm, MessageBar, Segmented } from '../ui';
+import { Badge, type BadgeTone, confirm, MessageBar, Segmented } from '../ui';
 import { getItem, setItem } from '../lib/storage';
 
 const ACCEPT: Record<DocKind, string> = {
   statement: '.pdf,.jpg,.jpeg,.png,.webp,.csv,.txt,.ofx,.qfx,.qbo', bill: '.pdf,.jpg,.jpeg,.png,.webp',
 };
 const KIND_KEY = 'citus.intake.kind';
-const BADGE: Record<DocStatus, string> = {
-  queued: 'badge-muted', reading: 'badge-muted', mapping: 'badge-warn', review: 'badge-info', done: 'badge-ok', failed: 'badge-bad',
+const BADGE: Record<DocStatus, BadgeTone> = {
+  queued: 'neutral', reading: 'neutral', mapping: 'warning', review: 'info', done: 'success', failed: 'error',
 };
 const COUNTS: LineStatus[] = ['pending', 'posted', 'existing', 'duplicate', 'skipped'];
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -176,7 +176,7 @@ export default function IntakePage() {
                     <td>{d.kind === 'bill' ? d.brief?.vendor : accountName(d.account_id) || <span className="muted">{[d.bank_name, d.account_hint && `…${d.account_hint}`].filter(Boolean).join(' ')}</span>}</td>
                     <td className="nowrap">{d.brief ? d.brief.date : d.period_start && `${d.period_start} – ${d.period_end}`}</td>
                     <td>
-                      <span className={BADGE[d.status]}>{t(`intake.status.${d.status}`)}</span>
+                      <Badge tone={BADGE[d.status]}>{t(`intake.status.${d.status}`)}</Badge>
                       {d.status === 'failed' && <div className="small ar-late">{friendlyError({ code: d.error_code, message: d.error_detail }) || d.error_detail}</div>}
                     </td>
                     <td className="small">{d.brief && [

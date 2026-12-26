@@ -7,15 +7,14 @@ export interface PopoverPosition {
   width: number;
 }
 
-// Mirrors the constants in the existing Combobox.place() so extracted popovers
-// behave identically to the legacy combo menu (UI-CMP-007).
+// Every popover is placed the same way (UI-CMP-007).
 const DEFAULT_MENU_HEIGHT = 220;
 const GAP = 2;
 
 /**
  * Compute fixed-position coordinates for a portal popover anchored to an
  * element. Flips above the anchor when the room below is smaller than the menu
- * height and the room above is larger — the same rule as Combobox.place().
+ * height and the room above is larger; stays inside the right edge.
  */
 export function placePopover(
   anchor: HTMLElement,
@@ -26,7 +25,7 @@ export function placePopover(
   const r = anchor.getBoundingClientRect();
   const below = window.innerHeight - r.bottom;
   const width = Math.max(r.width, minWidth);
-  const left = align === 'end' ? r.right - width : r.left;
+  const left = Math.max(8, Math.min(align === 'end' ? r.right - width : r.left, window.innerWidth - width - 8));
   if (below < menuHeight && r.top > below) {
     return { bottom: window.innerHeight - r.top + GAP, left, width };
   }

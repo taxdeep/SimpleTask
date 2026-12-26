@@ -25,7 +25,7 @@ export default function FilingDetails({ companyID, say }: { companyID: string; s
     e.preventDefault();
     try {
       show(await saveFilingDetails(companyID, d!));
-      say.ok(t('payroll.saved') + ' ✓');
+      say.ok(t('payroll.saved'));
     } catch (err) {
       say.error(err);
     }

@@ -18,11 +18,13 @@ import { rank } from '../lib/search';
 import { useCompanyCurrencies } from '../lib/currencies';
 import EditConflict from '../components/EditConflict';
 import LoadProblem from '../components/LoadProblem';
-import ListFilter, { useListFilter } from '../components/ListFilter';
+import { useListFilter } from '../lib/useUrlText';
 import { REPORT_GROUPS, type AccountRole, type ChartAccount, type ChartInput } from '../lib/types';
-import { confirm } from '../ui';
+import { confirm, SearchBox, toast } from '../ui';
 import { useCreateIntent } from '../lib/createIntent';
 import { scrollBehavior } from '../lib/motion';
+import ActionError from '../components/ActionError';
+import EmptyRow from '../components/EmptyRow';
 
 const emptyForm: ChartInput = {
   code: '', name: '', type: 'asset', currency: 'CAD', is_postable: true, report_group: '', parent_code: '',
@@ -73,13 +75,13 @@ export default function ChartAccountPage() {
   const [clean, setClean] = useState<ChartInput>(emptyForm);
   useLeaveGuard(differs(form, clean));
   const [editingCode, setEditingCode] = useState('');
-  const [q, setQ, listRef] = useListFilter<HTMLElement>();
+  const [filter, listRef] = useListFilter<HTMLElement>();
+  const q = filter.text;
   const shownAccounts = useMemo(
     () => (q ? rank(accounts, q, (a) => [a.code, a.name, a.type, a.currency, a.control_module]) : treeOrder(accounts)),
     [accounts, q],
   );
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
   /** Somebody else saved the account being edited. */
   const [conflict, setConflict] = useState(false);
@@ -117,15 +119,14 @@ export default function ChartAccountPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
-    setOk('');
     setBusy(true);
     try {
       if (editingCode) {
         await updateChartAccount(companyID, editingCode, form);
-        setOk(t('common.save') + ' ✓');
+        toast.success(t('common.saved'));
       } else {
         await createChartAccount(companyID, form);
-        setOk(t('chart.add') + ' ✓');
+        toast.success(t('common.added').replace('{name}', () => `${form.code} · ${form.name}`));
       }
       resetForm();
       await refresh();
@@ -155,10 +156,9 @@ export default function ChartAccountPage() {
 
   async function handleReactivate(a: ChartAccount) {
     setError('');
-    setOk('');
     try {
       await reactivateChartAccount(companyID, a.code);
-      setOk(`${t('chart.reactivate')} ✓ ${a.code}`);
+      toast.success(`${t('chart.reactivate')} · ${a.code}`);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('common.actionFailed'));
@@ -172,10 +172,9 @@ export default function ChartAccountPage() {
       body: t('chart.roleConfirm').replace('{role}', roleLabel(r.role)).replace('{from}', r.code).replace('{to}', code),
     }))) return;
     setError('');
-    setOk('');
     try {
       await setAccountRole(companyID, r.role, code);
-      setOk(`${roleLabel(r.role)} → ${code} ✓`);
+      toast.success(`${roleLabel(r.role)} → ${code}`);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('common.actionFailed'));
@@ -249,6 +248,8 @@ export default function ChartAccountPage() {
           <h2>{t('chart.title')}</h2>
           <span className="muted">{accounts.length}</span>
         </div>
+        <LoadProblem of={[cur]} />
+        <ActionError text={error} />
 
         <section className="card" data-create="account">
           <h3>{editingCode ? `${t('chart.edit')} · ${editingCode}` : t('chart.add')}</h3>
@@ -355,7 +356,7 @@ export default function ChartAccountPage() {
         </section>
 
         <section className="card list-card" ref={listRef}>
-          <ListFilter value={q} onChange={setQ} shown={shownAccounts.length} total={accounts.length} />
+          <SearchBox box={filter} shown={shownAccounts.length} total={accounts.length} placeholder={t('search.filter')} />
           <table className="report">
             <thead>
               <tr>
@@ -372,7 +373,8 @@ export default function ChartAccountPage() {
             </thead>
             <tbody>
               {shownAccounts.length === 0 && (
-                <tr><td colSpan={9} className="muted">{t(q ? 'search.noMatch' : 'chart.empty')}</td></tr>
+                <EmptyRow cols={9} onClear={q ? () => filter.set('') : undefined} title={t('chart.empty')}
+                  action={{ label: t('chart.add'), onClick: () => document.querySelector<HTMLElement>('[data-create="account"] input')?.focus() }} />
               )}
               {shownAccounts.map((a) => (
                 <tr key={a.id} className={`${a.is_active ? '' : 'muted'}${a.parent_code && !q ? ' chart-sub' : ''}`}>
@@ -441,11 +443,6 @@ export default function ChartAccountPage() {
           </table>
         </section>
 
-        <div className="admin-msgs">
-          <LoadProblem of={[cur]} />
-          {error && <div className="error">{error}</div>}
-          {ok && <div className="ok">{ok}</div>}
-        </div>
       </main>
     </div>
   );

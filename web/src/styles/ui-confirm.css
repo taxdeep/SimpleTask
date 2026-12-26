@@ -26,10 +26,8 @@
   line-height: 1.5;
   /* Bodies may carry a second line (the transaction being voided). */
   white-space: pre-line;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  /* A long body scrolls: what is confirmed must be readable in full. */
+  overflow-wrap: anywhere;
 }
 
 .ui-confirm-facts {

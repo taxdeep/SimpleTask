@@ -126,8 +126,11 @@
 - 字段标签在上方；表格内用列头代替标签，并给输入框 `aria-label="第 n 行 列名"`。
 - 必填标 `*`；校验时机：离开字段做格式校验，点主操作做完整校验。
 - 出错：字段红框 + `aria-invalid` + 字段下方一句话；同时把焦点移到第一个错误字段；操作栏正上方显示总数。
-- 金额框规则见 §9。日期一律 `ui/DatePicker`。
+- 金额框规则见 §9。日期一律 `ui/DatePicker`；保存前用 `lib/validity.ts` 的 `hasBadDate()` 拦住没写完整的日期。录入表格里的日期格暂为原生控件（阶段 4）。
 - 选项 ≤ 7 且固定：`ui/Select`；需要搜索：`ui/Combobox`。大表格内几十行的下拉允许原生 `<select>`（性能更好），高度、边框与 `ui/Select` 一致。
+- `ui/Combobox`：必选的字段传 `required`（清空后离开恢复原值）；录入表格里传 `inGrid`。
+- 列表的搜索框用 `ui/SearchBox` 加 `lib/useUrlText.ts`，不要把输入框直接绑定到网址参数。
+- 自己写的弹出面板用 `ui/useDismiss` 处理关闭与焦点。
 
 ## 7. 表格
 

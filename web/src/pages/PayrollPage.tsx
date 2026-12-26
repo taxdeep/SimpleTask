@@ -14,7 +14,8 @@ import { fmtUnits, toUnits } from '../lib/money';
 import { FREQUENCIES, nextPeriod } from '../lib/payroll';
 import type { DeductionType, EarningType, PayRun, PayrollSettings } from '../lib/types';
 import { useUrlTab } from '../lib/urlTab';
-import { MessageBar } from '../ui';
+import { Badge, DatePicker, MessageBar, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 const fmt = (s: string | undefined) => fmtUnits(toUnits(s));
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -33,11 +34,10 @@ export default function PayrollPage() {
   const { t } = useLang();
   const [tab, setTab] = useUrlTab<Tab>(TABS, 'runs');
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
 
-  const say = { error: (e: unknown) => { setOk(''); setError(errText(e)); }, ok: (m: string) => { setError(''); setOk(m); } };
+  const say = { error: (e: unknown) => { setError(errText(e)); }, ok: (m: string) => { setError(''); if (m) toast.success(m); } };
 
-  const go = (k: Tab) => { setTab(k, { run: '', step: '', year: '', roe: '', view: '' }); setError(''); setOk(''); };
+  const go = (k: Tab) => { setTab(k, { run: '', step: '', year: '', roe: '', view: '' }); setError(''); };
   const settings = () => go('settings');
 
   return (
@@ -63,8 +63,7 @@ export default function PayrollPage() {
           </div>
           <p className="muted small">{t('payroll.disclaimer')} {t('payroll.adminOnly')}</p>
           <div className="admin-msgs">
-            {error && <div className="error">{error}</div>}
-            {ok && <div className="ok">{ok}</div>}
+            <ActionError text={error} />
           </div>
         </section>
 
@@ -183,15 +182,15 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
             </label>
             <label>
               {t('payroll.periodStart')}
-              <input type="date" value={start} onChange={(e) => setStart(e.target.value)} required />
+              <DatePicker value={start} onChange={setStart} required ariaLabel={t('payroll.periodStart')} />
             </label>
             <label>
               {t('payroll.periodEnd')}
-              <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} required />
+              <DatePicker value={end} onChange={setEnd} required ariaLabel={t('payroll.periodEnd')} />
             </label>
             <label>
               {t('payroll.payDate')}
-              <input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} required />
+              <DatePicker value={payDate} onChange={setPayDate} required ariaLabel={t('payroll.payDate')} />
             </label>
             <label className="grow">
               {t('payroll.memo')}
@@ -243,7 +242,7 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
                 <td className="num">{fmt(r.totals.net)}</td>
                 <td className="num">{fmt(r.totals.remittance)}</td>
                 <td>
-                  <span className={r.status === 'finalized' ? 'badge-ok' : 'badge-muted'}>{t(`payroll.status.${r.status}` as TKey)}</span>
+                  <Badge tone={r.status === 'finalized' ? 'success' : 'neutral'}>{t(`payroll.status.${r.status}` as TKey)}</Badge>
                 </td>
               </tr>
             ))}
@@ -286,7 +285,7 @@ function SettingsTab({ companyID, say }: { companyID: string; say: Say }) {
     e.preventDefault();
     try {
       show(await updatePayrollSettings(companyID, s!));
-      say.ok(t('payroll.saved') + ' ✓');
+      say.ok(t('payroll.saved'));
     } catch (err) {
       say.error(err);
     }

@@ -15,15 +15,16 @@ import { allReady, useNeeded } from '../lib/needed';
 import { useCreateIntent } from '../lib/createIntent';
 import { rank } from '../lib/search';
 import { useCompanyCurrencies } from '../lib/currencies';
-import Combobox from '../components/Combobox';
 import EditConflict from '../components/EditConflict';
 import LoadProblem from '../components/LoadProblem';
-import ListFilter, { useListFilter } from '../components/ListFilter';
+import { useListFilter } from '../lib/useUrlText';
 import type { Party, PartyInput } from '../lib/types';
 import type { TaxCode } from '../lib/api';
 import { taxOptions } from '../lib/partyLabel';
-import { confirm } from '../ui';
+import { Combobox, confirm, SearchBox, toast } from '../ui';
 import { scrollBehavior } from '../lib/motion';
+import ActionError from '../components/ActionError';
+import EmptyRow from '../components/EmptyRow';
 
 type Kind = 'customer' | 'vendor';
 
@@ -45,10 +46,10 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   const taxes = useNeeded(async () => (await listTaxCodes(companyID)) ?? [], [] as TaxCode[], [companyID]);
   const taxOpts = useMemo(() => taxOptions(taxes.data), [taxes.data]);
   const needs = [cur, taxes];
-  const [q, setQ, listRef] = useListFilter<HTMLElement>();
+  const [filter, listRef] = useListFilter<HTMLElement>();
+  const q = filter.text;
   const shownParties = useMemo(() => rank(parties, q, (p) => [p.name, p.email, p.phone, p.tax_reg_no, p.address, p.notes]), [parties, q]);
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
   /** Somebody else saved the contact being edited. */
   const [conflict, setConflict] = useState(false);
@@ -93,15 +94,14 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
-    setOk('');
     setBusy(true);
     try {
       if (editingId) {
         await updateParty(companyID, editingId, form);
-        setOk(t('common.save') + ' ✓');
+        toast.success(t('common.saved'));
       } else {
         await createParty(companyID, form);
-        setOk(t('party.add') + ' ✓');
+        toast.success(t('common.added').replace('{name}', () => form.name));
       }
       resetForm();
       await refresh();
@@ -151,6 +151,8 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
           <h2>{kind === 'customer' ? t('nav.customers') : t('nav.vendors')}</h2>
           <span className="muted">{parties.length}</span>
         </div>
+        <LoadProblem of={needs} />
+        <ActionError text={error} />
 
         <section className="card" data-create="party">
           <h3>{editingId ? t('party.edit') : t('party.add')}</h3>
@@ -185,7 +187,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
               </label>
               <label>
                 {t('party.defaultTax')}
-                <Combobox value={form.default_tax_code ?? ''} onChange={(v) => setForm((f) => ({ ...f, default_tax_code: v }))} options={taxOpts} emptyLabel={t('doc.noTax')} placeholder={t('doc.noTax')} noMatchText={t('search.noMatch')} />
+                <Combobox value={form.default_tax_code ?? ''} onChange={(v) => setForm((f) => ({ ...f, default_tax_code: v }))} options={taxOpts} emptyLabel={t('doc.noTax')} placeholder={t('doc.noTax')} />
               </label>
               <label className="grow">
                 {t('party.address')}
@@ -214,7 +216,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
         </section>
 
         <section className="card list-card" ref={listRef}>
-          <ListFilter value={q} onChange={setQ} shown={shownParties.length} total={parties.length} />
+          <SearchBox box={filter} shown={shownParties.length} total={parties.length} placeholder={t('search.filter')} />
           <table className="report">
             <thead>
               <tr>
@@ -228,7 +230,8 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
             </thead>
             <tbody>
               {shownParties.length === 0 && (
-                <tr><td colSpan={6} className="muted">{t(q ? 'search.noMatch' : 'party.empty')}</td></tr>
+                <EmptyRow cols={6} loading={!allReady(needs)} onClear={q ? () => filter.set('') : undefined} title={t('party.empty')}
+                  action={{ label: t('party.add'), onClick: () => document.querySelector<HTMLElement>('[data-create="party"] input')?.focus() }} />
               )}
               {shownParties.map((p) => (
                 <tr key={p.id}>
@@ -251,11 +254,6 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
           </table>
         </section>
 
-        <div className="admin-msgs">
-          <LoadProblem of={needs} />
-          {error && <div className="error">{error}</div>}
-          {ok && <div className="ok">{ok}</div>}
-        </div>
       </main>
     </div>
   );

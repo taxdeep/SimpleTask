@@ -20,11 +20,11 @@ import { useLang } from '../lib/i18n';
 import { entryNo } from '../lib/journal';
 import ChequeTag from '../components/ChequeTag';
 import { todayStr } from '../lib/fiscalYear';
-import type { ComboOption } from '../components/Combobox';
 import type { BankAccount, ChartAccount, RecLine, RecReport, Reconciliation } from '../lib/types';
 import { useRefreshOnFocus } from '../lib/refresh';
-import { confirm } from '../ui';
+import { Badge, type ComboOption, confirm, DatePicker, toast } from '../ui';
 import { getItem, setItem } from '../lib/storage';
+import ActionError from '../components/ActionError';
 
 /** Last day of the month before `iso` (a typical statement date). */
 function lastMonthEnd(iso: string): string {
@@ -110,7 +110,6 @@ export default function ReconcilePage() {
   const [hideAfter, setHideAfter] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [loading, setLoading] = useState(true);
   /** Something was typed in the first step. */
   const [begun, setBegun] = useState(false);
@@ -135,7 +134,7 @@ export default function ReconcilePage() {
   const incomeAccounts = useMemo(() => toOptions('income'), [chart]);
 
   async function run<T>(fn: () => Promise<T>, act = false): Promise<T | undefined> {
-    setBusy(true); setError(''); setOk('');
+    setBusy(true); setError('');
     try {
       return await fn();
     } catch (e) {
@@ -216,7 +215,7 @@ export default function ReconcilePage() {
 
   useEffect(() => {
     setBegun(false);
-    setReport(null); setHistory([]); setError(''); setOk('');
+    setReport(null); setHistory([]); setError('');
     setStmtDate(lastMonthEnd(todayStr())); setStmtBal('');
     setServiceCharge(''); setServiceAccount('');
     setInterest(''); setInterestAccount('');
@@ -271,7 +270,7 @@ export default function ReconcilePage() {
     await run(async () => {
       await completeReconciliation(companyID, report.id);
       await reload(report.id);
-      setOk(t('recon.completed'));
+      toast.success(t('recon.completed'));
     }, true);
   }
 
@@ -328,6 +327,7 @@ export default function ReconcilePage() {
           </div>
           <Link to={`${base}/bank`} className="ghost">← {t('nav.bank')}</Link>
         </div>
+        <ActionError text={error} />
 
         {!report && (
           /* ── Begin Reconciliation ──────────────────────────────────── */
@@ -356,7 +356,7 @@ export default function ReconcilePage() {
               <div className="card recon-begin-fields">
                 <label>
                   {t('recon.statementDate')}
-                  <input type="date" value={stmtDate} onChange={(e) => setStmtDate(e.target.value)} />
+                  <DatePicker value={stmtDate} onChange={setStmtDate} ariaLabel={t('recon.statementDate')} />
                 </label>
                 <div className="recon-money-row">
                   <span className="muted">{card ? t('recon.card.beginningOwed') : t('recon.beginning')}</span>
@@ -419,7 +419,7 @@ export default function ReconcilePage() {
 
             {editing && (
               <div className="form-row recon-statement-edit">
-                <label>{t('recon.statementDate')}<input type="date" value={stmtDate} onChange={(e) => setStmtDate(e.target.value)} /></label>
+                <label>{t('recon.statementDate')}<DatePicker value={stmtDate} onChange={setStmtDate} ariaLabel={t('recon.statementDate')} /></label>
                 <label>{card ? t('recon.card.endingOwed') : t('recon.ending')} ({account?.currency ?? ''})<input className="num" value={stmtBal} onChange={(e) => setStmtBal(e.target.value)} /></label>
                 <button className="ghost" disabled={busy || !statementChanged} onClick={saveStatement}>{t('recon.saveStatement')}</button>
               </div>
@@ -493,7 +493,7 @@ export default function ReconcilePage() {
                   <tr key={r.id}>
                     <td>{r.statement_date}</td>
                     <td className="num">{shown(r.statement_balance)}</td>
-                    <td>{r.status === 'draft' ? <span className="badge-warn">{t('recon.draft')}</span> : <span className="badge-ok">{t('recon.done')}</span>}</td>
+                    <td>{r.status === 'draft' ? <Badge tone="warning">{t('recon.draft')}</Badge> : <Badge tone="success">{t('recon.done')}</Badge>}</td>
                     <td><button className="link" disabled={busy} onClick={() => run(() => reload(r.id))}>{r.status === 'draft' ? t('recon.continue') : t('recon.view')}</button></td>
                   </tr>
                 ))}
@@ -501,9 +501,6 @@ export default function ReconcilePage() {
             </table>
           </section>
         )}
-
-        {error && <div className="error">{error}</div>}
-        {ok && <div className="ok">{ok}</div>}
       </main>
     </div>
   );

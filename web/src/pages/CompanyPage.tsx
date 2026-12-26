@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { myCompanies } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import type { Company } from '../lib/types';
+import { Badge } from '../ui';
+import ActionError from '../components/ActionError';
 
 const ROLE_KEY: Record<string, 'role.owner' | 'role.admin' | 'role.accountant' | 'role.viewer' | 'role.sysadmin'> = {
   owner: 'role.owner',
@@ -63,7 +65,7 @@ export default function CompanyPage({
           )}
         </div>
         {loading && <p className="muted">{t('common.loading')}</p>}
-        {error && <div className="error">{error}</div>}
+        <ActionError text={error} />
         {!loading && !error && companies.length === 0 && (
           <p className="muted">
             {t('co.empty')}。{scope === 'all' ? t('co.adminHint') : t('co.memberHint')}
@@ -75,9 +77,9 @@ export default function CompanyPage({
               <strong>{c.Name}</strong>
               <span className="muted">{c.BaseCurrency} · {c.Locale}</span>
               {c.Role && (
-                <span className={c.Role === 'sysadmin' ? 'badge-info' : 'badge-ok'}>
+                <Badge tone={c.Role === 'sysadmin' ? 'info' : 'success'}>
                   {ROLE_KEY[c.Role] ? t(ROLE_KEY[c.Role]) : c.Role}
-                </span>
+                </Badge>
               )}
             </Link>
           ))}

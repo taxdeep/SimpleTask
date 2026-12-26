@@ -7,7 +7,8 @@ import { differs, useLeaveGuard } from '../lib/leaveGuard';
 import { useLang, type Language } from '../lib/i18n';
 import { todayStr } from '../lib/fiscalYear';
 import type { Company } from '../lib/types';
-import { DatePicker } from '../ui';
+import { DatePicker, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 /** Currencies offered in the base-currency select. Free-text is still possible
  *  through the backend, but the curated list covers the common cases. */
@@ -63,7 +64,6 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [canEdit, setCanEdit] = useState(true);
 
   /** Shows the profile as saved. */
@@ -136,7 +136,6 @@ export default function ProfilePage() {
       return;
     }
     setError('');
-    setOk('');
     setBusy(true);
     const input: CompanyProfileInput = {
       name: name.trim(),
@@ -153,7 +152,7 @@ export default function ProfilePage() {
       const updated = await updateCompanyProfile(companyID, input);
       show(updated);
       offerLang(updated.Language);
-      setOk(t('profile.saved'));
+      toast.success(t('profile.saved'));
     } catch (e) {
       if (isConflict(e)) {
         setConflict(true);
@@ -301,16 +300,13 @@ export default function ProfilePage() {
         </section>
 
         {conflict && <EditConflict onLoad={load} />}
+        <ActionError text={error} />
         <div className="form-row">
           <button className="primary" onClick={handleSave} disabled={!canEdit || busy || loading}>
             {busy ? t('profile.saving') : t('profile.save')}
           </button>
         </div>
 
-        <div className="admin-msgs">
-          {error && <div className="error">{error}</div>}
-          {ok && <div className="ok">{ok}</div>}
-        </div>
       </main>
     </div>
   );

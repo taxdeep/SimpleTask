@@ -9,6 +9,7 @@ import { fmtUnits, toUnits } from '../../lib/money';
 import { FREQUENCIES, missingForT4, nextEmployeeNo, PROVINCES, vacationRateLow } from '../../lib/payroll';
 import type { DeductionType, Employee, PaymentMethod, RecurringDeduction, VacationMethod, YTDOpening } from '../../lib/types';
 import { scrollBehavior } from '../../lib/motion';
+import { Badge, DatePicker } from '../../ui';
 
 const fmt = (s: string | undefined) => fmtUnits(toUnits(s));
 
@@ -79,7 +80,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
       const saved = form.id
         ? await updateEmployee(companyID, form.id, body)
         : await createEmployee(companyID, body);
-      say.ok(t('payroll.saved') + ' ✓');
+      say.ok(t('payroll.saved'));
       start(form.id ? await getEmployee(companyID, saved.id) : blankEmployee());
       await refresh();
     } catch (err) {
@@ -150,8 +151,8 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
                 {(['cheque', 'transfer', 'cash'] as const).map((m) => <option key={m} value={m}>{t(`payroll.pay.${m}` as TKey)}</option>)}
               </select>
             </label>
-            <label>{t('payroll.hireDate')}<input type="date" value={form.hire_date ?? ''} onChange={(e) => set({ hire_date: e.target.value })} required /></label>
-            <label>{t('payroll.termDate')}<input type="date" value={form.termination_date ?? ''} onChange={(e) => set({ termination_date: e.target.value })} /></label>
+            <label>{t('payroll.hireDate')}<DatePicker value={form.hire_date ?? ''} onChange={(v) => set({ hire_date: v })} required ariaLabel={t('payroll.hireDate')} /></label>
+            <label>{t('payroll.termDate')}<DatePicker value={form.termination_date ?? ''} onChange={(v) => set({ termination_date: v })} ariaLabel={t('payroll.termDate')} /></label>
           </div>
 
           <h3 className="pr-group">{t('payroll.group.vacation')}</h3>
@@ -182,9 +183,9 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
           <div className="form-row">
             <SINField key={form.id ?? 'new'} companyID={companyID} form={form} set={set} ready={sinReady} say={say} />
             {(form.sin ? form.sin.trim().startsWith('9') : !!form.sin_expiry) && (
-              <label>{t('payroll.sinExpiry')}<input type="date" value={form.sin_expiry ?? ''} onChange={(e) => set({ sin_expiry: e.target.value })} /></label>
+              <label>{t('payroll.sinExpiry')}<DatePicker value={form.sin_expiry ?? ''} onChange={(v) => set({ sin_expiry: v })} ariaLabel={t('payroll.sinExpiry')} /></label>
             )}
-            <label title={t('payroll.birthHint')}>{t('payroll.birthDate')}<input type="date" value={form.birth_date ?? ''} onChange={(e) => set({ birth_date: e.target.value })} /></label>
+            <label title={t('payroll.birthHint')}>{t('payroll.birthDate')}<DatePicker value={form.birth_date ?? ''} onChange={(v) => set({ birth_date: v })} ariaLabel={t('payroll.birthDate')} /></label>
             <label title={t('payroll.dentalHint')}>
               {t('payroll.dental')}
               <select value={form.dental_code ?? ''} onChange={(e) => set({ dental_code: e.target.value ? Number(e.target.value) : null })}>
@@ -212,7 +213,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
           </div>
           <button className="primary" type="submit" disabled={busy}>{t('common.save')}</button>
         </form>
-        {form.id && <YTDForm companyID={companyID} employee={form as Employee} onSaved={(e) => { start(e); say.ok(t('payroll.saved') + ' ✓'); }} say={say} />}
+        {form.id && <YTDForm companyID={companyID} employee={form as Employee} onSaved={(e) => { start(e); say.ok(t('payroll.saved')); }} say={say} />}
       </section>
 
       <section className="card list-card">
@@ -247,16 +248,16 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
                   <td>{t(`payroll.freq.${e.pay_frequency}` as TKey)}</td>
                   <td>{e.pay_type === 'salary' ? t('payroll.salary') : t('payroll.hourly')}</td>
                   <td className="num">{e.pay_type === 'salary' ? fmt(e.annual_salary) : fmt(e.hourly_rate)}</td>
-                  <td>{e.hire_date}{vacationRateLow(e, todayStr()) && <> <span className="badge-warn" title={t('payroll.vacRateLow')}>{t('payroll.vacRateLowShort')}</span></>}</td>
+                  <td>{e.hire_date}{vacationRateLow(e, todayStr()) && <> <Badge tone="warning" title={t('payroll.vacRateLow')}>{t('payroll.vacRateLowShort')}</Badge></>}</td>
                   <td>
-                    {missing.map((m) => <span key={m} className="badge-warn">{t(`payroll.missing.${m}` as TKey)}</span>)}
-                    {expired && <span className="badge-warn">{t('payroll.sinExpired')}</span>}
+                    {missing.map((m) => <Badge key={m} tone="warning">{t(`payroll.missing.${m}` as TKey)}</Badge>)}
+                    {expired && <Badge tone="warning">{t('payroll.sinExpired')}</Badge>}
                     {missing.length === 0 && !expired && '✓'}
                   </td>
                   <td>
-                    <span className={e.status === 'active' ? 'badge-ok' : 'badge-muted'}>
+                    <Badge tone={e.status === 'active' ? 'success' : 'neutral'}>
                       {e.status === 'active' ? t('payroll.active') : t('payroll.terminated')}
-                    </span>
+                    </Badge>
                   </td>
                 </tr>
               );

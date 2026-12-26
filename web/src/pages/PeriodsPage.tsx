@@ -7,7 +7,8 @@ import { entryNo } from '../lib/journal';
 import { revaluationDue } from '../lib/revaluation';
 import type { PeriodInfo } from '../lib/types';
 import { useRefreshOnFocus } from '../lib/refresh';
-import { confirm } from '../ui';
+import { confirm, PeriodStatusBadge, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 const statusLabel: Record<PeriodInfo['status'], string> = {
   open: 'open', locked: 'locked', closed: 'closed',
@@ -33,7 +34,6 @@ export default function PeriodsPage() {
   const { t } = useLang();
   const [periods, setPeriods] = useState<PeriodInfo[]>([]);
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
   const { year: currentYear } = useFiscalYear(companyID);
   // The year the year-end button acts on. Several years are listed (the next
@@ -64,10 +64,10 @@ export default function PeriodsPage() {
     const next = p.status === 'open' ? 'locked' as const : 'closed' as const;
     if (p.status === 'closed') return;
     if (!(await confirm({ title: `${p.fiscal_year}-P${p.period_no}`, body: `${statusLabel[p.status]} → ${statusLabel[next]}`, confirmLabel: statusLabel[next], danger: next === 'closed' }))) return;
-    setError(''); setOk(''); setBusy(true);
+    setError(''); setBusy(true);
     try {
       await setPeriodStatus(companyID, p.id, next);
-      setOk(`${p.fiscal_year}-P${p.period_no} → ${statusLabel[next]} ✓`);
+      toast.success(`${p.fiscal_year}-P${p.period_no} → ${statusLabel[next]}`);
       await refresh();
     } catch (e) {
       await refresh(); // it may have been done all the same
@@ -87,10 +87,10 @@ export default function PeriodsPage() {
     const year = closeYear ?? currentYear;
     const end = periods.filter((p) => p.fiscal_year === year && p.status === 'open').map((p) => p.end_date).sort().pop();
     if (!(await confirm({ title: `${t('period.yearEnd')}?`, body: await withReminder(String(year), end), confirmLabel: t('period.yearEnd') }))) return;
-    setError(''); setOk(''); setBusy(true);
+    setError(''); setBusy(true);
     try {
       const res = await yearEndClose(companyID, year);
-      setOk(res.entry_id ? `${t('period.yearEnd')} ✓ ${t('periods.entryNo')} ${entryNo(res)}` : `${t('period.yearEnd')}（${t('period.nothing')}）`);
+      toast.success(res.entry_id ? `${t('period.yearEnd')} · ${t('periods.entryNo')} ${entryNo(res)}` : `${t('period.yearEnd')}（${t('period.nothing')}）`);
       await refresh();
     } catch (e) {
       await refresh(); // it may have been done all the same
@@ -102,10 +102,10 @@ export default function PeriodsPage() {
 
   async function handleMonthClose(p: PeriodInfo) {
     if (!(await confirm({ title: `${t('period.monthClose')}?`, body: await withReminder(`${p.fiscal_year}-P${p.period_no}`, p.end_date), confirmLabel: t('period.monthClose') }))) return;
-    setError(''); setOk(''); setBusy(true);
+    setError(''); setBusy(true);
     try {
       const res = await monthEndClose(companyID, p.id);
-      setOk(res.entry_id ? `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no} ${t('periods.entryNo')} ${entryNo(res)}` : `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no}（${t('period.nothing')}）`);
+      toast.success(res.entry_id ? `${t('period.monthClose')} · ${p.fiscal_year}-P${p.period_no} ${t('periods.entryNo')} ${entryNo(res)}` : `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no}（${t('period.nothing')}）`);
       await refresh();
     } catch (e) {
       await refresh(); // it may have been done all the same
@@ -121,10 +121,10 @@ export default function PeriodsPage() {
   async function handleOpenYear() {
     const y = Number(openYear);
     if (!Number.isInteger(y) || y < 1900) { setError(t('period.openYearBad')); return; }
-    setError(''); setOk(''); setBusy(true);
+    setError(''); setBusy(true);
     try {
       const res = await openFiscalYear(companyID, y);
-      setOk(res.created > 0 ? `${t('period.openYear')} ${y} ✓ (${res.created})` : `${y}: ${t('period.openYearExists')}`);
+      toast.success(res.created > 0 ? `${t('period.openYear')} ${y} (${res.created})` : `${y}: ${t('period.openYearExists')}`);
       setOpenYear('');
       await refresh();
     } catch (e) {
@@ -142,6 +142,7 @@ export default function PeriodsPage() {
           <h2>{t('period.title')}</h2>
           <span className="muted">{periods.length}</span>
         </div>
+        <ActionError text={error} />
 
         <section className="card list-card">
           <div className="form-row period-tools">
@@ -193,7 +194,7 @@ export default function PeriodsPage() {
                       <td>{p.period_no}</td>
                       <td>{p.start_date}</td>
                       <td>{p.end_date}</td>
-                      <td><span className={`badge badge-${p.status}`}>{t(`period.status.${p.status}`)}</span></td>
+                      <td><PeriodStatusBadge status={p.status} /></td>
                       <td>
                         {p.status === 'open' && (
                           <button className="ghost primary" onClick={() => handleMonthClose(p)} disabled={busy}>
@@ -216,11 +217,6 @@ export default function PeriodsPage() {
             </tbody>
           </table>
         </section>
-
-        <div className="admin-msgs">
-          {error && <div className="error">{error}</div>}
-          {ok && <div className="ok">{ok}</div>}
-        </div>
       </main>
     </div>
   );

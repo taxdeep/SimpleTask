@@ -23,7 +23,7 @@
 | UI-KEY-012 | `Alt+1` … `Alt+9` | 切换到当前页面的第 N 个 Tab | 有 C-TABS 的页面 | 切换后焦点到新面板的初始焦点 |
 | UI-KEY-013 | `F6` / `Shift+F6` | 焦点在页面区域间循环：Toolbar → Body 内各区域（页面文档给出顺序）→ ActionBar → Toolbar | 全部页面 | 到达区域时聚焦该区域的「初始焦点」元素 |
 | UI-KEY-014 | `Ctrl+K` 或 `/` | 聚焦全局搜索（保持现有行为；`/` 仅在焦点不在任何输入控件内时生效） | 全部使用 Shell 的页面 | — |
-| UI-KEY-015 | `Ctrl+F` | 聚焦本页 Toolbar 的 SearchBox；页面没有 SearchBox 时不拦截（浏览器查找） | 有 SearchBox 的页面 | — |
+| UI-KEY-015 | `Ctrl+F` | 聚焦本页 Toolbar 的 SearchBox；页面没有 SearchBox 时不拦截（浏览器查找）。未实现，v0.42 一律是浏览器查找 | 有 SearchBox 的页面 | — |
 | UI-KEY-016 | `Ctrl+B` | 展开 / 折叠 Rail（UI-LAYOUT-014） | 使用 Shell 的页面，视口宽 ≥ 1280px | — |
 | UI-KEY-017 | `Alt+N` | 「新建」（PageHeader 上的新建按钮，或把录入表单重置为空白新单据） | 定义了「新建」动作的页面 | 有未保存内容时先走 UI-BUTTON-050 的放弃确认 |
 | UI-KEY-018 | `Esc` | 按以下顺序取第一个适用项：①关闭打开的菜单 / 日历 / Tooltip ②取消单元格编辑 ③关闭 Dialog ④关闭 T-MASTER 的编辑面板（有改动时走放弃确认）⑤清空聚焦中的 SearchBox ⑥无动作 | 全部 | MUST NOT 用 `Esc` 离开页面或清空录入中的单据 |

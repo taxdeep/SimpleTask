@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { ComboOption } from '../components/Combobox';
+import type { ComboOption } from '../ui/Combobox';
 import { myCompanies } from './api';
 import { useLang } from './i18n';
 import { useNeeded, type Needed } from './needed';

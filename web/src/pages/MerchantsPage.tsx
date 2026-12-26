@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, Merge, Trash2, X } from 'lucide-react';
 import LoadProblem from '../components/LoadProblem';
-import Combobox from '../components/Combobox';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { listTaxCodes } from '../lib/api';
 import { useNeeded } from '../lib/needed';
@@ -14,7 +13,7 @@ import {
 import { usePageTitle } from '../lib/pageTitle';
 import { taxOptions } from '../lib/partyLabel';
 import { useCompany } from '../lib/useCompany';
-import { confirm, Dialog, MessageBar, toast } from '../ui';
+import { Combobox, confirm, Dialog, MessageBar, toast } from '../ui';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -155,7 +154,7 @@ export default function MerchantsPage() {
                       </td>
                       <td className="nowrap">{t(`merchant.${r.direction}`)}</td>
                       <td className="mr-account">
-                        <Combobox value={r.account_code} options={options} ariaLabel={`${t('ledger.account')} ${r.from}`} onChange={(v) => v && set(i, { account_code: v })} />
+                        <Combobox value={r.account_code} options={options} required ariaLabel={`${t('ledger.account')} ${r.from}`} onChange={(v) => set(i, { account_code: v })} />
                         {r.count < r.total && <div className="small ik-why">{t('merchant.mixed')} ({r.count}/{r.total})</div>}
                       </td>
                       <td className="mr-tax"><Combobox value={r.tax_code} options={taxes} emptyLabel={t('intake.noTax')} placeholder={t('intake.noTax')} ariaLabel={`${t('doc.tax')} ${r.from}`} onChange={(v) => set(i, { tax_code: v })} /></td>
@@ -198,7 +197,7 @@ export default function MerchantsPage() {
                       </td>
                       <td className="nowrap">{t(`merchant.${r.direction}`)}</td>
                       <td className="mr-account">
-                        {canEdit ? <Combobox value={r.account_code} options={options} disabled={busy} placeholder={r.account_code} ariaLabel={`${t('ledger.account')} ${who}`} onChange={(v) => { if (v && v !== r.account_code) save(r, { account_code: v }); }} /> : label(r.account_code)}
+                        {canEdit ? <Combobox value={r.account_code} options={options} required disabled={busy} placeholder={r.account_code} ariaLabel={`${t('ledger.account')} ${who}`} onChange={(v) => { if (v !== r.account_code) save(r, { account_code: v }); }} /> : label(r.account_code)}
                         {!r.usable && <div className="small ik-why">{t('merchant.unusable')}</div>}
                       </td>
                       <td className="mr-tax">

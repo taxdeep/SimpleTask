@@ -7,6 +7,7 @@ import { fmtUnits, toUnits } from '../../lib/money';
 import type { T4Comparison, T4Return, T4Slip, T4Totals } from '../../lib/types';
 import { confirm } from '../../ui/confirm';
 import type { Say } from './EmployeesTab';
+import { Badge } from '../../ui';
 
 /** The lines of the T4 Summary, in the order of the CRA's form. */
 const LINES: [string, keyof T4Totals][] = [['88', 'slips'], ['14', 'income'], ['20', 'rpp'], ['52', 'pension_adj'], ['16', 'cpp'], ['16A', 'cpp2'],
@@ -92,7 +93,7 @@ export default function T4Compare({ companyID, r, say, onBack }: { companyID: st
         ...saved!, source, summary: typedOnly(summary),
         slips: rows.map((x) => ({ employee_id: x.employee_id, province: x.province, name: x.name, boxes: typedOnly(slips[x.key] ?? {}) })),
       }));
-      say.ok(t('payroll.saved') + ' ✓');
+      say.ok(t('payroll.saved'));
     } catch (e) {
       say.error(e);
     } finally {
@@ -130,12 +131,12 @@ export default function T4Compare({ companyID, r, say, onBack }: { companyID: st
         <p className="t4c-count" role="status">
           {started ? (
             <>
-              <span className="badge-ok">{t('t4c.same').replace('{n}', String(count.same))}</span>{' '}
-              <span className={count.different ? 'badge-bad' : 'badge-muted'}>{t('t4c.different').replace('{n}', String(count.different))}</span>{' '}
-              <span className="badge-muted">{t('t4c.open').replace('{n}', String(count.open))}</span>
-              {count.bad > 0 && <> <span className="badge-bad">{t('t4c.bad').replace('{n}', String(count.bad))}</span></>}
+              <Badge tone="success">{t('t4c.same').replace('{n}', String(count.same))}</Badge>{' '}
+              <Badge tone={count.different ? 'error' : 'neutral'}>{t('t4c.different').replace('{n}', String(count.different))}</Badge>{' '}
+              <Badge tone="neutral">{t('t4c.open').replace('{n}', String(count.open))}</Badge>
+              {count.bad > 0 && <> <Badge tone="error">{t('t4c.bad').replace('{n}', String(count.bad))}</Badge></>}
             </>
-          ) : <span className="badge-muted no-print">{t('t4c.start')}</span>}
+          ) : <Badge tone="neutral" className="no-print">{t('t4c.start')}</Badge>}
         </p>
         <table className="report t4c-summary">
           <thead><tr><th>{t('t4c.line')}</th><th>{t('t4c.item')}</th><th className="num">Citus</th><th className="num theirs">{source}</th><th className="num theirs">{t('t4c.diff')}</th></tr></thead>
@@ -181,9 +182,9 @@ export default function T4Compare({ companyID, r, say, onBack }: { companyID: st
                   <tr>
                     <td rowSpan={3} className="who">
                       <b>{x.name}</b><span className="pr-hint muted">{x.slip?.employee_no} {x.province}</span>
-                      {!x.slip && <span className="badge-bad">{t('t4c.noSlip')}</span>}
+                      {!x.slip && <Badge tone="error">{t('t4c.noSlip')}</Badge>}
                       {!x.slip && <button className="ghost no-print" type="button" title={t('t4c.remove')} aria-label={`${t('t4c.remove')} ${x.name}`} onClick={() => edit(() => setSlips(({ [x.key]: _, ...rest }) => rest))}><X size={14} /></button>}
-                      {x.slip && off === 0 && !missing && <span className="badge-ok"><Check size={14} aria-hidden /> {t('t4c.agree')}</span>}
+                      {x.slip && off === 0 && !missing && <Badge tone="success"><Check size={14} aria-hidden /> {t('t4c.agree')}</Badge>}
                     </td>
                     <td className="muted whose">Citus</td>{boxes.map((b) => <td key={b} className="num">{fmtUnits(ours(x.slip, b))}</td>)}
                   </tr>

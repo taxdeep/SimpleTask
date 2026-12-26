@@ -19,11 +19,6 @@ export function toUnits(s: string | null | undefined): bigint {
   return m[1] ? -u : u;
 }
 
-/** Sum amounts exactly. */
-export function sumUnits(values: bigint[]): bigint {
-  return values.reduce((a, b) => a + b, 0n);
-}
-
 /**
  * Format units with `digits` decimals (half away from zero) and thousands
  * separators: 12345678n → "1,234.57".
@@ -37,11 +32,6 @@ export function fmtUnits(u: bigint, digits = 2): string {
   const int = (abs / unit).toLocaleString('en-US');
   const frac = digits > 0 ? '.' + (abs % unit).toString().padStart(digits, '0') : '';
   return (neg && abs !== 0n ? '-' : '') + int + frac;
-}
-
-/** debit - credit of a row, in units. */
-export function netUnits(r: { Debit: string; Credit: string }): bigint {
-  return toUnits(r.Debit) - toUnits(r.Credit);
 }
 
 /** Units as a plain decimal for inputs and the API: 12345000n → "1234.50". */

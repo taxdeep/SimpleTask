@@ -32,6 +32,8 @@ export { MessageBar, type MessageBarProps, type MessageTone } from './MessageBar
 export { Loading, type LoadingProps, type LoadingVariant, type LoadingColumn } from './Loading';
 export { EmptyState, type EmptyStateProps, type EmptyKind } from './EmptyState';
 export { ErrorState, type ErrorStateProps } from './ErrorState';
+export { ErrorBoundary, PageError } from './ErrorBoundary';
+export { useDismiss } from './useDismiss';
 export {
   Badge,
   DocStatusBadge,
@@ -43,7 +45,7 @@ export {
 } from './Badge';
 export { Panel, type PanelProps, type PanelPadding } from './Panel';
 export { Tabs, type TabsProps, type TabItem } from './Tabs';
-export { SearchBox, useListFilter, type SearchBoxProps } from './SearchBox';
+export { SearchBox, type SearchBoxProps } from './SearchBox';
 export { FilterBar, type FilterBarProps } from './FilterBar';
 export {
   DataGrid,

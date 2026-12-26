@@ -12,7 +12,7 @@ import { nextCheque, useChequeBooks, type ChequeBook } from '../../lib/cheques';
 import { fmtUnits, toUnits } from '../../lib/money';
 import { chequeNumbers, isBad, isEmployee } from '../../lib/payroll';
 import type { DeductionType, Earning, EarningType, Employee, PayLine, PaymentMethod, PayRun } from '../../lib/types';
-import { confirm } from '../../ui';
+import { Badge, confirm } from '../../ui';
 import EditConflict from '../EditConflict';
 import PayStubs from './PayStubs';
 import { DaysGrid, DeductionsGrid, type DayRow, type DeductionRow } from './RunExtras';
@@ -123,7 +123,7 @@ export default function RunWizard(p: Props) {
         <div className="pr-bar">
           <button className="ghost act" type="button" onClick={p.onClose}><ArrowLeft size={14} /> {t('payroll.runs')}</button>
           <h2>{run.run_no} <span className="muted small">{t('payroll.payDate')} {run.pay_date} · {run.period_start} – {run.period_end}</span></h2>
-          <span className="badge-muted">{t('payroll.status.void')}</span>
+          <Badge tone="neutral">{t('payroll.status.void')}</Badge>
         </div>
         <p className="muted">{t('payroll.voidNote')}</p>
       </section>
@@ -312,7 +312,7 @@ export default function RunWizard(p: Props) {
           <span className="muted small"> {run.period_start} – {run.period_end} · {t(freqKey)}
             {run.run_type === 'off_cycle' && ` · ${t('payroll.offCycle')}`}{run.memo && ` · ${run.memo}`}</span>
         </h2>
-        <span className={draft ? 'badge-muted' : 'badge-ok'}>{t(`payroll.status.${run.status}` as TKey)}</span>
+        <Badge tone={draft ? 'neutral' : 'success'}>{t(`payroll.status.${run.status}` as TKey)}</Badge>
         <div className="grow" />
         {draft && <button className="ghost danger" type="button" disabled={busy} onClick={remove}>{t(run.run_no ? 'payroll.voidRun' : 'payroll.delete')}</button>}
       </div>
@@ -438,6 +438,16 @@ function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, remov
   );
   const needle = q.trim().toLowerCase();
   const visible = lines.filter((l) => !needle || `${l.employee_no} ${l.employee_name}`.toLowerCase().includes(needle));
+
+  /** What was entered for the employee goes too. */
+  async function askRemove(l: PayLine) {
+    const entered = Number(l.gross) !== 0 || Number(l.hours) !== 0 || (rows[l.id] ?? []).some((r) => r.hours || r.amount);
+    if (entered && !(await confirm({
+      title: t('payroll.removeAsk').replace('{name}', () => l.employee_name), body: t('payroll.removeBody'), confirmLabel: t('payroll.remove'), danger: true,
+      facts: [[t('payroll.gross'), fmt(l.gross)]],
+    }))) return;
+    removeLine(l.id);
+  }
 
   function blank(type: string, l: PayLine): Row {
     const ty = typeOf(type);
@@ -570,7 +580,7 @@ function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, remov
                     )}</>}</td>
                   {r === null ? <td colSpan={5} className="muted">{t('payroll.noEarnings')}</td> : r.source ? (
                     <>
-                      <td>{label(r.type)} <span className="badge-muted" title={t(`payroll.source.${r.source}Hint` as TKey)}>{t(`payroll.source.${r.source}` as TKey)}</span></td>
+                      <td>{label(r.type)} <Badge tone="neutral" title={t(`payroll.source.${r.source}Hint` as TKey)}>{t(`payroll.source.${r.source}` as TKey)}</Badge></td>
                       <td className="num">{r.hours}</td><td className="num">{r.rate && Number(r.rate)}</td>
                       <td className="num">{fmtCents(rowCents(r))}</td><td />
                     </>
@@ -602,7 +612,7 @@ function Entry({ companyID, run, types, rows, busy, setRows, addEmployees, remov
                         onClick={() => setRows(l.id, rs.filter((x) => x.key !== r.key))}><X size={14} /></button>}
                       {i === list.length - 1 && <button className="ghost primary" type="button" disabled={busy} title={t('payroll.addEarning')} aria-label={`${l.employee_name} ${t('payroll.addEarning')}`}
                         onClick={() => add(l, offCycle ? 'bonus' : 'tips')}><Plus size={14} /></button>}
-                      {i === 0 && <button className="ghost danger" type="button" disabled={busy} onClick={() => removeLine(l.id)}>{t('payroll.remove')}</button>}
+                      {i === 0 && <button className="ghost danger" type="button" disabled={busy} onClick={() => askRemove(l)}>{t('payroll.remove')}</button>}
                     </td>
                   )}
                 </tr>

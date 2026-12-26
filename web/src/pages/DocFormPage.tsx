@@ -6,6 +6,7 @@ import { getDoc, useDocText, type Doc, type Mod } from '../lib/docs';
 import { useLang } from '../lib/i18n';
 import { usePageTitle } from '../lib/pageTitle';
 import { useCompany } from '../lib/useCompany';
+import ActionError from '../components/ActionError';
 
 /** New invoice or bill (?copy=<id>), or new credit (?from=<id> credits that document). */
 export default function DocFormPage({ mod, kind }: { mod: Mod; kind: DocFormKind }) {
@@ -44,7 +45,7 @@ export default function DocFormPage({ mod, kind }: { mod: Mod; kind: DocFormKind
           <Link className="ghost back-link" to={list}><ArrowLeft size={14} /> {m('back')}</Link>
           <h1>{m(`new.${kind}`)}</h1>
         </header>
-        {error && <div className="error" role="alert">{error}</div>}
+        <ActionError text={error} />
         {source && round === 0 && !doc
           ? !error && <p className="muted">{t('common.loading')}</p>
           : <DocForm key={`${kind}|${source}|${round}`} mod={mod} kind={kind} companyID={companyID} from={from} list={list}

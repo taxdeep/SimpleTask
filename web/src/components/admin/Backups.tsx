@@ -5,6 +5,8 @@ import { useLang, type TKey } from '../../lib/i18n';
 import type { Backups as List } from '../../lib/types';
 import { confirm } from '../../ui/confirm';
 import { bytes } from './format';
+import { Badge, toast } from '../../ui';
+import ActionError from '../ActionError';
 
 /** Database backups: made every day and on request, to be kept elsewhere too. */
 export default function Backups() {
@@ -12,15 +14,13 @@ export default function Backups() {
   const [b, setB] = useState<List | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
 
   async function act(fn: () => Promise<List>, done: TKey | '' = '') {
     setError('');
-    setOk('');
     setBusy(true);
     try {
       setB(await fn());
-      if (done) setOk(t(done));
+      if (done) toast.success(t(done));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       // A failed attempt is on the list too.
@@ -50,8 +50,7 @@ export default function Backups() {
         <>
           <p className="muted small">{t('backup.hint').replace('{n}', String(b.keep))}</p>
           {b.error && !error && <div className="error">{t('backup.lastFailed').replace('{t}', b.error_at ? when(b.error_at) : '')} {b.error}</div>}
-          {error && <div className="error">{error}</div>}
-          {ok && <div className="ok">{ok}</div>}
+          <ActionError text={error} />
           <table className="report">
             <thead><tr><th>{t('backup.at')}</th><th>{t('backup.kind')}</th><th className="num">{t('ops.size')}</th><th>{t('backup.file')}</th><th /></tr></thead>
             <tbody>
@@ -59,7 +58,7 @@ export default function Backups() {
               {files.map((f) => (
                 <tr key={f.name}>
                   <td className="nowrap">{when(f.at)}</td>
-                  <td><span className={f.kind === 'auto' ? 'badge-muted' : 'badge-info'}>{t(`backup.kind.${f.kind}` as TKey)}</span></td>
+                  <td><Badge tone={f.kind === 'auto' ? 'neutral' : 'info'}>{t(`backup.kind.${f.kind}` as TKey)}</Badge></td>
                   <td className="num">{bytes(f.size)}</td>
                   <td className="muted small">{f.name}</td>
                   <td className="ops-actions">

@@ -23,11 +23,12 @@ import { entryNo, isEditableContent } from '../lib/journal';
 import { useLeaveGuard } from '../lib/leaveGuard';
 import { partyOptions, taxOptions } from '../lib/partyLabel';
 import type { Party, PeriodInfo } from '../lib/types';
-import Combobox, { type ComboOption } from '../components/Combobox';
 import { useIdemKey } from '../lib/idempotency';
 import LineGrid, { fmtAmount } from '../components/LineGrid';
 import LoadProblem from '../components/LoadProblem';
-import { DatePicker } from '../ui';
+import { Combobox, type ComboOption, DatePicker } from '../ui';
+import { hasBadDate } from '../lib/validity';
+import ActionError from '../components/ActionError';
 
 /** Entry types a user may post by hand (the server refuses the others). */
 type ManualType = 'normal' | 'adjusting' | 'opening';
@@ -394,6 +395,7 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
   /** What stops the entry from posting, or ''. */
   function problem(): string {
     if (!ready) return t('load.wait');
+    if (hasBadDate()) return t('ui.date.invalid');
     if (!date) return t('je.err.date');
     if (periodNote) return periodNote.text;
     if (revNote) return revNote;
@@ -477,7 +479,7 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
   }
 
   const diff = Math.abs(totals.d - totals.c);
-  const picker = { className: 'cell', arrowOpens: false, noMatchText: t('search.noMatch') };
+  const picker = { inGrid: true };
 
   return (
     <div className="page">
@@ -637,7 +639,7 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
           </section>
         )}
         {!blocked && <LoadProblem of={needs} />}
-        {error && <div className="error" role="alert">{error}</div>}
+        <ActionError text={error} />
         {!loading && !blocked && <p className="muted small je-tips">{t('je.tips')}</p>}
       </main>
     </div>

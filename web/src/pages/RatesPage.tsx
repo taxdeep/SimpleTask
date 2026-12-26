@@ -7,6 +7,7 @@ import { useLang, type TKey } from '../lib/i18n';
 import { addDays } from '../lib/reportPeriods';
 import type { DayRate, RatesStatus } from '../lib/types';
 import { DatePicker } from '../ui';
+import ActionError from '../components/ActionError';
 
 /** At least four decimals, nothing rounded away. */
 const fmtRate = (r: string) => {
@@ -56,7 +57,7 @@ export default function RatesPage() {
         <div className="ops-head">
           <h2>{t('fx.title')}</h2>
         </div>
-        {error && <div className="error">{error}</div>}
+        <ActionError text={error} />
         {!st && !error && <p className="muted">{t('common.loading')}</p>}
 
         {none && (

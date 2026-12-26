@@ -91,7 +91,7 @@
 | 11 Loading / Error | `loading` prop 为真时菜单显示加载行；`error` prop 有值时显示错误行与重试（调用 `onRetry`）。 |
 | 12 props | 现有：`value` `onChange` `options: ComboOption[]` `placeholder` `freeText` `emptyLabel` `arrowOpens` `maxItems`（默认 60）`disabled` `ariaLabel` `noMatchText`。新增：`readOnly` `invalid` `required`（为真时不显示清除按钮且 Backspace 不清空值）`loading` `error` `onRetry` `inGrid`（见 05 §B.6）`onKeyDown`（追加键盘处理）。删除：`className`（改由 C-FIELD 定宽）。 |
 | 13 组合 | 只被业务选择器与 C-CURRENCY 封装使用。 |
-| 14 现有实现 | 改造 `components/Combobox.tsx`，移到 `ui/Combobox.tsx`。**保留**：`rank()` 搜索、`dirty` 逻辑、Portal 定位与翻转、`freeText`、`emptyLabel`。**修改**：样式类改用 Token；增加上列新 props。 |
+| 14 现有实现 | **已完成（v0.42）**：全部页面用 `ui/Combobox.tsx`，旧文件已删除。原计划：改造 `components/Combobox.tsx`，移到 `ui/Combobox.tsx`。**保留**：`rank()` 搜索、`dirty` 逻辑、Portal 定位与翻转、`freeText`、`emptyLabel`。**修改**：样式类改用 Token；增加上列新 props。 |
 | 15 验收 | ①现有键盘行为逐条不变（对照上表）；②表格最后一行打开菜单向上翻转不被裁剪；③输入 `4000` 后 Tab 选中科目 4000；④无匹配时 Enter 不改值；⑤60 项以上时继续输入可缩小结果。 |
 
 ## C-DATEPICKER · DatePicker
@@ -111,7 +111,7 @@
 | 11 Loading / Error | 无 Loading。 |
 | 12 props | `value: string`（`YYYY-MM-DD` 或 `''`）；`onChange(value)`；`min?` `max?`；`defaultYear?: number`；`readOnly?` `disabled?` `invalid?` `ariaLabel?` `inGrid?` `onKeyDown?`（追加键盘处理）。 |
 | 13 组合 | 包在 C-FIELD；或作为表格 `date` 列编辑器。 |
-| 14 现有实现 | 替换所有 `<input type="date">`。 |
+| 14 现有实现 | **已完成（v0.42）**：`ui/DatePicker.tsx`；只剩录入表格里的日期格是原生控件。日期没写完整时输入框标 `aria-invalid`，页面保存前用 `hasBadDate()` 拦住。 |
 | 15 验收 | ①输入 `0315` + Tab → `{今年}-03-15`；②输入 `7` + Tab（当前值 2026-05-20）→ `2026-05-07`；③输入 `0230` → Invalid 且原文保留；④`T` 得到今天；⑤面板全键盘可操作；⑥两种语言显示格式相同。 |
 
 ## C-CHECKBOX · Checkbox
@@ -151,5 +151,5 @@
 | 11 Loading / Error | 无。 |
 | 12 props | `value`；`onChange`；`placeholder`（必填，说明可搜字段，如「搜索单号、客户」）；`ariaLabel`；`onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void`（追加键盘处理）。 |
 | 13 组合 | 与 `useListFilter()`（`?q=` URL 参数）配合，保持现有行为；匹配数量显示在 Toolbar 右侧（不在 SearchBox 内）。 |
-| 14 现有实现 | 改造 `components/ListFilter.tsx`：保留 `useListFilter` 钩子（去掉其中 `scrollIntoView({behavior:'smooth'})`，改为 `block:'nearest'` 且无 smooth）；外观组件替换为本组件。 |
+| 14 现有实现 | **已完成（v0.42）**：`ui/SearchBox.tsx` 加 `lib/useUrlText.ts`（含 `useListFilter`），旧文件已删除；停顿 200 毫秒后写入 `?q=`，组字期间不写。`Ctrl+F` 没有拦截，仍是浏览器查找。原计划：改造 `components/ListFilter.tsx`：保留 `useListFilter` 钩子（去掉其中 `scrollIntoView({behavior:'smooth'})`，改为 `block:'nearest'` 且无 smooth）；外观组件替换为本组件。 |
 | 15 验收 | ①`?q=` 刷新后保持；②Esc 清空；③Ctrl+F 聚焦；④从全局搜索跳转带 `?q=` 时列表已过滤。 |

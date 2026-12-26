@@ -3,8 +3,7 @@ import { Trash2 } from 'lucide-react';
 import { useLang, type TKey } from '../lib/i18n';
 import { lineChoices, type IntakeLine, type IntakeSettle, type LineChoices, type LineEdit } from '../lib/intake';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
-import { confirm, DatePicker } from '../ui';
-import Combobox, { type ComboOption } from './Combobox';
+import { Combobox, type ComboOption, confirm, DatePicker } from '../ui';
 
 const SHOWN = 30;
 const abs = (u: bigint) => (u < 0n ? -u : u);
@@ -49,7 +48,7 @@ function Splits({ line, accounts, taxes, busy, onEdit }: LineEditorProps) {
         <tbody>
           {rows.map((r, i) => (
             <tr key={i}>
-              <td><Combobox value={r.account} options={accounts} placeholder={t('intake.pickAccount')} ariaLabel={`${t('ledger.account')} ${i + 1}`} onChange={(v) => set(i, { account: v })} /></td>
+              <td><Combobox value={r.account} options={accounts} required placeholder={t('intake.pickAccount')} ariaLabel={`${t('ledger.account')} ${i + 1}`} onChange={(v) => set(i, { account: v })} /></td>
               <td><Combobox value={r.tax_code} options={taxes} emptyLabel={t('intake.noTax')} placeholder={t('intake.noTax')} ariaLabel={`${t('doc.tax')} ${i + 1}`} onChange={(v) => set(i, { tax_code: v })} /></td>
               <td><input className="num" inputMode="decimal" value={r.amount} aria-label={`${t('intake.amount')} ${i + 1}`}
                 onFocus={() => { if (!r.amount && left > 0n) set(i, { amount: plainUnits(left) }); }}

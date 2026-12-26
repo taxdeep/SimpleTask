@@ -10,6 +10,7 @@ import { todayStr } from '../lib/fiscalYear';
 import ReportActions, { type ReportFile } from './ReportActions';
 import { IconButton } from '../ui';
 import type { Company } from '../lib/types';
+import ActionError from './ActionError';
 
 /**
  * A/R or A/P aging summary: what each customer owes (or each vendor is
@@ -87,7 +88,7 @@ export default function AgingReport({ companyID, company, kind }: { companyID: s
 
   return (
     <>
-      {error && <div className="error no-print">{error}</div>}
+      <ActionError text={error} className="no-print" />
       <section className="card report-sheet">
         <div className="stmt-toolbar no-print">
           <Link className="ghost" to={listPath}>{t(kind === 'ar' ? 'aging.openList.ar' : 'aging.openList.ap')} »</Link>

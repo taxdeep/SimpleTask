@@ -68,7 +68,7 @@
 | 7～11 | 按钮行为同 C-BUTTON。 |
 | 12 props | `kind: 'none' \| 'filtered'`；`title: string`；`description?`；`action?: { label, onClick }`；`inline?: boolean`。 |
 | 13 组合 | 由 C-DATAGRID 的 `empty` prop 渲染；页面文档为每个表格给出 `none` 文案的 i18n key。 |
-| 14 现有实现 | 替换 `<td colSpan className="muted">` 与 `.empty`。 |
+| 14 现有实现 | 替换 `<td colSpan className="muted">` 与 `.empty`。v0.42 起表格内用 `components/EmptyRow.tsx`（包着本组件）；操作失败用 `components/ActionError.tsx`；整页出错由 `ui/ErrorBoundary.tsx` 接住。 |
 | 15 验收 | ①空表保留表头；②筛选无结果时出现「清除筛选」；③无插画。 |
 
 ## C-ERROR · ErrorState

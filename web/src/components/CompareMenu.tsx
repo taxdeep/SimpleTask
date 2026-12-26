@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { useLang } from '../lib/i18n';
 import { usePopover } from '../ui/popover';
+import { useDismiss } from '../ui/useDismiss';
 
 export interface CompareOption {
   id: string;
@@ -33,15 +34,7 @@ export default function CompareMenu({ groups, value, onChange }: {
   const known = new Set(all.flatMap((o) => [o.id, ...(o.extras ?? []).map((x) => x.id)]));
   const chosen = all.filter((o) => value.includes(o.id) && !o.disabled);
 
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: MouseEvent) => {
-      const at = e.target as Node;
-      if (!anchor.current?.contains(at) && !panel.current?.contains(at)) setOpen(false);
-    };
-    document.addEventListener('mousedown', outside);
-    return () => document.removeEventListener('mousedown', outside);
-  }, [open]);
+  useDismiss(open, [anchor, panel], () => setOpen(false));
   const placed = open && !!pos;
   useEffect(() => {
     if (placed) panel.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
@@ -74,7 +67,7 @@ export default function CompareMenu({ groups, value, onChange }: {
         <div ref={panel} className="cmp-panel" role="menu" aria-label={t('report.compare')}
           style={{ top: pos.top, bottom: pos.bottom, left: Math.min(pos.left, window.innerWidth - pos.width - 8), minWidth: pos.width }}
           onKeyDown={(e) => {
-            if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); close(); }
+            if (e.key === 'Tab') { e.preventDefault(); close(); }
             if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
             if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
           }}>

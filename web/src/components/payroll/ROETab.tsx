@@ -6,9 +6,9 @@ import { useLang, type TKey } from '../../lib/i18n';
 import { newTab, useLeaveGuard } from '../../lib/leaveGuard';
 import { fmtUnits, toUnits } from '../../lib/money';
 import type { Employee, ROE, ROEAmount, ROEPeriod, ROESummary } from '../../lib/types';
-import { confirm } from '../../ui/confirm';
 import type { Say } from './EmployeesTab';
 import { fmt, IssueList, text } from './filing';
+import { Badge, confirm, DatePicker } from '../../ui';
 
 const REASONS = ['A00', 'A01', 'B00', 'D00', 'E00', 'E02', 'E03', 'E04', 'E05', 'E06', 'E09', 'E10', 'E11', 'F00', 'G00', 'G07', 'H00', 'J00',
   'K00', 'K12', 'K13', 'K14', 'K15', 'K16', 'K17', 'M00', 'M08', 'N00', 'P00', 'Z00'];
@@ -67,8 +67,8 @@ function List({ companyID, say, show }: { companyID: string; say: Say; show: (id
                 {emps.map((x) => <option key={x.id} value={x.id}>{x.employee_no} · {x.first_name} {x.last_name}</option>)}
               </select>
             </label>
-            <label>{t('roe.b11')}<input type="date" value={lastDay} required onChange={(e) => setLastDay(e.target.value)} /></label>
-            <label>{t('roe.b12')}<input type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} title={t('roe.b12Auto')} /></label>
+            <label>{t('roe.b11')}<DatePicker value={lastDay} onChange={setLastDay} required ariaLabel={t('roe.b11')} /></label>
+            <label>{t('roe.b12')}<DatePicker value={periodEnd} onChange={setPeriodEnd} ariaLabel={t('roe.b12')} /></label>
           </div>
           <p className="muted small">{t('roe.newHint')}</p>
           <button className="primary" type="submit" disabled={busy}>{t('payroll.create')}</button>
@@ -84,7 +84,7 @@ function List({ companyID, say, show }: { companyID: string; say: Say; show: (id
               <tr key={x.id}>
                 <td><button className="link" type="button" onClick={() => show(x.id)}>{x.employee_name}</button></td>
                 <td>{x.last_day}</td><td>{x.reason && `${x.reason} · ${t(`roe.reason.${x.reason}` as TKey)}`}</td><td>{x.status === 'draft' ? x.due : ''}</td><td>{x.serial_no}</td>
-                <td><span className={x.status === 'issued' ? 'badge-ok' : 'badge-muted'}>{t(`roe.status.${x.status}` as TKey)}</span></td>
+                <td><Badge tone={x.status === 'issued' ? 'success' : 'neutral'}>{t(`roe.status.${x.status}` as TKey)}</Badge></td>
               </tr>
             ))}
           </tbody>
@@ -127,7 +127,7 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
     holidays: r.holidays.map((h) => ({ ...h, amount: h.amount || '0' })),
     other: r.other.map((o) => ({ ...o, amount: o.amount || '0' })),
   });
-  async function act(fn: () => Promise<void>, ok = t('payroll.saved') + ' ✓') {
+  async function act(fn: () => Promise<void>, ok = t('payroll.saved')) {
     setBusy(true);
     try {
       await fn();
@@ -152,7 +152,7 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
   const total = x.periods.reduce((a, p) => a + toUnits(p.amount || '0'), 0n);
   const errors = x.issues.some((i) => i.level === 'error');
   const date = (k: 'first_day' | 'last_day' | 'period_end' | 'recall_date' | 'vacation_start' | 'vacation_end', label: TKey, required = true) => (
-    <label>{t(label)}<input type="date" value={x[k]} disabled={locked} required={required} onChange={(e) => patch({ [k]: e.target.value })} /></label>
+    <label>{t(label)}<DatePicker value={x[k]} onChange={(v) => patch({ [k]: v })} required={required} disabled={locked} ariaLabel={t(label)} /></label>
   );
   const amounts = (k: 'holidays' | 'other', rows: ROEAmount[], max: number, code: string) => (
     <div className="pr-adjust">
@@ -165,8 +165,8 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
                 {MONIES.map((c) => <option key={c} value={c}>{c} · {t(`roe.money.${c}` as TKey)}</option>)}
               </select>
             )}
-            {(k === 'holidays' || STARTS.includes(r.code)) && <input type="date" className="w-150" disabled={locked} value={r.start} required={k === 'holidays'} aria-label={t('roe.date')} onChange={(e) => set({ start: e.target.value })} />}
-            {k === 'other' && ENDS.includes(r.code) && <input type="date" className="w-150" disabled={locked} value={r.end} aria-label={t('roe.dateEnd')} onChange={(e) => set({ end: e.target.value })} />}
+            {(k === 'holidays' || STARTS.includes(r.code)) && <span className="w-150"><DatePicker value={r.start} onChange={(v) => set({ start: v })} required={k === 'holidays'} disabled={locked} ariaLabel={t('roe.date')} /></span>}
+            {k === 'other' && ENDS.includes(r.code) && <span className="w-150"><DatePicker value={r.end} onChange={(v) => set({ end: v })} disabled={locked} ariaLabel={t('roe.dateEnd')} /></span>}
             <input className="w-120 num" inputMode="decimal" disabled={locked} value={text(r.amount)} aria-label={t('payroll.amount')} placeholder={t('payroll.amount')} onChange={(e) => set({ amount: e.target.value })} />
             {!locked && <button className="ghost" type="button" aria-label={t('roe.removeRow')} title={t('roe.removeRow')} onClick={() => patch({ [k]: rows.filter((_, n) => n !== i) })}><X size={14} /></button>}
           </div>
@@ -182,7 +182,7 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
       <div className="pr-bar">
         <button className="ghost act no-print" type="button" onClick={() => show('')}><ArrowLeft size={14} /> {t('common.back')}</button>
         <h2>{t('roe.one')} · {x.employee_name}</h2>
-        <span className={locked ? 'badge-ok' : 'badge-muted'}>{t(`roe.status.${x.status}` as TKey)}{x.serial_no && ` ${x.serial_no}`}</span>
+        <Badge tone={locked ? 'success' : 'neutral'}>{t(`roe.status.${x.status}` as TKey)}{x.serial_no && ` ${x.serial_no}`}</Badge>
         <div className="grow" />
         <button className="ghost act no-print" type="button" onClick={() => window.print()}><Printer size={14} /> {t('report.print')}</button>
         {!locked && <button className="primary no-print" type="button" disabled={busy || !dirty} onClick={save}>{t('common.save')}</button>}
@@ -266,7 +266,12 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
         {locked ? (
           <p className="roe-actions">
             <button type="button" disabled={busy} onClick={() => act(async () => show((await amendROE(companyID, x.id)).id), '')}>{t('roe.amend')}</button>
-            <button className="link" type="button" disabled={busy} onClick={() => act(() => store({ ...x, status: 'draft' }))}>{t('roe.reopen')}</button>
+            <button className="link" type="button" disabled={busy} onClick={async () => {
+              if (await confirm({
+                title: t('roe.reopenAsk'), body: t('roe.reopenBody'), confirmLabel: t('roe.reopen'), danger: true,
+                facts: [[t('payroll.employee'), x.employee_name], [t('roe.serial'), x.serial_no]],
+              })) act(() => store({ ...x, status: 'draft' }));
+            }}>{t('roe.reopen')}</button>
           </p>
         ) : (
           <>
@@ -284,7 +289,7 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
               </li>
             </ol>
             <button className="link danger" type="button" disabled={busy} onClick={async () => {
-              if (await confirm({ title: t('roe.delete'), confirmLabel: t('roe.deleteYes'), danger: true })) await act(async () => { await deleteROE(companyID, x.id); release(); show(''); });
+              if (await confirm({ title: t('roe.delete'), facts: [[t('payroll.employee'), x.employee_name], [t('roe.b11'), x.last_day]], confirmLabel: t('roe.deleteYes'), danger: true })) await act(async () => { await deleteROE(companyID, x.id); release(); show(''); });
             }}>{t('roe.delete')}</button>
           </>
         )}

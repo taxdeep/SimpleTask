@@ -5,6 +5,7 @@ import { listBankAccounts } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
 import type { BankAccount } from '../lib/types';
 import { getItem } from '../lib/storage';
+import { useDismiss } from '../ui/useDismiss';
 
 /** Storage key of the bank account last opened on the bank page. */
 export const lastBankKey = (companyID: string) => `citus.bank.last.${companyID}`;
@@ -24,7 +25,6 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
   const [open, setOpen] = useState(false);
   const [banks, setBanks] = useState<BankAccount[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
 
   const admin = ['owner', 'admin', 'sysadmin'].includes(role);
   const base = `/c/${companyID}`;
@@ -38,16 +38,9 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
       .catch(() => setBanks([]));
   }, [open, companyID]);
 
-  // Close on navigation and on a click outside.
+  // Close on navigation, on a press outside and on Esc.
   useEffect(() => setOpen(false), [location.pathname, location.search]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', away);
-    return () => document.removeEventListener('mousedown', away);
-  }, [open]);
+  useDismiss(open, [box], () => setOpen(false));
 
   // Alt+N anywhere.
   useEffect(() => {
@@ -116,11 +109,6 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
 
   /** Arrow keys: up / down within a column, left / right across columns. */
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Escape') {
-      setOpen(false);
-      button.current?.focus();
-      return;
-    }
     const cur = document.activeElement as HTMLElement | null;
     const col = Number(cur?.dataset.col ?? -1);
     const row = Number(cur?.dataset.row ?? -1);
@@ -149,7 +137,6 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
   return (
     <div className="create-menu" ref={box} onKeyDown={onKeyDown}>
       <button
-        ref={button}
         type="button"
         className={`create-button${open ? ' open' : ''}`}
         aria-haspopup="true"

@@ -9,6 +9,7 @@ import { useLang, type TKey } from '../lib/i18n';
 import { formatNumber, getNumbering, putNumbering, type Numbering, type NumberingRow } from '../lib/numbering';
 import { useCompany } from '../lib/useCompany';
 import { Button, Checkbox, Select, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 /** What was changed in a row; next is the text typed, if any. */
 type Edit = Partial<Pick<NumberingRow, 'prefix' | 'yearly' | 'digits'>> & { next?: string };
@@ -109,7 +110,7 @@ export default function NumberingPage() {
           <h2>{t('nav.numbering')}</h2>
           <Link className="pill" to={`/c/${companyID}/numbering/check`}>{t('numcheck.title')}</Link>
         </div>
-        {error && <div className="error" role="alert">{error}</div>}
+        <ActionError text={error} />
         {conflict && <EditConflict onLoad={loadLatest} />}
         {!data && !error && <p className="muted">{t('common.loading')}</p>}
         {data && (

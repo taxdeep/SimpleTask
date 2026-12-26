@@ -13,7 +13,7 @@ import {
 import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
 import { useCompany } from '../lib/useCompany';
-import { confirm, MessageBar, toast } from '../ui';
+import { Badge, confirm, MessageBar, toast } from '../ui';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** What the server asks about once more before it posts. */
@@ -183,7 +183,7 @@ export default function IntakeBillPage({ onStatement }: {
         <header className="page-head">
           <Link to={`${base}/intake`} className="back-link"><ArrowLeft size={16} /> {t('intake.title')}</Link>
           <h1>{r?.file_name}</h1>
-          {bill && !notBill && <span className="badge-muted">{t(credit ? 'ap.one.credits' : 'ap.one.docs')}</span>}
+          {bill && !notBill && <Badge tone="neutral">{t(credit ? 'ap.one.credits' : 'ap.one.docs')}</Badge>}
           <div className="grow" />
           {visual && (
             <button type="button" className="act" aria-pressed={!hide} onClick={() => setHide(!hide)}>
@@ -222,7 +222,7 @@ export default function IntakeBillPage({ onStatement }: {
               {reviewing && bill && posted && (
                 <div className="card">
                   <p className="ik-done">
-                    <span className="badge-ok">{t('intake.is.posted')}</span>
+                    <Badge tone="success">{t('intake.is.posted')}</Badge>
                     <Link to={`${base}/${billPath(bill.posted_kind === 'vcredit', bill.posted_id)}`}>{bill.posted_no}</Link>
                     <Link to={`${base}/entries/${bill.entry_id}`}>{t('intake.bill.entry')}</Link>
                   </p>

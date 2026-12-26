@@ -1,6 +1,6 @@
 import type { BalanceRow, Party } from './types';
 import type { TaxCode } from './api';
-import type { ComboOption } from '../components/Combobox';
+import type { ComboOption } from '../ui/Combobox';
 
 /**
  * Picker options for customers / vendors. The label is the name plus a type

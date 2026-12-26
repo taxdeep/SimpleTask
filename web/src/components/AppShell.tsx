@@ -13,6 +13,7 @@ import {
   LayoutDashboard, Library, Receipt, Settings, type LucideIcon,
 } from 'lucide-react';
 import { getJSON, setJSON } from '../lib/storage';
+import { ErrorBoundary } from '../ui/ErrorBoundary';
 
 /**
  * AppShell — the two-column layout:
@@ -231,7 +232,7 @@ export default function AppShell({
           </div>
         </header>
 
-        <main className="shell-content">{children}</main>
+        <main className="shell-content"><ErrorBoundary resetKey={location.pathname}>{children}</ErrorBoundary></main>
       </div>
     </div>
   );

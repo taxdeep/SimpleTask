@@ -12,6 +12,7 @@ import { useLang, type TKey } from '../lib/i18n';
 import { useIdemKey } from '../lib/idempotency';
 import { useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { hasBadDate } from '../lib/validity';
 import { NO_AUTOFILL } from '../lib/noAutofill';
 import { usePageTitle } from '../lib/pageTitle';
 import { partyOptions } from '../lib/partyLabel';
@@ -22,6 +23,7 @@ import { DocNumberField } from '../components/DocNumberField';
 import { RateField, useExchangeRate } from '../components/ExchangeRate';
 import LoadProblem from '../components/LoadProblem';
 import { Combobox, DatePicker, Select, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 const METHODS = ['', 'cash', 'cheque', 'transfer', 'card', 'other'] as const;
 
@@ -161,6 +163,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
 
   function problem(): string {
     if (!ready) return t('load.wait');
+    if (hasBadDate()) return t('ui.date.invalid');
     if (!date) return m('err.date');
     if (amount <= 0n || (typed !== null && !/^\s*\d*[\d,]*\.?\d*\s*$/.test(typed))) return m('err.amount');
     const over = docs.find((d) => toUnits(applied[d.id]) > toUnits(d.left) || toUnits(applied[d.id]) < 0n);
@@ -338,7 +341,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
       </div>
 
       <LoadProblem of={needs} />
-      {error && <div className="error" role="alert">{error}</div>}
+      <ActionError text={error} />
       <div className="entry-actions ar-actions">
         <Link className="ghost" to={invoice ? `/c/${companyID}/${mod}/${COLL[mod].docs}/${invoice}` : `/c/${companyID}/${mod}`}>{t('common.cancel')}</Link>
         <div className="totals">

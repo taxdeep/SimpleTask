@@ -9,7 +9,8 @@ import {
   setMemberRole,
 } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
-import { confirm } from '../ui';
+import { Badge, confirm, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 const ROLE_KEY: Record<string, TKey> = {
   owner: 'role.owner',
@@ -24,7 +25,6 @@ export default function MembersPage({ userId = '' }: { userId?: string }) {
   const roleLabel = (r: string) => (ROLE_KEY[r] ? t(ROLE_KEY[r]) : r);
   const [members, setMembers] = useState<Member[]>([]);
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
   const [email, setEmail] = useState('');
@@ -47,11 +47,10 @@ export default function MembersPage({ userId = '' }: { userId?: string }) {
   async function handleAdd(e: FormEvent) {
     e.preventDefault();
     setError('');
-    setOk('');
     setBusy(true);
     try {
       await addMember(companyID, email, role);
-      setOk(t('members.added').replace('{email}', email).replace('{role}', roleLabel(role)));
+      toast.success(t('members.added').replace('{email}', email).replace('{role}', roleLabel(role)));
       setEmail('');
       await refresh();
     } catch (err) {
@@ -69,11 +68,10 @@ export default function MembersPage({ userId = '' }: { userId?: string }) {
       body: m.UserID === userId ? `${body} ${t('members.roleSelf')}` : body,
     }))) return;
     setError('');
-    setOk('');
     setBusy(true);
     try {
       await setMemberRole(companyID, m.UserID, next);
-      setOk(t('members.roleChanged').replace('{email}', m.Email).replace('{role}', roleLabel(next)));
+      toast.success(t('members.roleChanged').replace('{email}', m.Email).replace('{role}', roleLabel(next)));
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('members.roleFailed'));
@@ -87,11 +85,10 @@ export default function MembersPage({ userId = '' }: { userId?: string }) {
       title: `${t('mem.remove')} · ${m.Email}`, body: t('members.removeConfirm').replace('{email}', m.Email), confirmLabel: t('mem.remove'), danger: true,
     }))) return;
     setError('');
-    setOk('');
     setBusy(true);
     try {
       await removeMember(companyID, m.UserID);
-      setOk(t('members.removed').replace('{email}', m.Email));
+      toast.success(t('members.removed').replace('{email}', m.Email));
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('members.removeFailed'));
@@ -123,8 +120,7 @@ export default function MembersPage({ userId = '' }: { userId?: string }) {
             </label>
             <button className="primary" type="submit" disabled={busy}>{t('mem.add')}</button>
           </form>
-          {error && <div className="error">{error}</div>}
-          {ok && <div className="ok">{ok}</div>}
+          <ActionError text={error} />
         </section>
 
         <section className="card list-card">
@@ -145,7 +141,7 @@ export default function MembersPage({ userId = '' }: { userId?: string }) {
                       ))}
                     </select>
                   </td>
-                  <td><span className={m.Active ? 'badge-ok' : 'badge-muted'}>{m.Active ? 'active' : 'disabled'}</span></td>
+                  <td><Badge tone={m.Active ? 'success' : 'neutral'}>{m.Active ? 'active' : 'disabled'}</Badge></td>
                   <td>
                     <button className="ghost danger" type="button" disabled={busy} onClick={() => handleRemove(m)}>{t('mem.remove')}</button>
                   </td>

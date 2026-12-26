@@ -97,6 +97,24 @@
   outline: none;
 }
 
+/* Beside the box, not under it: the row keeps its height while typing. */
+.ui-datepicker-error {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  padding: 0 var(--space-1);
+  color: var(--color-error);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+/* A week is a row to a screen reader and nothing to the layout. */
+.ui-datepicker-week {
+  display: contents;
+}
+
 /* Portalled calendar panel: 232px wide, 28×28 cells, 32px title row. */
 .ui-datepicker-panel {
   z-index: var(--z-popover);

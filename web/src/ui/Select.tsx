@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type KeyboardEventHandler } from 'react';
+import { useId, useRef, useState, type KeyboardEvent, type KeyboardEventHandler } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { usePopover } from './popover';
+import { useDismiss } from './useDismiss';
 
 export interface SelectOption {
   value: string;
@@ -47,6 +48,7 @@ export function Select({
   const listId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   const pos = usePopover(open, anchorRef, SELECT_MIN_WIDTH);
 
   const selectedIndex = options.findIndex((option) => option.value === value);
@@ -73,15 +75,7 @@ export function Select({
     close();
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (anchorRef.current?.contains(e.target as Node)) return;
-      close();
-    };
-    document.addEventListener('pointerdown', onDown);
-    return () => document.removeEventListener('pointerdown', onDown);
-  }, [open]);
+  useDismiss(open, [anchorRef, listRef], () => setOpen(false));
 
   const move = (delta: number) => {
     if (!enabledIndexes.length) return;
@@ -147,10 +141,6 @@ export function Select({
         if (enabledIndexes.includes(activeIndex)) pick(activeIndex);
         else close();
         break;
-      case 'Escape':
-        e.preventDefault();
-        close();
-        break;
       default:
         if (/^[a-zA-Z]$/.test(e.key)) {
           const found = jumpToLetter(e.key);
@@ -193,6 +183,7 @@ export function Select({
       </button>
       {open && pos && createPortal(
         <ul
+          ref={listRef}
           id={listId}
           className="ui-select-list"
           role="listbox"

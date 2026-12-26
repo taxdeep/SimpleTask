@@ -4,7 +4,8 @@ import { allocate, listAllocations, unallocate, type SettleModule } from '../lib
 import { useLang } from '../lib/i18n';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { Allocation } from '../lib/types';
-import { confirm } from '../ui';
+import { confirm, toast } from '../ui';
+import ActionError from './ActionError';
 
 /** An invoice (AR) or bill (AP) that may be settled. */
 export interface OpenDoc {
@@ -61,7 +62,6 @@ export default function AllocationPanel(props: {
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
 
   const partyLabel = t(mod === 'ar' ? 'party.customer' : 'party.vendor');
   const docLabel = t(mod === 'ar' ? 'inv.no' : 'ap.billNo');
@@ -77,7 +77,6 @@ export default function AllocationPanel(props: {
   useEffect(() => {
     setAmounts({});
     setError('');
-    setOk('');
     reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, mod, payment.id]);
@@ -127,14 +126,14 @@ export default function AllocationPanel(props: {
   }, [payment.id, props.autoFill, candidates.length]);
 
   async function submit() {
-    setBusy(true); setError(''); setOk('');
+    setBusy(true); setError('');
     try {
       const items = candidates
         .filter((d) => toUnits(amounts[d.id]) > 0n)
         .map((d) => ({ doc_id: d.id, amount: plainUnits(toUnits(amounts[d.id]), 4) }));
       setExisting(await allocate(companyID, mod, payment.id, items, !!credit, payment.unallocated));
       setAmounts({});
-      setOk(`${t('alloc.done')} ${fmtUnits(entered)} ${payment.currency}`);
+      toast.success(`${t('alloc.done')} ${fmtUnits(entered)} ${payment.currency}`);
       onChanged();
     } catch (e) {
       // It may have been done, here or by someone else: show how things stand.
@@ -149,7 +148,7 @@ export default function AllocationPanel(props: {
 
   async function remove(a: Allocation) {
     if (!(await confirm({ title: t('alloc.removeConfirm'), body: `${a.doc_no} · ${fmtUnits(toUnits(a.amount))}`, confirmLabel: t('alloc.remove'), danger: true }))) return;
-    setBusy(true); setError(''); setOk('');
+    setBusy(true); setError('');
     try {
       await unallocate(companyID, mod, a.id);
       await reload();
@@ -245,8 +244,7 @@ export default function AllocationPanel(props: {
         <button className="primary" disabled={!canSubmit} onClick={submit}>{t('alloc.confirm')}</button>
       </div>
       {left < 0n && <div className="error">{t('alloc.overTotal')}</div>}
-      {error && <div className="error">{error}</div>}
-      {ok && <div className="ok">{ok}</div>}
+      <ActionError text={error} />
     </section>
   );
 }

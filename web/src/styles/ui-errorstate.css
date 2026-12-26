@@ -45,3 +45,7 @@
   align-items: center;
   flex-wrap: wrap;
 }
+
+.ui-errorstate-link {
+  color: var(--color-primary);
+}

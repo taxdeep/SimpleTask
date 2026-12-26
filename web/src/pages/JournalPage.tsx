@@ -10,7 +10,10 @@ import { fmtUnits, toUnits } from '../lib/money';
 import { PRESETS, presetRange, type Preset } from '../lib/reportPeriods';
 import { useCompany } from '../lib/useCompany';
 import { useRefreshOnFocus } from '../lib/refresh';
+import { useUrlText } from '../lib/useUrlText';
 import { Combobox, DatePicker, Select } from '../ui';
+import ActionError from '../components/ActionError';
+import EmptyRow from '../components/EmptyRow';
 
 const PAGE = 50;
 const TYPES = ['normal', 'adjusting', 'opening', 'closing', 'reversal'] as const;
@@ -29,7 +32,9 @@ export default function JournalPage() {
   const { accounts } = useChartAccounts(companyID);
   const [params, setParams] = useSearchParams();
   const get = (k: string) => params.get(k) ?? '';
-  const q = get('q'), account = get('account'), type = get('type'), source = get('source');
+  const search = useUrlText();
+  const { q } = search;
+  const account = get('account'), type = get('type'), source = get('source');
   const period = get('period') as Preset | '';
   const range = !period
     ? { from: '', to: '' }
@@ -55,7 +60,7 @@ export default function JournalPage() {
   const [pages, setPages] = useState(1);
   const filterKey = [companyID, q, account, type, source, range.from, range.to].join('|');
 
-  // A changed filter starts at the first page again (searching is debounced).
+  // A changed filter starts at the first page again (useUrlText waits for a pause in typing).
   useEffect(() => setPages(1), [filterKey]);
   useEffect(() => {
     if (!loaded) return;
@@ -71,7 +76,7 @@ export default function JournalPage() {
         })
         .catch((e) => live && setError(e instanceof Error ? e.message : t('common.loadFailed')))
         .finally(() => live && setLoading(false));
-    }, 200);
+    }, 20);
     return () => {
       live = false;
       clearTimeout(h);
@@ -100,6 +105,10 @@ export default function JournalPage() {
   );
   const filtered = !!(q || account || type || source || period);
   const canPost = !!company && company.Role !== 'viewer';
+  const clear = () => {
+    search.set('');
+    setParams({}, { replace: true });
+  };
 
   function status(e: JournalEntry) {
     if (e.corrected_by_id) return `${t('journal.correctedBy')} ${linkedNo(e, 'corrected_by')}`;
@@ -126,7 +135,7 @@ export default function JournalPage() {
         <section className="card report-filters journal-filters">
           <label className="report-filter journal-search">
             <span>{t('journal.search')}</span>
-            <input value={q} onChange={(e) => patch({ q: e.target.value })} placeholder={t('journal.searchPh')} />
+            <input {...search.input} placeholder={t('journal.searchPh')} autoComplete="off" />
           </label>
           <label className="report-filter">
             <span>{t('ledger.date')}</span>
@@ -162,11 +171,11 @@ export default function JournalPage() {
               placeholder={t('journal.allAccounts')} ariaLabel={t('ledger.account')} />
           </label>
           {filtered && (
-            <button className="ghost" onClick={() => setParams({}, { replace: true })}>{t('journal.clear')}</button>
+            <button className="ghost" onClick={clear}>{t('journal.clear')}</button>
           )}
         </section>
 
-        {error && <div className="error">{error}</div>}
+        <ActionError text={error} />
 
         <section className="card">
           <table className={`report journal${loading && items.length ? ' stale' : ''}`}>
@@ -183,7 +192,8 @@ export default function JournalPage() {
             </thead>
             <tbody>
               {items.length === 0 && (
-                <tr><td colSpan={7} className="muted">{t(loading ? 'common.loading' : 'doc.empty')}</td></tr>
+                <EmptyRow cols={7} loading={loading} onClear={filtered ? clear : undefined} title={t('journal.empty')}
+                  action={canPost ? { label: t('je.new'), onClick: () => navigate(`/c/${companyID}/entries/new`) } : undefined} />
               )}
               {items.map((e) => (
                 <tr key={e.id} className={`clickable${e.reversed_by_id ? ' muted' : ''}`}

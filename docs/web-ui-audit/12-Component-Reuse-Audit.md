@@ -43,14 +43,14 @@
 |---|---|---|---|
 | 幂等键 | 8 处生成，两种生命周期 | 合并为 `lib/idempotency.ts` | `WEB-004` |
 | 金额解析 | `parseAmount`、`evalAmount`、`isNumber`×2、`toUnits`、`ui/MoneyInput` | 合并为 `lib/calc.ts` 的 `parseMoney` | `WEB-002` |
-| Combobox | `components/` 与 `ui/` | 保留 ui 版 | `WEB-046` |
+| Combobox | `components/` 与 `ui/` | 保留 ui 版（v0.42 完成） | `WEB-046` |
 | 录入网格的粘贴、填充、Ctrl+Enter | DocForm、ChequeFormPage、JournalEntryPage、BankPage | 抽 hook，保留各自校验 | `WEB-066` |
 | 列表筛选与 URL | DocListPage、JournalPage、ReportsPage | 抽 hook | `WEB-080` |
-| 搜索框写 URL | DocListPage、JournalPage、ListFilter、ui/SearchBox | 抽 `useUrlText` | `WEB-017` |
+| 搜索框写 URL | DocListPage、JournalPage、ListFilter、ui/SearchBox | 抽 `useUrlText`（v0.42 完成） | `WEB-017` |
 | 权限判断 | 18 处 | `lib/roles.ts` | `WEB-023` |
 | 当前公司 | 11 个文件调用 `myCompanies` | context | `WEB-065` |
 | 金额、日期格式化 | 约 14 个文件 | `lib/money.ts`、`lib/dates.ts` | `WEB-072` |
-| 状态徽标 | StatusBadge、ui/Badge、裸 class | 保留 ui 版 | `WEB-120` |
+| 状态徽标 | StatusBadge、ui/Badge、裸 class | 保留 ui 版（v0.42 完成） | `WEB-120` |
 | 弹出层关闭逻辑 | 5 处 | `ui/useDismiss` | `WEB-047` |
 | 错误解析 | `request`、`saveFile` | 共用 `readError` | `WEB-033` |
 | 核销表 | DocPaymentPage（新建时）、AllocationPanel（事后） | 见第 5 节 | — |

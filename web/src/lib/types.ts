@@ -50,28 +50,6 @@ export interface BalanceRow {
 }
 
 /** One fiscal period of an account's history (account detail report). */
-export interface AccountPeriodRow {
-  FiscalYear: number;
-  PeriodNo: number;
-  StartDate: string;
-  EndDate: string;
-  /** Activity in the period, closing entries excluded. */
-  Debit: string;
-  Credit: string;
-  /** Month-end / year-end closing entries in the period. */
-  ClosingDebit: string;
-  ClosingCredit: string;
-  /** Running balance (debit - credit) at period end, everything included. */
-  Balance: string;
-}
-
-export interface AccountDetail {
-  AccountCode: string;
-  AccountName: string;
-  AccountType: BalanceRow['AccountType'];
-  Periods: AccountPeriodRow[];
-}
-
 /** Result of posting or reversing an entry. */
 export interface PostedEntry {
   entry_id: string;

@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { login } from '../lib/api';
 import { useLang } from '../lib/i18n';
+import ActionError from '../components/ActionError';
 
 export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   const [email, setEmail] = useState('');
@@ -48,7 +49,7 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
             required
           />
         </label>
-        {error && <div className="error">{error}</div>}
+        <ActionError text={error} />
         <button className="primary" type="submit" disabled={busy}>
           {busy ? t('login.signingIn') : t('login.submit')}
         </button>

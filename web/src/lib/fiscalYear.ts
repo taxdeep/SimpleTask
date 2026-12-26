@@ -84,32 +84,3 @@ export function addMonths(dateStr: string, n: number): string {
   target.setDate(Math.min(day, lastDay));
   return formatDate(target);
 }
-
-/**
- * The fiscal period range [start, end) for a fiscal year, as YYYY-MM-DD.
- * `start` is the first day of the fiscal year; `end` is the first day of the
- * next fiscal year (exclusive).
- *
- * The end date is built by advancing the calendar year only — never by adding
- * a month or setting the day — so a fiscal year starting on 29 February ends on
- * 1 March the following year instead of silently shifting a month.
- */
-export function fiscalYearRange(
-  year: number,
-  company?: Pick<Company, 'FiscalYearStart'>,
-): { start: string; end: string } {
-  const start = company?.FiscalYearStart;
-  const m = start ? /^(\d{4})-(\d{2})-(\d{2})/.exec(start) : null;
-  if (!m) {
-    return { start: `${year}-01-01`, end: `${year + 1}-01-01` };
-  }
-  const sm = Number(m[2]);
-  const sd = Number(m[3]);
-  // 29 Feb in a non-leap target year: clamp to 28 Feb.
-  const nextLastDay = new Date(year + 1, sm, 0).getDate();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return {
-    start: `${year}-${p(sm)}-${p(Math.min(sd, new Date(year, sm, 0).getDate()))}`,
-    end: `${year + 1}-${p(sm)}-${p(Math.min(sd, nextLastDay))}`,
-  };
-}

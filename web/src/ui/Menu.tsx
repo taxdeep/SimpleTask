@@ -13,6 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Check, type LucideIcon } from 'lucide-react';
 import { usePopover } from './popover';
+import { useDismiss } from './useDismiss';
 
 export interface MenuItem {
   id: string;
@@ -79,17 +80,7 @@ export function Menu({ trigger, items, align = 'start', onKeyDown }: MenuProps) 
     if (activeId === null && enabledIndexes.length) setActiveId((items[enabledIndexes[0]] as MenuItem).id);
   }, [open]);
 
-  // Close on outside pointer-down.
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (anchorRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      close(false);
-    };
-    document.addEventListener('pointerdown', onDown);
-    return () => document.removeEventListener('pointerdown', onDown);
-  }, [open]);
+  useDismiss(open, [anchorRef, menuRef], () => close(false));
 
   const move = (delta: number) => {
     if (!enabledIndexes.length) return;
@@ -136,10 +127,6 @@ export function Menu({ trigger, items, align = 'start', onKeyDown }: MenuProps) 
         }
         break;
       }
-      case 'Escape':
-        e.preventDefault();
-        close(true);
-        break;
       case 'Tab':
         close(false);
         break;

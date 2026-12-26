@@ -15,8 +15,8 @@ import { printPath } from '../lib/cheques';
 import { useRefreshOnFocus } from '../lib/refresh';
 import AllocationPanel, { type OpenDoc } from '../components/AllocationPanel';
 import DocEntries from '../components/DocEntries';
-import { AllocStatusBadge, DocStatusBadge } from '../components/StatusBadge';
-import { confirm, Dialog, toast } from '../ui';
+import { AllocStatusBadge, confirm, Dialog, DocStatusBadge, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 const amt = (s?: string) => fmtUnits(toUnits(s));
 /** Quantities and prices: at least two decimals for a price, no padding. */
@@ -152,7 +152,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
           {act && inv && owing && <Link className="btn-primary-link" to={`${base}/${COLL[mod].payments}/new?doc=${d.id}`}>{m('pay')}</Link>}
         </header>
 
-        {error && <div className="error" role="alert">{error}</div>}
+        <ActionError text={error} />
         {!d && !error && <p className="muted">{t('common.loading')}</p>}
 
         {d && (

@@ -105,13 +105,6 @@ export function Dialog({
     const root = document.getElementById('root');
     root?.setAttribute('inert', '');
 
-    // Item 9: first editable field, else the primary button.
-    const field = dialogRef.current?.querySelector<HTMLElement>(
-      'input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled]), [contenteditable="true"]',
-    );
-    const fallback = dialogRef.current?.querySelectorAll<HTMLElement>('.ui-dialog-footer-right button');
-    (field ?? (fallback && fallback[fallback.length - 1]))?.focus();
-
     return () => {
       popShortcutScope();
       root?.removeAttribute('inert');
@@ -123,6 +116,18 @@ export function Dialog({
       }
     };
   }, [open]);
+
+  // Item 9: first editable field, else the primary button. Runs once the
+  // dialog is rendered: on a first open it is not in the DOM yet when the
+  // effect above runs, and focus would stay on the (inert) page.
+  useEffect(() => {
+    if (!open || !mounted) return;
+    const field = dialogRef.current?.querySelector<HTMLElement>(
+      'input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), select:not([disabled]), [contenteditable="true"]',
+    );
+    const fallback = dialogRef.current?.querySelectorAll<HTMLElement>('.ui-dialog-footer-right button');
+    (field ?? (fallback && fallback[fallback.length - 1]))?.focus();
+  }, [open, mounted]);
 
   // Item 6: while busy, fields are read-only (not disabled, UI-CMP-005).
   useEffect(() => {

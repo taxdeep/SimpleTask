@@ -1,12 +1,12 @@
 import { Fragment, FormEvent, useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { addRemittance, deleteRemittance, getRemittances } from '../../lib/api';
 import { todayStr } from '../../lib/fiscalYear';
 import { useLang, type TKey } from '../../lib/i18n';
 import { fmtUnits, toUnits } from '../../lib/money';
 import type { Remittances, RemittancePeriod } from '../../lib/types';
-import { confirm } from '../../ui';
+import { Badge, type BadgeTone, confirm, DatePicker } from '../../ui';
 import type { Say } from './EmployeesTab';
 import { fmt, YearNav } from './filing';
 
@@ -35,13 +35,13 @@ export default function RemittancesTab({ companyID, say, onSettings }: { company
 
   const today = todayStr();
   const left = (p: RemittancePeriod) => toUnits(p.total) - toUnits(p.paid);
-  const status = (p: RemittancePeriod): [TKey, string] => {
-    if (toUnits(p.total) === 0n && toUnits(p.paid) === 0n) return ['remit.none', 'badge-muted'];
-    if (left(p) < 0n) return ['remit.over', 'badge-locked'];
-    if (left(p) === 0n) return ['remit.paid', 'badge-ok'];
-    if (p.end >= today) return ['remit.running', 'badge-muted'];
-    if (p.due < today) return ['remit.overdue', 'badge-bad'];
-    return ['remit.owed', 'badge-info'];
+  const status = (p: RemittancePeriod): [TKey, BadgeTone] => {
+    if (toUnits(p.total) === 0n && toUnits(p.paid) === 0n) return ['remit.none', 'neutral'];
+    if (left(p) < 0n) return ['remit.over', 'warning'];
+    if (left(p) === 0n) return ['remit.paid', 'success'];
+    if (p.end >= today) return ['remit.running', 'neutral'];
+    if (p.due < today) return ['remit.overdue', 'error'];
+    return ['remit.owed', 'info'];
   };
   function start(p: RemittancePeriod) {
     setOpen(p.end);
@@ -55,7 +55,7 @@ export default function RemittancesTab({ companyID, say, onSettings }: { company
     try {
       setD(await fn());
       setOpen('');
-      say.ok(t('payroll.saved') + ' ✓');
+      say.ok(t('payroll.saved'));
     } catch (e) {
       say.error(e);
       // It may have been saved all the same: show what is there.
@@ -87,14 +87,14 @@ export default function RemittancesTab({ companyID, say, onSettings }: { company
             <tbody>
               {rows.length === 0 && <tr><td colSpan={11} className="muted">{t('remit.empty')}</td></tr>}
               {rows.map((p) => {
-                const [label, badge] = status(p);
+                const [label, tone] = status(p);
                 return (
                   <Fragment key={p.end}>
                     <tr>
                       <td className="nowrap">{p.start} – {p.end.slice(5)}</td><td className="num">{fmt(p.gross)}</td><td className="num">{p.employees || ''}</td>
                       <td className="num">{fmt(p.cpp)}</td><td className="num">{fmt(p.ei)}</td><td className="num">{fmt(p.tax)}</td>
                       <td className="num"><b>{fmt(p.total)}</b></td><td className="nowrap">{p.due}</td><td className="num">{fmt(p.paid)}</td>
-                      <td><span className={badge}>{t(label)}</span></td>
+                      <td><Badge tone={tone}>{t(label)}</Badge></td>
                       <td>{open !== p.end && <button className="link nowrap" type="button" onClick={() => start(p)}>{t('remit.record')}</button>}</td>
                     </tr>
                     {p.payments.map((x) => (
@@ -102,14 +102,15 @@ export default function RemittancesTab({ companyID, say, onSettings }: { company
                         <td colSpan={8}>{t('remit.paidOn')} {x.paid_on}{x.reference && ` · ${x.reference}`}</td>
                         <td className="num">{fmt(x.amount)}</td><td />
                         <td><button className="ghost danger" type="button" disabled={busy} title={t('remit.remove')} aria-label={t('remit.remove')} onClick={async () => {
-                          if (await confirm({ title: t('remit.removeAsk').replace('{amt}', fmt(x.amount)).replace('{d}', x.paid_on), confirmLabel: t('remit.remove'), danger: true })) act(() => deleteRemittance(companyID, x.id));
-                        }}><X size={14} /></button></td>
+                          if (await confirm({ title: t('remit.removeAsk').replace('{amt}', fmt(x.amount)).replace('{d}', x.paid_on),
+                            facts: [[t('remit.period'), `${p.start} – ${p.end}`], ...(x.reference ? [[t('remit.reference'), x.reference] as [string, string]] : [])], confirmLabel: t('remit.remove'), danger: true })) act(() => deleteRemittance(companyID, x.id));
+                        }}><Trash2 size={14} /></button></td>
                       </tr>
                     ))}
                     {open === p.end && (
                       <tr className="pr-sub"><td colSpan={11}>
                         <form className="form-row" onSubmit={save}>
-                          <label>{t('remit.paidOn')}<input type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} required /></label>
+                          <label>{t('remit.paidOn')}<DatePicker value={paidOn} onChange={setPaidOn} required ariaLabel={t('remit.paidOn')} /></label>
                           <label>{t('payroll.amount')}<input className="w-120 num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required autoFocus /></label>
                           <label className="grow">{t('remit.reference')}<input value={reference} maxLength={100} onChange={(e) => setReference(e.target.value)} /></label>
                           <button className="primary" type="submit" disabled={busy}>{t('common.save')}</button>

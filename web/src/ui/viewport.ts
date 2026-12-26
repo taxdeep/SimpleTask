@@ -1,12 +1,10 @@
 // 视口断点（10 §1）：只按 CSS 像素的 window.innerWidth/innerHeight 判断，
 // 不读取 devicePixelRatio（显示缩放与浏览器缩放已折算进 CSS px）。
 
-import { useEffect, useState } from 'react';
+type ViewportWidth = 'wide' | 'standard' | 'narrow';
+type ViewportHeight = 'tall' | 'short';
 
-export type ViewportWidth = 'wide' | 'standard' | 'narrow';
-export type ViewportHeight = 'tall' | 'short';
-
-export interface Viewport {
+interface Viewport {
   width: ViewportWidth;
   height: ViewportHeight;
 }
@@ -34,30 +32,4 @@ function write(v: Viewport): void {
 // 挂载前写一次，保证首屏即有断点属性。
 export function initViewport(): void {
   write(measure());
-}
-
-// 组件按需读取；监听 resize 用 requestAnimationFrame 节流（10 §1）。
-export function useViewport(): Viewport {
-  const [viewport, setViewport] = useState<Viewport>(measure);
-
-  useEffect(() => {
-    write(measure());
-    let frame = 0;
-    const onResize = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        const next = measure();
-        write(next);
-        setViewport(next);
-      });
-    };
-    window.addEventListener('resize', onResize);
-    return () => {
-      window.removeEventListener('resize', onResize);
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, []);
-
-  return viewport;
 }

@@ -5,6 +5,7 @@ import { COLL, type DocKind, type Mod } from '../lib/docs';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { hasBadDate } from '../lib/validity';
 import { usePageTitle } from '../lib/pageTitle';
 import { addDays } from '../lib/reportPeriods';
 import {
@@ -12,7 +13,8 @@ import {
   type RevalDoc, type RevalLine, type RevalPreview, type RevalRun,
 } from '../lib/revaluation';
 import { useCompany } from '../lib/useCompany';
-import { confirm, DatePicker, MessageBar, toast } from '../ui';
+import { Badge, confirm, DatePicker, MessageBar, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 const DOC: Record<RevalDoc['type'], [Mod, DocKind]> = {
   invoice: ['ar', 'docs'], receipt: ['ar', 'payments'], credit: ['ar', 'credits'],
@@ -178,6 +180,7 @@ export default function RevaluationPage() {
 
   async function post() {
     if (!p) return;
+    if (hasBadDate()) return setError(t('ui.date.invalid'));
     const body = t(unrealized !== 0n || moves ? 'reval.confirmBody' : 'reval.confirmZero')
       .replace('{date}', p.date).replace('{next}', p.reversal_date)
       .replace('{amt}', `${fmtUnits(unrealized + residual)} ${p.base}`);
@@ -242,7 +245,7 @@ export default function RevaluationPage() {
       <main className="content fx-page rv-page">
         <div className="ops-head"><h2>{t('nav.revaluation')}</h2></div>
         <p className="muted small rv-intro">{t('reval.intro')}</p>
-        {error && <div className="error" role="alert">{error}</div>}
+        <ActionError text={error} />
 
         <section className="card list-card">
           <div className="entry-head rv-head">
@@ -331,9 +334,9 @@ export default function RevaluationPage() {
                     <tr className={r.status === 'undone' ? 'rv-out' : ''}>
                       <td className="nowrap">{r.date}</td>
                       <td>
-                        {r.status === 'undone' ? <span className="badge badge-muted">{t('reval.status.undone')}</span>
-                          : r.stale ? <span className="badge-warn" title={t('reval.staleHint')}>{t('reval.status.stale')}</span>
-                            : <span className="badge badge-ok">{t('reval.status.active')}</span>}
+                        {r.status === 'undone' ? <Badge tone="neutral">{t('reval.status.undone')}</Badge>
+                          : r.stale ? <Badge tone="warning" title={t('reval.staleHint')}>{t('reval.status.stale')}</Badge>
+                            : <Badge tone="success">{t('reval.status.active')}</Badge>}
                       </td>
                       <td className="num"><Gain units={toUnits(r.unrealized) + toUnits(r.residual)} /></td>
                       <td className="rv-links">

@@ -16,10 +16,10 @@
 | C-FIELD | Field（标签 + 控件 + 错误） | [components/02-inputs.md](components/02-inputs.md) | `Field.tsx` | 替换各页手写 `<label>` 结构 |
 | C-INPUT | Input | 同上 | `Input.tsx` | 替换裸 `<input>` |
 | C-SELECT | Select | 同上 | `Select.tsx` | 替换裸 `<select>` |
-| C-COMBOBOX | ComboBox | 同上 | `Combobox.tsx` | **改造**现有 `components/Combobox.tsx`（保留搜索与键盘逻辑） |
+| C-COMBOBOX | ComboBox | 同上 | `Combobox.tsx` | 已完成（v0.42），旧 `components/Combobox.tsx` 已删除 |
 | C-DATEPICKER | DatePicker | 同上 | `DatePicker.tsx` | 替换 `<input type="date">` |
 | C-CHECKBOX | Checkbox | 同上 | `Checkbox.tsx` | 替换裸 `<input type="checkbox">`、未定义的 `.check` |
-| C-SEARCHBOX | SearchBox | 同上 | `SearchBox.tsx` | **改造** `components/ListFilter.tsx`（保留 `useListFilter` 的 `?q=`） |
+| C-SEARCHBOX | SearchBox | 同上 | `SearchBox.tsx` | 已完成（v0.42），`useListFilter` 移到 `lib/useUrlText.ts` |
 | C-MONEY | MoneyInput | [components/03-accounting-inputs.md](components/03-accounting-inputs.md) | `MoneyInput.tsx` | 新增（现为普通 input） |
 | C-CURRENCY | CurrencySelector | 同上 | `selectors/CurrencySelector.tsx` | 封装 C-COMBOBOX `freeText` + `lib/currencies.ts` |
 | C-RATE | ExchangeRateInput | 同上 | `RateInput.tsx` | 新增 |
@@ -36,7 +36,7 @@
 | C-DOCHEADER | DocumentHeader | 同上 | `DocumentHeader.tsx` | 替换 `.entry-head` |
 | C-TOTALS | TotalsPanel | 同上 | `TotalsPanel.tsx` | 替换 `.entry-total` |
 | C-ACTIONBAR | ActionBar | 同上 | `ActionBar.tsx` | 替换 `.entry-actions` |
-| C-BADGE | StatusBadge | 同上 | `Badge.tsx` | **改造** `components/StatusBadge.tsx`（保留状态判定逻辑） |
+| C-BADGE | StatusBadge | 同上 | `Badge.tsx` | 已完成（v0.42），旧 `components/StatusBadge.tsx` 已删除 |
 | C-PANEL | Panel | 同上 | `Panel.tsx` | 替换 `.card` |
 | C-DIALOG | Dialog | [components/06-overlays.md](components/06-overlays.md) | `Dialog.tsx` | 新增 |
 | C-CONFIRM | ConfirmDialog | 同上 | `confirm.tsx` | 替换 `window.confirm` |

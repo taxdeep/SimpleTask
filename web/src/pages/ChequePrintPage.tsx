@@ -10,6 +10,7 @@ import { useLang, type TKey } from '../lib/i18n';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
 import { Checkbox, Select } from '../ui';
+import ActionError from '../components/ActionError';
 
 /** Rows a stub has room for. */
 const STUB_ROWS = 10;
@@ -75,7 +76,7 @@ export default function ChequePrintPage() {
           <div className="grow" />
           <button className="primary act" type="button" disabled={!c || isVoid} onClick={() => window.print()}><Printer size={14} /> {t('report.print')}</button>
         </header>
-        {error && <div className="error no-print" role="alert">{error}</div>}
+        <ActionError text={error} className="no-print" />
         {!c && !error && <p className="muted">{t('common.loading')}</p>}
         {isVoid && <div className="error no-print" role="alert">{t('chq.isVoid')}</div>}
         {c && !isVoid && (

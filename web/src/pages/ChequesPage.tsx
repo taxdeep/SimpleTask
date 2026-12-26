@@ -5,7 +5,9 @@ import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
 import { useCompany } from '../lib/useCompany';
-import { Button, DatePicker, Select, confirm, toast } from '../ui';
+import { Badge, Button, confirm, DatePicker, Select, toast } from '../ui';
+import ActionError from '../components/ActionError';
+import EmptyRow from '../components/EmptyRow';
 
 const PAGE = 100;
 
@@ -111,7 +113,7 @@ export default function ChequesPage() {
           {canWrite && book && <Button onClick={() => open('spoil')}>{t('cheque.spoil')}</Button>}
           {canWrite && book?.is_active && <Link className="btn-primary-link" to={`/c/${companyID}/cheques/new?account=${encodeURIComponent(account)}&new=cheque`}>{t('chq.write')}</Link>}
         </div>
-        {error && <div className="error" role="alert">{error}</div>}
+        <ActionError text={error} />
         {!books && !error && <p className="muted">{t('common.loading')}</p>}
         {books && !book && <section className="card"><p className="muted">{t('cheque.noAccount')} <Link to={`/c/${companyID}/bank`}>{t('nav.bankAccounts')}</Link></p></section>}
         {book && (
@@ -168,7 +170,9 @@ export default function ChequesPage() {
                 </tr>
               </thead>
               <tbody>
-                {items.length === 0 && <tr><td colSpan={7} className="muted">{t(loading ? 'common.loading' : q || status ? 'doc.empty' : 'cheque.empty')}</td></tr>}
+                {items.length === 0 && (
+                  <EmptyRow cols={7} loading={loading} onClear={q || status ? () => { setQ(''); setStatus(''); } : undefined} title={t('cheque.empty')} />
+                )}
                 {items.map((c) => {
                   const to = link(c);
                   const source = t(`cheque.src.${c.source}` as TKey);
@@ -180,9 +184,9 @@ export default function ChequesPage() {
                       <td className="nowrap">{to ? <Link to={to}>{source}</Link> : source}</td>
                       <td className="num">{c.amount ? `${fmtUnits(toUnits(c.amount))}${c.currency !== company?.BaseCurrency ? ` ${c.currency}` : ''}` : '—'}</td>
                       <td className="nowrap">
-                        <span className={c.status === 'void' ? 'badge-muted' : c.cleared ? 'badge-ok' : ''}>
+                        <Badge tone={c.status === 'void' ? 'neutral' : c.cleared ? 'success' : 'info'}>
                           {t(c.status === 'void' ? 'cheque.void' : c.cleared ? 'cheque.cleared' : 'cheque.issued')}
-                        </span>
+                        </Badge>
                       </td>
                       <td className="nowrap">
                         {isAdmin && c.status === 'void' && <button className="link" type="button" disabled={busy} onClick={() => release(c)}>{t('cheque.release')}</button>}

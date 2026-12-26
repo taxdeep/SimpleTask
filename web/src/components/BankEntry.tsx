@@ -9,9 +9,10 @@ import { fmtUnits, plainUnits } from '../lib/money';
 import { taxOptions } from '../lib/partyLabel';
 import { chequeNumbers } from '../lib/payroll';
 import type { BankAccount } from '../lib/types';
-import Combobox, { type ComboOption } from './Combobox';
 import { RateField, useExchangeRate } from './ExchangeRate';
 import LineGrid from './LineGrid';
+import { Combobox, type ComboOption, DatePicker } from '../ui';
+import ActionError from './ActionError';
 
 /** One editable bank transaction line (Excel-style batch entry). */
 interface DraftTx {
@@ -259,7 +260,7 @@ export default function BankEntry({ companyID, account, base, shown, mode, books
       }
       setTxLines(left);
       onPosted(account.id, [
-        `${t('bank.post')} ✓ ${t('bank.postedCount').replace('{n}', String(numbers.length))}`,
+        `${t('bank.post')}: ${t('bank.postedCount').replace('{n}', String(numbers.length))}`,
         numbers.length > 1 ? `${numbers[0]} – ${numbers[numbers.length - 1]}` : numbers[0],
         ...(['in', 'out'] as const).filter((d) => todo.some((l) => l.dir === d))
           .map((d) => `${d === 'in' ? inLabel : outLabel} ${fmtUnits(abs(sum(todo.filter((l) => l.dir === d))))}`),
@@ -316,18 +317,18 @@ export default function BankEntry({ companyID, account, base, shown, mode, books
   }
 
   const spTotal = sum(spLines);
-  const picker = { className: 'cell', arrowOpens: false, noMatchText: t('search.noMatch') };
+  const picker = { inGrid: true };
   const txPicker = { ...picker, options: taxOpts, emptyLabel: t('doc.noTax'), placeholder: t('doc.noTax') };
   const acctPicker = { ...picker, options: counterOptions, placeholder: t('search.typeAcct') };
   return (
     <div hidden={!shown}>
-      {error && <div className="admin-msgs"><div className="error" role="alert">{error}</div></div>}
+      <ActionError text={error} />
       {mode === 'split' ? (
         <form onSubmit={postSplit} onKeyDown={noEnterSubmit} onInput={() => setError('')}>
           <div className="form-row">
             <label>
               {t('bank.date')}
-              <input type="date" value={spDate} onChange={(e) => setSpDate(e.target.value)} required />
+              <DatePicker value={spDate} onChange={setSpDate} required ariaLabel={t('bank.date')} />
             </label>
             <label className="grow">
               {t('bank.desc')}
@@ -393,25 +394,25 @@ export default function BankEntry({ companyID, account, base, shown, mode, books
             onPasteGrid={pasteGrid}
             onFillDown={fillDown}
             cols={[
-              { title: t('bank.date'), width: 130, get: (l) => l.date, set: (l, v) => updateTx(l.id, { date: v }), kind: 'date' },
+              { title: t('bank.date'), width: 120, get: (l) => l.date, set: (l, v) => updateTx(l.id, { date: v }), kind: 'date' },
               { title: t('bank.desc'), className: 'grow', get: (l) => l.desc, set: (l, v) => updateTx(l.id, { desc: v }), kind: 'text' },
               {
-                title: inLabel, className: 'num', width: 120, kind: 'amount', placeholder: '0.00', commit: tidyTx,
+                title: inLabel, className: 'num', width: 100, kind: 'amount', placeholder: '0.00', commit: tidyTx,
                 get: (l) => (l.dir === 'in' ? l.amount : ''), set: (l, v) => updateTx(l.id, { dir: 'in', amount: v }),
               },
               {
-                title: outLabel, className: 'num', width: 120, kind: 'amount', placeholder: '0.00', commit: tidyTx,
+                title: outLabel, className: 'num', width: 100, kind: 'amount', placeholder: '0.00', commit: tidyTx,
                 get: (l) => (l.dir === 'out' ? l.amount : ''), set: (l, v) => updateTx(l.id, { dir: 'out', amount: v }),
               },
               {
-                title: t('bank.counter'), width: card ? 220 : 190, get: (l) => l.counter,
+                title: t('bank.counter'), width: card ? 220 : 180, get: (l) => l.counter,
                 render: (l) => <Combobox {...acctPicker} value={l.counter} onChange={(v) => updateTx(l.id, { counter: v })} />,
               },
               {
-                title: t('bank.taxCode'), width: card ? 160 : 130, get: (l) => l.tax,
+                title: t('bank.taxCode'), width: card ? 160 : 110, get: (l) => l.tax,
                 render: (l) => <Combobox {...txPicker} value={l.tax} onChange={(v) => updateTx(l.id, { tax: v })} />,
               },
-              ...(card ? [] : [{ title: t('cheque.number'), width: 90, get: (l: DraftTx) => l.cheque, set: (l: DraftTx, v: string) => updateTx(l.id, { cheque: v }), kind: 'text' as const }]),
+              ...(card ? [] : [{ title: t('cheque.number'), width: 80, get: (l: DraftTx) => l.cheque, set: (l: DraftTx, v: string) => updateTx(l.id, { cheque: v }), kind: 'text' as const }]),
               ...(foreign ? [{ title: t('ledger.rate'), className: 'num', width: 90, get: (l: DraftTx) => l.rate, set: (l: DraftTx, v: string) => updateTx(l.id, { rate: v }), kind: 'text' as const, placeholder: t('rate.autoShort') }] : []),
             ]}
           />

@@ -4,10 +4,10 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { AI_RECORDS_PAGE, aiActions, aiChanges, aiName, type AIActionRecord, type AIActionStatus } from '../lib/ai';
 import { friendlyError, listParties } from '../lib/api';
 import { useLang, type TKey } from '../lib/i18n';
-import { MessageBar } from '../ui';
+import { Badge, type BadgeTone, MessageBar } from '../ui';
 
-const BADGE: Record<AIActionStatus, string> = {
-  proposed: 'badge-info', done: 'badge-ok', failed: 'badge-bad', closed: 'badge-muted', undone: 'badge-warn',
+const BADGE: Record<AIActionStatus, BadgeTone> = {
+  proposed: 'info', done: 'success', failed: 'error', closed: 'neutral', undone: 'warning',
 };
 /** Where what an action made is shown. */
 const MADE: Record<string, string> = { bill: 'ap/bills', vcredit: 'ap/credits' };
@@ -81,7 +81,7 @@ export default function AIRecords({ companyID }: { companyID: string }) {
                   <td className="nowrap muted">{when(a.created_at)}</td>
                   <td>{aiName(t, 'action', a.action)}<div className="small muted">{a.purpose.startsWith('intake.') && a.ref ? <Link to={`${base}/intake/${a.ref}`}>{a.summary}</Link> : a.summary}</div></td>
                   <td>{a.model}</td>
-                  <td><span className={BADGE[a.status]}>{t(`ai.rec.is.${a.status}`)}</span></td>
+                  <td><Badge tone={BADGE[a.status]}>{t(`ai.rec.is.${a.status}`)}</Badge></td>
                   <td>{a.made_no && (MADE[a.made_kind] ? <Link to={`${base}/${MADE[a.made_kind]}/${a.made_id}`}>{a.made_no}</Link> : a.made_no)}</td>
                   <td className="ik-more">
                     <button type="button" className="ghost" aria-expanded={open === a.id} aria-label={`${t('ai.rec.details')} ${a.summary}`} title={t('ai.rec.details')}

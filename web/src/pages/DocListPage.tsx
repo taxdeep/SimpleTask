@@ -9,13 +9,15 @@ import { fmtUnits, toUnits } from '../lib/money';
 import { NO_AUTOFILL } from '../lib/noAutofill';
 import { useLatest } from '../lib/latest';
 import { useRefreshOnFocus } from '../lib/refresh';
+import { useUrlText } from '../lib/useUrlText';
 import { usePageTitle } from '../lib/pageTitle';
 import { partyOptions } from '../lib/partyLabel';
 import { PRESETS, presetRange, type Preset } from '../lib/reportPeriods';
 import type { Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
-import { AllocStatusBadge, DocStatusBadge } from '../components/StatusBadge';
-import { Combobox, DatePicker, Select } from '../ui';
+import { AllocStatusBadge, Combobox, DatePicker, DocStatusBadge, Select } from '../ui';
+import ActionError from '../components/ActionError';
+import EmptyRow from '../components/EmptyRow';
 
 const PAGE = 50;
 /** Status filters per list; the value is what the server is asked for. */
@@ -48,7 +50,9 @@ export default function DocListPage({ mod }: { mod: Mod }) {
   const base = `/c/${companyID}/${mod}`;
   const get = (k: string) => params.get(k) ?? '';
   const tab = KINDS.find((k) => COLL[mod][k] === get('tab')) ?? 'docs';
-  const q = get('q'), party = get('party');
+  const search = useUrlText();
+  const { q } = search;
+  const party = get('party');
   const status = STATUSES[tab][get('status')] ? get('status') : '';
   const sort = get('sort') || '-date';
   const period = get('period') as Preset | '';
@@ -124,7 +128,7 @@ export default function DocListPage({ mod }: { mod: Mod }) {
         })
         .catch((e) => live && setError(e instanceof Error ? e.message : t('common.loadFailed')))
         .finally(() => live && setLoading(false));
-    }, 200);
+    }, 20);
     return () => {
       live = false;
       clearTimeout(h);
@@ -174,6 +178,10 @@ export default function DocListPage({ mod }: { mod: Mod }) {
   const shown = data?.tab === tab ? data : null;
   const rows = shown?.rows ?? [];
   const filtered = !!(q || party || status || period);
+  const clear = () => {
+    search.set('');
+    patch({ q: '', status: '', party: '', period: '', from: '', to: '' });
+  };
   const inv = tab === 'docs';
   const today = todayStr();
   const money = (v: string, c: string) => `${fmtUnits(toUnits(v))}${c !== cur ? ` ${c}` : ''}`;
@@ -237,7 +245,7 @@ export default function DocListPage({ mod }: { mod: Mod }) {
         <section className="card report-filters journal-filters">
           <label className="report-filter journal-search">
             <span>{t('journal.search')}</span>
-            <input value={q} onChange={(e) => patch({ q: e.target.value })} placeholder={m('searchPh')} autoComplete="off" {...NO_AUTOFILL} />
+            <input {...search.input} placeholder={m('searchPh')} autoComplete="off" {...NO_AUTOFILL} />
           </label>
           <label className="report-filter">
             <span>{t('doc.status')}</span>
@@ -268,11 +276,11 @@ export default function DocListPage({ mod }: { mod: Mod }) {
               placeholder={m('allParties')} ariaLabel={t(partyKey)} />
           </label>
           {filtered && (
-            <button className="ghost" onClick={() => patch({ q: '', status: '', party: '', period: '', from: '', to: '' })}>{t('journal.clear')}</button>
+            <button className="ghost" onClick={clear}>{t('journal.clear')}</button>
           )}
         </section>
 
-        {error && <div className="error" role="alert">{error}</div>}
+        <ActionError text={error} />
 
         <section className="card ar-list">
           <table className={`report journal${loading && rows.length ? ' stale' : ''}`}>
@@ -291,7 +299,8 @@ export default function DocListPage({ mod }: { mod: Mod }) {
             </thead>
             <tbody>
               {rows.length === 0 && (
-                <tr><td colSpan={cols} className="muted">{t(!shown || loading ? 'common.loading' : filtered ? 'search.noMatch' : 'doc.empty')}</td></tr>
+                <EmptyRow cols={cols} loading={!shown || loading} onClear={filtered ? clear : undefined} title={m(`none.${tab}`)}
+                  action={canPost ? { label: m(`new.${tab}`), onClick: () => navigate(newPath(companyID, mod, tab)) } : undefined} />
               )}
               {rows.map((r) => {
                 const open = r.status !== 'void' && toUnits(r.left) > 0n;

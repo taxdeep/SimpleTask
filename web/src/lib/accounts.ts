@@ -1,7 +1,7 @@
 import { listChartAccounts } from './api';
 import { useNeeded, type Needed } from './needed';
 import type { ChartAccount } from './types';
-import type { ComboOption } from '../components/Combobox';
+import type { ComboOption } from '../ui/Combobox';
 
 /**
  * The company's chart of accounts, for account pickers. `reload` reads it

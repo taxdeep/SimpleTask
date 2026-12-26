@@ -5,7 +5,6 @@
 // the backend, so requests stay same-origin and the cookie flows.
 import type {
   ApiError,
-  AccountDetail,
   AccountLedger,
   Statement,
   Allocation,
@@ -962,11 +961,6 @@ export async function accountLedger(companyID: string, code: string, from: strin
   return request(`/c/${companyID}/reporting/accounts/${encodeURIComponent(code)}/ledger?${qs}`);
 }
 
-/** GET /api/c/{companyID}/reporting/accounts/{code}/detail */
-export async function accountDetail(companyID: string, code: string): Promise<AccountDetail> {
-  return request(`/c/${companyID}/reporting/accounts/${encodeURIComponent(code)}/detail`);
-}
-
 // ── Allocation (核销) ─────────────────────────────────────────────────────────
 
 export type SettleModule = 'ar' | 'ap';
@@ -1490,14 +1484,6 @@ export async function postBankDeposit(companyID: string, input: {
 /** POST …/bank/transactions/{id}/void — reverses the entry on its own date. */
 export async function voidBankTransaction(companyID: string, txID: string): Promise<BankTransaction> {
   return request(`/c/${companyID}/bank/transactions/${txID}/void`, json('POST'));
-}
-
-/** GET /api/c/{companyID}/bank/accounts/{accountID}/transactions */
-export async function listBankTransactions(
-  companyID: string,
-  accountID: string,
-): Promise<BankTransaction[]> {
-  return request(`/c/${companyID}/bank/accounts/${accountID}/transactions`);
 }
 
 /** POST /api/c/{companyID}/bank/transactions */

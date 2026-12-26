@@ -6,7 +6,7 @@ import { aiName, aiOverview, saveAISettings, tokens, usd, type AIModelName, type
 import { useLang } from '../lib/i18n';
 import { usePageTitle } from '../lib/pageTitle';
 import { useCompany } from '../lib/useCompany';
-import { MessageBar, toast } from '../ui';
+import { Badge, MessageBar, toast } from '../ui';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -60,7 +60,7 @@ export default function AIPage() {
       <main className="content ai-page">
         <header className="page-head">
           <h1>{t('ai.title')}</h1>
-          {s && <span className={s.enabled ? 'badge-ok' : 'badge-muted'}>{t(s.enabled ? 'ai.on' : 'ai.off')}</span>}
+          {s && <Badge tone={s.enabled ? 'success' : 'neutral'}>{t(s.enabled ? 'ai.on' : 'ai.off')}</Badge>}
         </header>
         <p className="muted ai-intro">{t('ai.intro')}</p>
         {error && <MessageBar tone="error" onDismiss={() => setError('')}>{error}</MessageBar>}

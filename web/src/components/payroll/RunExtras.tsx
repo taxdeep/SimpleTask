@@ -5,6 +5,7 @@ import { useLang, type TKey } from '../../lib/i18n';
 import { fmtUnits, toUnits } from '../../lib/money';
 import { datesBetween, isBad, isEmployee } from '../../lib/payroll';
 import type { Deduction, DeductionType, PayLine, PayRun } from '../../lib/types';
+import { Badge } from '../../ui';
 
 const fmt = (s: string | undefined) => fmtUnits(toUnits(s));
 
@@ -171,7 +172,7 @@ export function DeductionsGrid({ run, types, rows, busy, setRows, newRow, onRese
                           <select value={r.type} disabled={busy} aria-label={`${l.employee_name} ${t('payroll.dedType')}`} onChange={(e) => patch(l, r.key, { type: e.target.value })}>
                             {types.map((x) => <option key={x.code} value={x.code}>{label(x.code)}</option>)}
                           </select>
-                        ) : <>{label(r.type)} {r.auto && draft && <span className="badge-muted">{t('payroll.auto')}</span>}</>}
+                        ) : <>{label(r.type)} {r.auto && draft && <Badge tone="neutral">{t('payroll.auto')}</Badge>}</>}
                         <span className="muted pr-hint">
                           {t(types.find((x) => x.code === r.type)?.pre_tax ? 'payroll.dedPreTax' : r.type === 'advance' ? 'payroll.dedAdvance' : 'payroll.dedAfterTax')}
                         </span>

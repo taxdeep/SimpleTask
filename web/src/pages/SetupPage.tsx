@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { createSetup } from '../lib/api';
 import { useLang } from '../lib/i18n';
+import ActionError from '../components/ActionError';
 
 export default function SetupPage({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState('');
@@ -63,7 +64,7 @@ export default function SetupPage({ onDone }: { onDone: () => void }) {
           <input value={currency} onChange={(e) => setCurrency(e.target.value)} className="w-60" required />
         </label>
 
-        {error && <div className="error">{error}</div>}
+        <ActionError text={error} />
 
         <button className="primary" type="submit" disabled={busy}>
           {busy ? t('setup.creating') : t('setup.submit')}

@@ -237,6 +237,8 @@ export default function LineGrid<T>({
   }
 
   function handleKey(e: KeyboardEvent, r: number, c: number) {
+    // Enter and the arrows belong to the input method while it is composing.
+    if (e.nativeEvent.isComposing) return;
     if (onCellKey?.(e, r, c)) {
       e.preventDefault();
       return;

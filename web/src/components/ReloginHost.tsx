@@ -6,6 +6,7 @@ import { dropLeaveGuards } from '../lib/leaveGuard';
 import { announceSession, onSessionChange } from '../lib/session';
 import { toast } from '../ui';
 import { popShortcutScope, pushShortcutScope } from '../ui/shortcuts';
+import ActionError from './ActionError';
 
 /** Why it asks: the session ran out, or another tab logged out or logged somebody else in. */
 type Why = 'ended' | 'out' | 'other';
@@ -114,7 +115,7 @@ export default function ReloginHost({ userId }: { userId: string }) {
           <label>{t('login.password')}
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
           </label>
-          {error && <div className="error" role="alert">{error}</div>}
+          <ActionError text={error} />
         </div>
         <div className="ui-dialog-footer ui-confirm-footer">
           <div className="ui-dialog-footer-right">

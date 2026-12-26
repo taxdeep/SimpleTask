@@ -7,7 +7,8 @@ import {
   testAIModel, tokens, usd, type AIChoice, type AICompanyUsage, type AIConfig, type AIModel, type AIProvider,
 } from '../../lib/ai';
 import { useLang } from '../../lib/i18n';
-import { confirm } from '../../ui';
+import { Badge, confirm, toast } from '../../ui';
+import ActionError from '../ActionError';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -102,7 +103,6 @@ export default function AISettings() {
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState('');
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   // What is being edited: "new", a provider's id, or "<provider>/new", "<provider>/<model>".
   const [open, setOpen] = useState('');
 
@@ -113,12 +113,11 @@ export default function AISettings() {
 
   async function act(fn: () => Promise<AIConfig>) {
     setError('');
-    setOk('');
     setBusy(true);
     try {
       setC(await fn());
       setOpen('');
-      setOk(t('ai.saved'));
+      toast.success(t('ai.saved'));
     } catch (e) {
       setError(message(e));
     } finally {
@@ -127,13 +126,12 @@ export default function AISettings() {
   }
   async function test(id: string) {
     setError('');
-    setOk('');
     setBusy(true);
     setTesting(id || 'server');
     try {
       const r = await testAIModel(id);
       setC(await aiConfig());
-      setOk(t(r.vision ? 'ai.testOk' : 'ai.testNoVision').replace('{m}', r.model).replace('{n}', tokens(r.millis)));
+      toast.success(t(r.vision ? 'ai.testOk' : 'ai.testNoVision').replace('{m}', r.model).replace('{n}', tokens(r.millis)));
     } catch (e) {
       setError(message(e));
     } finally {
@@ -166,8 +164,7 @@ export default function AISettings() {
 
   return (
     <div className="ai-admin">
-      {error && <div className="error" role="alert">{error}</div>}
-      {ok && <div className="ok">{ok}</div>}
+      <ActionError text={error} />
       <section className="card list-card">
         <div className="ops-head">
           <h2>{t('ai.providers')}</h2>
@@ -189,7 +186,7 @@ export default function AISettings() {
               <div className="ai-provider-head">
                 <b>{p.name}</b>
                 <span className="muted">{p.base_url}</span>
-                <span className={p.has_key ? 'badge-ok' : 'badge-warn'}>{p.has_key ? `${t('ai.key')} ••••${p.key_last4}` : t('ai.noKey')}</span>
+                <Badge tone={p.has_key ? 'success' : 'warning'}>{p.has_key ? `${t('ai.key')} ••••${p.key_last4}` : t('ai.noKey')}</Badge>
                 <div className="grow" />
                 <button type="button" className="ghost act" disabled={busy} onClick={() => setOpen(`${p.id}/new`)}><Plus size={14} /> {t('ai.addModel')}</button>
                 <button type="button" className="ghost" disabled={busy} title={t('ai.edit')} aria-label={`${t('ai.edit')} ${p.name}`} onClick={() => setOpen(p.id)}><Pencil size={14} /></button>
@@ -205,8 +202,8 @@ export default function AISettings() {
                   ) : (
                     <tr key={m.id}>
                       <td>{m.name}</td>
-                      <td>{m.vision === null ? <span className="badge-muted">{t('ai.untested')}</span>
-                        : <span className={m.vision ? 'badge-ok' : 'badge-warn'}>{t(m.vision ? 'ai.yes' : 'ai.no')}</span>}</td>
+                      <td>{m.vision === null ? <Badge tone="neutral">{t('ai.untested')}</Badge>
+                        : <Badge tone={m.vision ? 'success' : 'warning'}>{t(m.vision ? 'ai.yes' : 'ai.no')}</Badge>}</td>
                       <td className="num">{m.price_in ?? '—'}</td>
                       <td className="num">{m.price_out ?? '—'}</td>
                       <td className="ops-actions">
@@ -257,7 +254,7 @@ export default function AISettings() {
             {usage.map((u) => (
               <tr key={u.company_id}>
                 <td><Link to={`/c/${u.company_id}/ai`}>{u.name}</Link></td>
-                <td><span className={u.enabled ? 'badge-ok' : 'badge-muted'}>{t(u.enabled ? 'ai.on' : 'ai.off')}</span></td>
+                <td><Badge tone={u.enabled ? 'success' : 'neutral'}>{t(u.enabled ? 'ai.on' : 'ai.off')}</Badge></td>
                 <td className="num">{tokens(u.used_tokens)}</td>
                 <td className="num">{tokens(u.monthly_tokens)}</td>
                 <td className="num">{usd(u.usage) || '—'}</td>

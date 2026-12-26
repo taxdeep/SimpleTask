@@ -10,8 +10,9 @@ import type { Say } from './EmployeesTab';
 import { fmt, IssueList, text, YearNav } from './filing';
 import T4Compare from './T4Compare';
 import T4Slips from './T4Slips';
+import { Badge, confirm, DatePicker } from '../../ui';
 
-const BADGE = { new: 'badge-info', filed: 'badge-ok', changed: 'badge-locked', removed: 'badge-bad' };
+const BADGE = { new: 'info', filed: 'success', changed: 'warning', removed: 'error' } as const;
 
 /** A tax year's T4 slips, summary and files for the CRA. */
 export default function T4Tab({ companyID, say, onSettings }: { companyID: string; say: Say; onSettings: () => void }) {
@@ -38,7 +39,7 @@ export default function T4Tab({ companyID, say, onSettings }: { companyID: strin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, year]);
 
-  async function act<T>(fn: () => Promise<T>, then?: (x: T) => void, ok = t('payroll.saved') + ' ✓') {
+  async function act<T>(fn: () => Promise<T>, then?: (x: T) => void, ok = t('payroll.saved')) {
     setBusy(true);
     try {
       const x = await fn();
@@ -91,7 +92,9 @@ export default function T4Tab({ companyID, say, onSettings }: { companyID: strin
         {prepared ? (
           <Prepared f={prepared} busy={busy}
             download={() => act(() => downloadT4(companyID, prepared.id), undefined, t('t4.downloaded'))}
-            discard={() => act(() => discardT4(companyID, prepared.id), setR)}
+            discard={async () => {
+              if (await confirm({ title: t('t4.discardAsk').replace('{n}', String(prepared.totals.slips)), body: t('t4.discardBody'), confirmLabel: t('t4.discard'), danger: true })) act(() => discardT4(companyID, prepared.id), setR);
+            }}
             filed={(on, conf) => act(() => markT4Filed(companyID, prepared.id, on, conf), setR)} />
         ) : (fresh > 0 || amended > 0) && (
           <div className="pr-file">
@@ -119,7 +122,12 @@ export default function T4Tab({ companyID, say, onSettings }: { companyID: strin
                   <td className="num">{f.totals.slips}</td><td className="num">{fmt(f.totals.income)}</td><td>{f.confirmation}</td><td>{f.note}</td>
                   <td className="nowrap">
                     <button className="link" type="button" disabled={busy} onClick={() => act(() => downloadT4(companyID, f.id), undefined, t('t4.downloaded'))}>{t('t4.download')}</button>
-                    {f.id === r.filings[0].id && <>{' · '}<button className="link" type="button" disabled={busy} onClick={() => act(() => markT4Filed(companyID, f.id, '', ''), setR)}>{t('t4.unfile')}</button></>}
+                    {f.id === r.filings[0].id && <>{' · '}<button className="link" type="button" disabled={busy} onClick={async () => {
+                      if (await confirm({
+                        title: t('t4.unfileAsk'), body: t('t4.unfileBody'), confirmLabel: t('t4.unfile'), danger: true,
+                        facts: [[t('t4.filedOn'), f.filed_on ?? ''], [t('t4.slips'), String(f.totals.slips)], ...(f.confirmation ? [[t('t4.confirmation'), f.confirmation] as [string, string]] : [])],
+                      })) act(() => markT4Filed(companyID, f.id, '', ''), setR);
+                    }}>{t('t4.unfile')}</button></>}
                   </td>
                 </tr>
               ))}
@@ -157,8 +165,8 @@ export default function T4Tab({ companyID, say, onSettings }: { companyID: strin
                       {[s.income, s.cpp, s.cpp2, s.ei, s.tax, s.insurable, s.pensionable].map((v, i) => <td key={i} className="num">{fmt(v)}</td>)}
                       <td className="small">{others.map((o) => `${o[0]}: ${fmt(o[1])}`).join(' · ')}</td>
                       <td className="nowrap">
-                        <span className={BADGE[s.status]}>{t(`t4.status.${s.status}` as TKey)}</span>
-                        {s.issues.length > 0 && <> <button type="button" className={errors ? 'badge-bad' : 'badge-locked'} onClick={() => setOpen(key(s))}>{t('t4.check').replace('{n}', String(s.issues.length))}</button></>}
+                        <Badge tone={BADGE[s.status]}>{t(`t4.status.${s.status}` as TKey)}</Badge>
+                        {s.issues.length > 0 && <> <Badge tone={errors ? 'error' : 'warning'} onClick={() => setOpen(key(s))}>{t('t4.check').replace('{n}', String(s.issues.length))}</Badge></>}
                       </td>
                       <td>{s.status !== 'removed' && <button className="ghost" type="button" disabled={busy} title={t('t4.printOne')} aria-label={t('t4.printOne')} onClick={() => showPrint([s.employee_id])}><Printer size={14} /></button>}</td>
                     </tr>
@@ -195,7 +203,7 @@ function Prepared({ f, busy, download, discard, filed }: { f: T4Filing; busy: bo
         <li>{t('t4.upload')}</li>
         <li>
           <form className="form-row" onSubmit={(e) => { e.preventDefault(); filed(on, confirmation); }}>
-            <label>{t('t4.filedOn')}<input type="date" value={on} required onChange={(e) => setOn(e.target.value)} /></label>
+            <label>{t('t4.filedOn')}<DatePicker value={on} onChange={setOn} required ariaLabel={t('t4.filedOn')} /></label>
             <label className="grow">{t('t4.confirmation')}<input value={confirmation} maxLength={100} onChange={(e) => setConfirmation(e.target.value)} /></label>
             <button type="submit" disabled={busy}>{t('t4.markFiled')}</button>
           </form>

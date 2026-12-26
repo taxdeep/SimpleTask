@@ -82,25 +82,18 @@ button.ui-combobox-affix:hover {
   color: var(--color-text);
 }
 
-/* Grid cell editor — no border/radius/background, height = row height
-   (05 Data-Grid §B.6). */
-.ui-combobox.is-grid {
-  height: 100%;
-  padding-left: var(--cell-px);
-  padding-right: var(--cell-px);
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-}
-
-.ui-combobox.is-grid:focus {
-  outline: none;
+/* Grid cell editor (LineGrid): the grid's .cell rules draw it, so a picker
+   and a typed cell look the same (05 Data-Grid §B.6). */
+table.lines.grid .ui-combobox.cell { padding-right: 20px; }
+.ui-combobox.is-grid ~ .ui-combobox-affix {
+  right: 3px;
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
 }
 
 /* Portalled listbox. */
 .ui-combobox-menu {
   z-index: var(--z-popover);
-  max-width: 480px;
   max-height: var(--menu-max-h);
   overflow-y: auto;
   margin: 0;
@@ -147,7 +140,7 @@ button.ui-combobox-affix:hover {
 }
 
 /* Highlighted match — Token colour (02 §Design Tokens --color-highlight). */
-.ui-combobox mark.hl {
+.ui-combobox-menu mark.hl {
   background: var(--color-highlight);
   color: inherit;
   padding: 0;

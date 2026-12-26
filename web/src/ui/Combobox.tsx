@@ -35,7 +35,10 @@ export interface ComboboxProps {
    * where the closest match may be someone else.
    */
   keepTyped?: boolean;
-  /** An extra first option that sets the value to "" (e.g. "No tax"). */
+  /**
+   * An extra first option that sets the value to "" (e.g. "No tax"). An emptied
+   * box then means it too, once focus leaves; until then Esc brings the value back.
+   */
   emptyLabel?: string;
   /** ArrowDown opens the menu when closed. Forced off inside a grid. */
   arrowOpens?: boolean;
@@ -57,7 +60,10 @@ export interface ComboboxProps {
   /** Menu shows an error row with a retry link instead of options. */
   error?: string;
   onRetry?: () => void;
-  /** Grid cell editor: no border, arrowOpens forced off (05 §B.6). */
+  /**
+   * Grid cell editor (LineGrid): no border, no clear button, and ArrowDown on
+   * a closed cell is left to the grid (Alt+ArrowDown still opens it).
+   */
   inGrid?: boolean;
   onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
   id?: string;
@@ -73,9 +79,8 @@ const PAGE_STEP = 8;
  * with matched text highlighted. The menu is portalled to <body> with fixed
  * positioning so it is never clipped by a scrolling card or table cell.
  *
- * Keyboard behaviour is carried over unchanged from the legacy Combobox
- * (component spec 02 item 15 ①): type to filter · ↑/↓ move · Enter picks ·
- * Esc reverts · Tab picks the highlighted option if you typed. Added: PageUp /
+ * Keyboard (component spec 02 item 15 ①): type to filter · ↑/↓ move · Enter
+ * picks · Esc reverts · Tab picks the highlighted option if you typed; PageUp /
  * PageDown move 8 items, Home / End jump to the first / last item. With the
  * menu closed, Enter and arrows are left alone so a surrounding grid can
  * navigate; callers can intercept any key via onKeyDown (preventDefault wins).
@@ -170,6 +175,8 @@ export function Combobox({
   }
 
   function handleKey(e: KeyboardEvent<HTMLInputElement>) {
+    // Enter and the arrows belong to the input method while it is composing.
+    if (e.nativeEvent.isComposing) return;
     // Caller handler wins: preventDefault short-circuits the internal logic.
     onKeyDown?.(e);
     if (e.defaultPrevented) return;
@@ -244,14 +251,14 @@ export function Combobox({
     listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [active, open]);
 
-  const showClear = focused && !!value && !required && !readOnly && !disabled;
+  const showClear = focused && !!value && !required && !readOnly && !disabled && !inGrid;
   const activeId = open && shown[active] ? `${listId}-${active}` : undefined;
   const cls = [
     'ui-combobox',
     readOnly ? 'is-readonly' : '',
     disabled ? 'is-disabled' : '',
     invalid ? 'is-invalid' : '',
-    inGrid ? 'is-grid' : '',
+    inGrid ? 'is-grid cell' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -277,7 +284,7 @@ export function Combobox({
           readOnly={readOnly}
           placeholder={placeholder}
           title={focused ? undefined : display}
-          value={focused ? query : display}
+          value={focused && dirty ? query : display}
           onFocus={(e) => {
             setFocused(true);
             setQuery(display);
@@ -301,7 +308,7 @@ export function Combobox({
             setActive(keepTyped ? -1 : 0);
             setOpen(true);
             if (freeText) onChange(v);
-            else if (v === '' && !required && value !== '') onChange('');
+            else if (v === '' && !required && !inGrid && emptyLabel === undefined && value !== '') onChange('');
           }}
           onKeyDown={handleKey}
         />
@@ -325,7 +332,11 @@ export function Combobox({
           id={listId}
           role="listbox"
           className="ui-combobox-menu"
-          style={{ position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width }}
+          style={{
+            position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, minWidth: pos.width,
+            // Long names widen the list, up to the edge of the window.
+            maxWidth: Math.max(pos.width, Math.min(480, window.innerWidth - pos.left - 8)),
+          }}
           // Keep focus in the input so blur doesn't fire before a click.
           onMouseDown={(e) => e.preventDefault()}
         >
@@ -387,7 +398,7 @@ export function Combobox({
   );
 }
 
-/** rank() search carried over verbatim so matching stays identical. */
+/** Matching is the same as in the list filters and the global search. */
 function rankOptions(options: ComboOption[], query: string, dirty: boolean, emptyLabel?: string): ComboOption[] {
   const q = dirty ? query : '';
   const ranked = rank(options, q, (o) => [o.label, o.value, o.hint, o.keywords]);

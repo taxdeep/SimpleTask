@@ -7,8 +7,10 @@ import { useLang } from '../lib/i18n';
 import { entrySources } from '../lib/intake';
 import { entryNo, entrySource, isEditableContent, linkedNo, sourceNo } from '../lib/journal';
 import { fmtUnits, toUnits } from '../lib/money';
+import { hasBadDate } from '../lib/validity';
 import { useCompany } from '../lib/useCompany';
 import { DatePicker, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 /**
  * One posted journal entry: its lines, what it reverses or corrects, and the
@@ -72,6 +74,7 @@ export default function JournalDetailPage() {
 
   async function reverse() {
     if (!d) return;
+    if (hasBadDate()) return setError(t('ui.date.invalid'));
     setBusy(true);
     setError('');
     try {
@@ -118,7 +121,7 @@ export default function JournalDetailPage() {
           {d && <button className="ghost act" onClick={() => window.print()}><Printer size={14} /> {t('report.print')}</button>}
         </header>
 
-        {error && <div className="error no-print">{error}</div>}
+        <ActionError text={error} className="no-print" />
         {!d && !error && <p className="muted">{t('common.loading')}</p>}
 
         {d && reversing && (

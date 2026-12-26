@@ -14,19 +14,20 @@ import { useLang } from '../lib/i18n';
 import { useIdemKey } from '../lib/idempotency';
 import { useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { hasBadDate } from '../lib/validity';
 import { NO_AUTOFILL } from '../lib/noAutofill';
 import { usePageTitle } from '../lib/pageTitle';
 import { taxOptions } from '../lib/partyLabel';
 import type { BankAccount, Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
-import Combobox from '../components/Combobox';
 import { lastBankKey } from '../components/CreateMenu';
 import DocTax, { badTax, type TaxOverrides } from '../components/DocTax';
 import { RateField, useExchangeRate } from '../components/ExchangeRate';
 import LineGrid from '../components/LineGrid';
 import LoadProblem from '../components/LoadProblem';
-import { Combobox as PayeeBox, DatePicker, MessageBar, Select, toast } from '../ui';
+import { Combobox, DatePicker, MessageBar, Select, toast } from '../ui';
 import { getItem } from '../lib/storage';
+import ActionError from '../components/ActionError';
 
 interface DraftLine {
   id: number;
@@ -78,7 +79,7 @@ export default function ChequeFormPage() {
           <h1>{t('chq.write')}</h1>
         </header>
         <LoadProblem of={[banks]} />
-        {error && <div className="error" role="alert">{error}</div>}
+        <ActionError text={error} />
         {!ready && !error && !banks.error && <p className="muted">{t('common.loading')}</p>}
         {ready && accounts.length === 0 && (
           <section className="card"><p className="muted">{t('cheque.noAccount')} <Link to={`/c/${companyID}/bank?new=bank_account`}>{t('nav.bankAccounts')}</Link></p></section>
@@ -218,6 +219,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
 
   function problem(): string {
     if (!ready) return t('load.wait');
+    if (hasBadDate()) return t('ui.date.invalid');
     if (!payee.trim()) return t('chq.err.payee');
     if (!number.trim()) return t('chq.err.number');
     if (!date) return t('ar.err.date');
@@ -280,13 +282,13 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
     setTimeout(() => postRef.current(another), 0);
   }
 
-  const picker = { className: 'cell', arrowOpens: false, noMatchText: t('search.noMatch') };
+  const picker = { inGrid: true };
   return (
     <section className="card entry-card" data-create="cheque" onKeyDownCapture={onKey} onInput={() => setError('')}>
       <div className="entry-head ar-head">
         <div className="fld grow">
           <span>{t('chq.payee')}</span>
-          <PayeeBox value={payee} onChange={pickPayee} options={payeeOpts} freeText keepTyped placeholder={t('chq.payeePh')} ariaLabel={t('chq.payee')} />
+          <Combobox value={payee} onChange={pickPayee} options={payeeOpts} freeText keepTyped placeholder={t('chq.payeePh')} ariaLabel={t('chq.payee')} />
           {payee.trim() && !party && parties.length > 0 && <small className="muted">{t('chq.oneOff')}</small>}
         </div>
         <div className="fld chq-account">
@@ -364,7 +366,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
       {toUnits(gross) > 0n && <p className="chq-words" lang="en">{amountInWords(gross)}</p>}
 
       <LoadProblem of={needs} />
-      {error && <div className="error" role="alert">{error}</div>}
+      <ActionError text={error} />
       <div className="entry-actions ar-actions">
         <Link className="ghost" to={`/c/${companyID}/cheques`}>{t('common.cancel')}</Link>
         <div className="totals">

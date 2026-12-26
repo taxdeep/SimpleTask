@@ -5,6 +5,7 @@ import { myCompanies } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import type { Company } from '../lib/types';
 import { getItem, getList, setItem, setJSON } from '../lib/storage';
+import { useDismiss } from '../ui/useDismiss';
 
 /** Remembered here: company ids, last opened first, and how many books the menu lists. */
 const RECENT = 'citus.books.recent';
@@ -31,7 +32,6 @@ export default function CompanySwitcher({ companyID, name }: { companyID?: strin
   const [query, setQuery] = useState('');
   const [show, setShow] = useState(readShow);
   const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!companyID) return;
@@ -47,14 +47,7 @@ export default function CompanySwitcher({ companyID, name }: { companyID?: strin
   }, [open]);
 
   useEffect(() => setOpen(false), [location.pathname, location.search]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', away);
-    return () => document.removeEventListener('mousedown', away);
-  }, [open]);
+  useDismiss(open, [box], () => setOpen(false));
 
   const ready = books !== null;
   useEffect(() => {
@@ -74,11 +67,6 @@ export default function CompanySwitcher({ companyID, name }: { companyID?: strin
   const listed = found.slice(0, show);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === 'Escape') {
-      setOpen(false);
-      button.current?.focus();
-      return;
-    }
     const target = e.target as HTMLElement;
     const typing = target.classList.contains('co-search');
     const items = [...(box.current?.querySelectorAll<HTMLElement>('.co-item') ?? [])];
@@ -97,7 +85,6 @@ export default function CompanySwitcher({ companyID, name }: { companyID?: strin
   return (
     <div className="co-switch" ref={box} onKeyDown={onKeyDown}>
       <button
-        ref={button}
         type="button"
         className={`shell-brand${open ? ' open' : ''}`}
         aria-haspopup="true"

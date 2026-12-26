@@ -2,7 +2,6 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormE
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronDown, ChevronRight, Columns3, Download, PanelLeft, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react';
 import LoadProblem from '../components/LoadProblem';
-import Combobox from '../components/Combobox';
 import IntakeColumns from '../components/IntakeColumns';
 import IntakeOriginal, { useHideOriginal } from '../components/IntakeOriginal';
 import IntakeLineEditor from '../components/IntakeLineEditor';
@@ -20,7 +19,7 @@ import { usePageTitle } from '../lib/pageTitle';
 import { partyOptions, taxOptions } from '../lib/partyLabel';
 import type { BankAccount, Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
-import { confirm, DatePicker, MessageBar, Tabs, toast } from '../ui';
+import { Badge, Combobox, confirm, DatePicker, MessageBar, Tabs, toast } from '../ui';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const amt = (s: string) => fmtUnits(toUnits(s));
@@ -274,15 +273,15 @@ export default function IntakeReviewPage({ onBill }: {
     if (l.status === 'posted' || l.status === 'existing') {
       return (
         <>
-          <span className={l.status === 'posted' ? 'badge-ok' : 'badge-muted'}>{t(`intake.is.${l.status}` as TKey)}</span>{' '}
+          <Badge tone={l.status === 'posted' ? 'success' : 'neutral'}>{t(`intake.is.${l.status}` as TKey)}</Badge>{' '}
           {l.ledger_entry_id && <Link to={`${base}/entries/${l.ledger_entry_id}`}>{l.posted_no || l.ledger_label}</Link>}
         </>
       );
     }
     if (l.status === 'duplicate') {
-      return <><span className="badge-muted">{t('intake.is.duplicate').replace('{f}', l.duplicate_file)}</span>{l.duplicate_doc && l.duplicate_doc !== docID && <> <Link to={`${base}/intake/${l.duplicate_doc}`}>↗</Link></>}</>;
+      return <><Badge tone="neutral">{t('intake.is.duplicate').replace('{f}', l.duplicate_file)}</Badge>{l.duplicate_doc && l.duplicate_doc !== docID && <> <Link to={`${base}/intake/${l.duplicate_doc}`}>↗</Link></>}</>;
     }
-    if (l.status === 'skipped') return <span className="badge-muted">{t('intake.is.skipped')}</span>;
+    if (l.status === 'skipped') return <Badge tone="neutral">{t('intake.is.skipped')}</Badge>;
 
     const splits = l.splits ?? [];
     const settle = l.settle ?? [];
@@ -302,7 +301,7 @@ export default function IntakeReviewPage({ onBill }: {
           ? <button type="button" className="link" onClick={toggle}>{t('intake.nSplits').replace('{n}', String(splits.length))}</button>
           : (
             <>
-              <Combobox value={l.account_code} options={accountOptions} placeholder={t('intake.pickAccount')} ariaLabel={t('ledger.account')} arrowOpens={false}
+              <Combobox value={l.account_code} options={accountOptions} required placeholder={t('intake.pickAccount')} ariaLabel={t('ledger.account')} arrowOpens={false}
                 onChange={(v) => { if (v !== l.account_code) edit(l, { account_code: v }); }} />
               {taxes.length > 0 && (
                 <div className="ik-tax"><Combobox value={l.tax_code} options={taxes} emptyLabel={t('intake.noTax')} placeholder={t('intake.noTax')} ariaLabel={t('doc.tax')} arrowOpens={false}
@@ -405,9 +404,9 @@ export default function IntakeReviewPage({ onBill }: {
                   <div className="ik-fact num"><span>{t('intake.moves')}</span><b>{fmtUnits(card ? -moves : moves)}</b></div>
                   <BalanceField label={t(card ? 'intake.closingOwed' : 'intake.closing')} value={r.closing} owed={card} disabled={!editable} onSave={(closing) => run(() => setIntakeHeader(companyID, docID, { closing }))} />
                   <div className="ik-fact">
-                    <span className={diff === null ? 'badge-muted' : diff === 0n ? 'badge-ok' : 'badge-bad'}>
+                    <Badge tone={diff === null ? 'neutral' : diff === 0n ? 'success' : 'error'}>
                       {diff === null ? t('intake.unknown') : diff === 0n ? t('intake.balanced') : t('intake.off').replace('{n}', fmtUnits(diff < 0n ? -diff : diff))}
-                    </span>
+                    </Badge>
                   </div>
                 </div>
                 {!r.account_id && <MessageBar tone="warning">{t('intake.needAccount')}</MessageBar>}

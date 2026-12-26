@@ -42,3 +42,7 @@
   background: var(--color-neutral-badge-bg);
   border-color: var(--color-border);
 }
+
+.ui-badge + .ui-badge {
+  margin-left: var(--space-1);
+}

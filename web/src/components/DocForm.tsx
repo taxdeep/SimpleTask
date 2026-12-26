@@ -11,19 +11,20 @@ import { useLang } from '../lib/i18n';
 import { useIdemKey } from '../lib/idempotency';
 import { useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { hasBadDate } from '../lib/validity';
 import { allReady, useNeeded } from '../lib/needed';
 import { NO_AUTOFILL } from '../lib/noAutofill';
 import { partyOptions, taxOptions } from '../lib/partyLabel';
 import { addDays } from '../lib/reportPeriods';
 import type { Party, PartyInput } from '../lib/types';
 import { useRefreshOnFocus } from '../lib/refresh';
-import Combobox from './Combobox';
 import { DocNumberField } from './DocNumberField';
 import DocTax, { badTax, lineAmount, type TaxOverrides } from './DocTax';
 import { RateField, useExchangeRate } from './ExchangeRate';
 import LineGrid from './LineGrid';
 import LoadProblem from './LoadProblem';
-import { Combobox as PartyBox, confirm, DatePicker, Select, toast } from '../ui';
+import { Badge, Combobox, confirm, DatePicker, Select, toast } from '../ui';
+import ActionError from './ActionError';
 
 export type DocFormKind = 'docs' | 'credits';
 
@@ -199,6 +200,7 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
 
   function problem(): string {
     if (!ready) return t('load.wait');
+    if (hasBadDate()) return t('ui.date.invalid');
     if (!date) return m('err.date');
     if (start && !contact) return t('intake.bill.needVendor');
     if (!credit && due && due < date) return m('err.due');
@@ -291,14 +293,14 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
   }
 
   const off = start ? toUnits(gross) - toUnits(start.printed) : 0n;
-  const picker = { className: 'cell', arrowOpens: false, noMatchText: t('search.noMatch') };
+  const picker = { inGrid: true };
   return (
     <section className="card entry-card" data-create={CREATE[mod][kind]} onKeyDownCapture={onKey} onInput={() => setError('')}>
       {against && <p className="je-correct ar-note">{m('creditFor').replace('{no}', against.no)}</p>}
       <div className="entry-head ar-head">
         <div className="fld grow">
           <span>{t(mod === 'ar' ? 'party.customer' : 'party.vendor')}</span>
-          <PartyBox value={contact} onChange={pickCustomer} options={customerOpts} emptyLabel={m('noParty')}
+          <Combobox value={contact} onChange={pickCustomer} options={customerOpts} emptyLabel={m('noParty')}
             placeholder={t('search.typeParty')} ariaLabel={t(mod === 'ar' ? 'party.customer' : 'party.vendor')} disabled={!!against} />
           {start?.newParty && !contact && (
             <button type="button" className="link doc-newparty" disabled={busy} onClick={addParty}>
@@ -378,7 +380,7 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
       </div>
 
       <LoadProblem of={needs} />
-      {error && <div className="error" role="alert">{error}</div>}
+      <ActionError text={error} />
       <div className="entry-actions ar-actions">
         <Link className="ghost" to={against ? `/c/${companyID}/${mod}/${COLL[mod].docs}/${against.id}` : list}>{t('common.cancel')}</Link>
         <div className="totals">
@@ -386,8 +388,8 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
           <b>{fmtUnits(toUnits(gross))} {currency}</b>
           {fx.foreign && <span className="muted small">≈ {fx.inBase(toUnits(gross)) || '—'}</span>}
           {start && (off === 0n
-            ? <span className="badge-ok">{t('intake.bill.agrees')}</span>
-            : <span className="badge-bad">{t('intake.bill.off').replace('{t}', fmtUnits(toUnits(start.printed))).replace('{d}', fmtUnits(off < 0n ? -off : off))}</span>)}
+            ? <Badge tone="success">{t('intake.bill.agrees')}</Badge>
+            : <Badge tone="error">{t('intake.bill.off').replace('{t}', fmtUnits(toUnits(start.printed))).replace('{d}', fmtUnits(off < 0n ? -off : off))}</Badge>)}
         </div>
         {onAnother && <button onClick={() => post(true)} disabled={busy || !ready} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>}
         <button className="primary" onClick={() => post(false)} disabled={busy || !ready} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : onPost ? 'intake.bill.approve' : 'ledger.post')}</button>

@@ -15,7 +15,8 @@ import { useUrlTab } from '../lib/urlTab';
 import AISettings from '../components/admin/AISettings';
 import Backups from '../components/admin/Backups';
 import ServerStatus from '../components/admin/ServerStatus';
-import { confirm } from '../ui';
+import { Badge, confirm, DatePicker, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 const TABS = ['server', 'backups', 'accounts', 'ai'] as const;
 
@@ -25,7 +26,6 @@ export default function AdminPage(_props: { userId?: string }) {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
   // new user form
@@ -54,11 +54,10 @@ export default function AdminPage(_props: { userId?: string }) {
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();
     setError('');
-    setOk('');
     setBusy(true);
     try {
       await createUser({ email, password, is_sysadmin: sysadmin });
-      setOk(t('admin.userCreated').replace('{email}', email));
+      toast.success(t('admin.userCreated').replace('{email}', email));
       setEmail('');
       setPassword('');
       setSysadmin(false);
@@ -73,11 +72,10 @@ export default function AdminPage(_props: { userId?: string }) {
   async function handleCreateCompany(e: FormEvent) {
     e.preventDefault();
     setError('');
-    setOk('');
     setBusy(true);
     try {
       const c = await createCompany({ name: companyName, base_currency: currency });
-      setOk(t('admin.companyCreated').replace('{name}', c.Name));
+      toast.success(t('admin.companyCreated').replace('{name}', c.Name));
       setCompanyName('');
       await refresh();
     } catch (err) {
@@ -100,14 +98,12 @@ export default function AdminPage(_props: { userId?: string }) {
     }
   }
 
-  async function handleSetFiscalYearStart(c: Company, input: HTMLInputElement) {
+  async function handleSetFiscalYearStart(c: Company, start: string) {
     setError('');
     try {
-      await setCompanyFiscalYearStart(c.ID, input.value);
+      await setCompanyFiscalYearStart(c.ID, start);
       await refresh();
     } catch (err) {
-      // Show what is actually saved, not the rejected date.
-      input.value = c.FiscalYearStart ?? '';
       setError(err instanceof Error ? err.message : t('admin.saveFailed'));
     }
   }
@@ -127,6 +123,7 @@ export default function AdminPage(_props: { userId?: string }) {
             </div>
           </div>
         </section>
+        <ActionError text={error} />
         {tab === 'server' && <ServerStatus />}
         {tab === 'backups' && <Backups />}
         {tab === 'ai' && <AISettings />}
@@ -178,7 +175,7 @@ export default function AdminPage(_props: { userId?: string }) {
                 <tr key={u.ID}>
                   <td>{u.Email}</td>
                   <td>{u.IsSysadmin ? t('common.yes') : '—'}</td>
-                  <td><span className={u.Active ? 'badge-ok' : 'badge-muted'}>{u.Active ? 'active' : 'disabled'}</span></td>
+                  <td><Badge tone={u.Active ? 'success' : 'neutral'}>{u.Active ? 'active' : 'disabled'}</Badge></td>
                   <td>
                     <button className={u.Active ? 'ghost danger' : 'ghost'} onClick={() => toggleActive(u)}>
                       {u.Active ? t('admin.disable') : t('admin.active')}
@@ -208,18 +205,12 @@ export default function AdminPage(_props: { userId?: string }) {
                   <td>{c.Name}</td>
                   <td>{c.BaseCurrency}</td>
                   <td>
-                    <input
-                      type="date"
-                      defaultValue={c.FiscalYearStart ?? ''}
-                      className="w-120"
-                      onBlur={(e) => {
-                        if (e.target.value && e.target.value !== c.FiscalYearStart) {
-                          handleSetFiscalYearStart(c, e.target);
-                        }
-                      }}
-                    />
+                    <span className="w-150">
+                      <DatePicker value={c.FiscalYearStart ?? ''} onChange={(v) => { if (v) handleSetFiscalYearStart(c, v); }}
+                        ariaLabel={`${t('admin.fiscalYear')} ${c.Name}`} />
+                    </span>
                   </td>
-                  <td><span className="badge-info">{c.Role ?? '—'}</span></td>
+                  <td><Badge tone="info">{c.Role ?? '—'}</Badge></td>
                   <td>
                     <Link className="ghost" to={`/c/${c.ID}/members`}>{t('nav.members')}</Link>
                     <Link className="ghost primary" to={`/c/${c.ID}`}>{t('admin.enter')}</Link>
@@ -230,10 +221,6 @@ export default function AdminPage(_props: { userId?: string }) {
           </table>
         </section>
 
-        <div className="admin-msgs">
-          {error && <div className="error">{error}</div>}
-          {ok && <div className="ok">{ok}</div>}
-        </div>
         </div>}
       </main>
     </div>

@@ -6,7 +6,7 @@
 - **优先级**：P0 = 会造成错账或重复入账；P1 = 会丢失录入、显示错误数字、越权或严重阻碍日常录入；P2 = 效率、一致性、可维护性；P3 = 小改进。
 - **验证**：已实测 = 在隔离测试服务器上用浏览器或接口重现；代码核实 = 从源码直接得出；推断 = 依据并发或环境语义推出，修复前须先写出能重现的测试。
 - **阶段**：对应 [18 实施路线图](18-Implementation-Roadmap.md)。
-- **进度**：阶段 0（WEB-001 至 WEB-016）已在 v0.38 修复，阶段 9（WEB-031 至 WEB-036、WEB-098 至 WEB-103）已在 v0.39 修复，阶段 10（WEB-037 至 WEB-040、WEB-104 至 WEB-109）已在 v0.40 修复，阶段 1（WEB-041 至 WEB-044、WEB-114 至 WEB-119）与 WEB-018 已在 v0.41 修复（WEB-041、WEB-042 各有一步留到后续阶段），各条目的“状态”一栏写明做法；条目其余内容保留审计时的原文，行号以基线 v0.37 为准。
+- **进度**：阶段 0（WEB-001 至 WEB-016）已在 v0.38 修复，阶段 9（WEB-031 至 WEB-036、WEB-098 至 WEB-103）已在 v0.39 修复，阶段 10（WEB-037 至 WEB-040、WEB-104 至 WEB-109）已在 v0.40 修复，阶段 1（WEB-041 至 WEB-044、WEB-114 至 WEB-119）与 WEB-018 已在 v0.41 修复（WEB-041、WEB-042 各有一步留到后续阶段），阶段 2（WEB-017、WEB-019、WEB-045 至 WEB-053、WEB-120 至 WEB-123）已在 v0.42 修复（WEB-048 的 ESLint、WEB-052 的逐页采用留到后续），各条目的“状态”一栏写明做法；条目其余内容保留审计时的原文，行号以基线 v0.37 为准。
 - 工作量是一名熟悉本仓库的开发者的估计，含测试，不含评审。标 ★ 的会改动过账、取整、成员规则或核销逻辑，**实施前须单独批准**。
 - 源码路径中省略前缀的，前端在 `web/src/` 下，后端在仓库根目录下。
 
@@ -505,6 +505,7 @@
 
 ### WEB-017 · P1 · 搜索框直接绑定 URL 参数，输入可能跳光标、打断中文输入法
 
+- **状态**：v0.42 已修复。新增 `lib/useUrlText.ts`：搜索框有自己的值，停顿 200 毫秒后才写进网址；拼音组字期间不写，后退能恢复。单据列表、凭证列表、客户与供应商、科目表共用它。实测中间插字光标不动，连续输入只发一次列表请求。
 - **模块**：列表页
 - **位置**：web/src/pages/DocListPage.tsx:220；web/src/pages/JournalPage.tsx:113；web/src/components/ListFilter.tsx:15-35（PartiesPage、ChartAccountPage）；web/src/ui/SearchBox.tsx:19-40 同样写法
 - **现状**：input 的 value 来自 useSearchParams，onChange 每个字符都 setSearchParams。只有取数做了 200ms 延迟，URL 写入没有。
@@ -544,6 +545,7 @@
 
 ### WEB-019 · P1 · 工资申报与记录的删除类动作没有确认
 
+- **状态**：v0.42 已修复。各处都先弹确认框，写明员工、期间、编号；取消不发请求。另外把“撤回已申报标记”“ROE 退回草稿”“从工资批次移除已录入数据的员工”也加上了确认。
 - **模块**：工资
 - **位置**：components/payroll/RemittancesTab.tsx:97；T4Tab.tsx:93、121、203；RunWizard.tsx:294、539；ROETab.tsx:266；pages/ChartAccountPage.tsx:395
 - **现状**：以下动作单击即执行：删除一笔源扣款汇缴记录（只有一个 X 图标）、作废已生成的 T4 文件、把 T4 撤回为未申报、从工资单移除员工行、把 ROE 退回草稿、改会计角色对应的科目（下拉直接保存）。
@@ -1064,6 +1066,7 @@
 
 ### WEB-045 · P2 · 没有 ErrorBoundary，任一组件渲染出错整页不可用
 
+- **状态**：v0.42 已修复。新增 `ui/ErrorBoundary.tsx`，包住内容区：页面出错时侧栏与顶栏照常可用，显示本地化说明与重试，换页后自动恢复。
 - **模块**：应用壳
 - **位置**：web/src/main.tsx:20 附近（createBrowserRouter 单一 * 路由）；web/src/App.tsx
 - **现状**：全仓没有 componentDidCatch / getDerivedStateFromError / errorElement。
@@ -1083,6 +1086,7 @@
 
 ### WEB-046 · P2 · 两个 Combobox 并存，同一张表单上行为不同
 
+- **状态**：v0.42 已修复。`components/Combobox.tsx` 删除，全部页面用 `ui/Combobox`；表格里传 `inGrid`，必选项传 `required`。发票、账单、凭证、支票、银行批量的按键与 v0.41 逐项比对一致，唯一不同是有意的：输入法组字时按 Enter 只确认候选字，不再跳到下一行。
 - **模块**：组件
 - **位置**：web/src/components/Combobox.tsx（283 行）；web/src/ui/Combobox.tsx（396 行）
 - **现状**：旧版 9 个文件运行时使用，新版 6 个。DocForm（PartyBox）和 ChequeFormPage（PayeeBox）同屏用两种。ComboOption 接口定义两次，lib/accounts.ts、lib/currencies.ts、lib/partyLabel.ts 引用旧版。
@@ -1102,6 +1106,7 @@
 
 ### WEB-047 · P2 · 弹出菜单各写一套：4 个自制，旁边已有 ui/Menu 与 usePopover
 
+- **状态**：v0.42 已修复。新增 `ui/useDismiss.ts`，新建菜单、账本切换、比较菜单、`ui/Menu`、`ui/Select` 共用同一套“点外面、按 Esc 关闭，焦点回到按钮”。
 - **模块**：导航与菜单
 - **位置**：web/src/components/CreateMenu.tsx:47-60,120-150；CompanySwitcher.tsx:61-101；CompareMenu.tsx:42；GlobalSearch.tsx
 - **现状**：外部点击、Esc、方向键、还原焦点各写一遍；旧的监听 mousedown，ui 监听 pointerdown。
@@ -1121,6 +1126,7 @@
 
 ### WEB-048 · P2 · 前端没有自动化测试和 lint
 
+- **状态**：v0.42 部分完成。`npm test` 用 Node 自带的测试运行器，没有新增依赖，现有 14 个测试，覆盖金额、日期、工资数字。ESLint 需要新增开发依赖，等单独批准。
 - **模块**：工程
 - **位置**：web/package.json scripts；web/src/lib/{money,calc,reportPeriods,fiscalYear,cheques}.ts
 - **现状**：scripts 只有 dev/build/preview；没有任何前端测试文件；源码里有大量 eslint-disable 注释，但仓库没有 ESLint 配置。后端测试充分。
@@ -1140,6 +1146,7 @@
 
 ### WEB-049 · P2 · 确认框正文最多显示三行，超出部分直接截断
 
+- **状态**：v0.42 已修复。确认框正文不再截断，过长时在框内滚动。
 - **模块**：共享组件 confirm
 - **位置**：styles/ui-confirm.css:27-32；ui/confirm.tsx:160-163
 - **现状**：正文用 -webkit-line-clamp: 3 加 overflow:hidden，没有滚动、展开或提示。对话框宽 400px。
@@ -1159,6 +1166,7 @@
 
 ### WEB-050 · P2 · 同一行、同类控件的高度与外观不一致
 
+- **状态**：v0.42 已修复。输入框、下拉、日期、按钮统一为 28px，圆角 4px；业务页的日期都用 `ui/DatePicker`。例外：录入表格里的日期格仍是原生控件，留给阶段 4。
 - **模块**：单据表头、往来单位、银行、税务、工资
 - **位置**：styles.css:74（旧 input）、:394（.party-form）、:525（.entry-head .fld）；styles/ui-select.css；components/DocForm.tsx:295-323
 - **现状**：单据表头里日期、往来单位、单号是 30px/6px 圆角，紧邻的币种 Select 是 28px/4px 圆角。客户/供应商表单 37px/14px 字。日期有原生 date 与 DatePicker 两种，下拉有原生 select、ui Select、旧 Combobox、ui Combobox 四种。
@@ -1178,6 +1186,7 @@
 
 ### WEB-051 · P2 · 成功、错误、加载、空状态各有两种以上表现
 
+- **状态**：v0.42 已修复。成功用 Toast，失败用 `components/ActionError.tsx` 并放在页头下或保存栏上方，空列表用 `components/EmptyRow.tsx`，区分“还没有数据”（带新建按钮）和“筛选后没有”（带清除筛选）。
 - **模块**：全部页面
 - **位置**：components 与 pages 中的 .ok/.error 与 ui toast/MessageBar
 - **现状**：成功：一部分页面用 toast，另一部分用一直留在页面上的绿色横幅。错误：多数用 .error，少数用 MessageBar；位置有页顶、操作栏上方、卡片下方、列表下方。加载是纯文字或整体变淡；空表只有一行灰字，没有下一步操作。
@@ -1197,6 +1206,7 @@
 
 ### WEB-052 · P2 · 11 个 ui 组件没有被业务页使用，三处重复实现
 
+- **状态**：v0.42 部分完成。重复的三个旧组件都已删除，Badge、SearchBox、DatePicker、EmptyState、ErrorState、Field 已被业务页使用。尚未被业务页使用的：DataGrid 与 FilterBar 等阶段 4 在列表试点；MoneyInput、RateInput、Input、Panel 与 selectors 随阶段 4 至 7 的页面采用，试点后仍不用的删除。
 - **模块**：前端组件
 - **位置**：web/src/ui/*；components/Combobox.tsx、StatusBadge.tsx、ListFilter.tsx
 - **现状**：Badge、DataGrid、EmptyState、ErrorState、Field、FilterBar、Input、MoneyInput、Panel、RateInput、SearchBox 只在 UiShowcase 出现；Button 只有 ChequesPage、NumberingPage 使用。旧 Combobox（10 个文件）与 ui/Combobox、StatusBadge 与 ui/Badge、ListFilter 与 ui/SearchBox 并存。
@@ -1217,6 +1227,7 @@
 
 ### WEB-053 · P2 · 作废单据、合并商户的对话框打开时焦点没有进入
 
+- **状态**：v0.42 已修复。对话框每次打开都把焦点移进去，关闭后回到原来的按钮。
 - **模块**：共享组件 Dialog
 - **位置**：ui/Dialog.tsx:84、98-125、183；DocDetailPage.tsx:251；MerchantsPage.tsx:220
 - **现状**：聚焦的 effect 只依赖 [open]。open 由 false 变 true 的那次渲染 mounted 还是 false，组件返回 null，dialogRef 为空，不会聚焦。随后背景被设为 inert，焦点落到 body。
@@ -2515,6 +2526,7 @@
 
 ### WEB-120 · P3 · 状态徽标与列表筛选框新旧两份
 
+- **状态**：v0.42 已修复。`components/StatusBadge.tsx` 与 `components/ListFilter.tsx` 删除，徽标全部用 `ui/Badge`，旧的 `.badge-*`、`.list-filter*` 样式一并删除。
 - **模块**：组件
 - **位置**：web/src/components/StatusBadge.tsx 与 web/src/ui/Badge.tsx；web/src/components/ListFilter.tsx 与 web/src/ui/SearchBox.tsx；components/ChequeTag.tsx
 - **现状**：ui/Badge.tsx 抄了 StatusBadge 的状态映射但无人使用；页面另有直接写 className="badge-*" 约 39 处。
@@ -2534,6 +2546,7 @@
 
 ### WEB-121 · P3 · 死代码与多余导出
 
+- **状态**：v0.42 已修复。删掉没有人用的接口函数、类型与工具函数，以及随之失效的样式。
 - **模块**：lib / ui
 - **位置**：web/src/lib/api.ts:819 accountDetail，:1350 listBankTransactions；lib/fiscalYear.ts:97 fiscalYearRange；lib/money.ts:23 sumUnits，:43 netUnits；ui/SearchBox.tsx useListFilter；ui/viewport.ts useViewport；pages/MembersPage.tsx userId 未用
 - **现状**：以上导出没有引用者。
@@ -2553,6 +2566,7 @@
 
 ### WEB-122 · P3 · DatePicker 的 ARIA 用法不完整
 
+- **状态**：v0.42 已修复。打开的日历用 axe 扫描为 0 违规。
 - **模块**：共享组件 DatePicker
 - **位置**：ui/DatePicker.tsx:347-371、362、429-445
 - **现状**：aria-expanded 写在普通文本框上（该角色不支持）；日期格是 gridcell，但没有 row；格子名称只有数字；错误只写在 title。
@@ -2572,6 +2586,7 @@
 
 ### WEB-123 · P3 · 少数按钮小于 24×24 像素
 
+- **状态**：v0.42 已修复。相关按钮的点击区不小于 24×24。
 - **模块**：凭证录入、商户、共享组件
 - **位置**：styles.css:853（.je-row-actions button）；.mr-also button；ui-combobox、ui-datepicker 的 16×16 图标按钮
 - **现状**：凭证行动作按钮约 23×21，相邻无间距；商户别名后的小按钮更小。

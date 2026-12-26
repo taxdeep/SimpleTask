@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useLang, type TKey } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
 import { checkNumbers, type NumberCheck, type NumberSeries } from '../lib/numbering';
+import ActionError from '../components/ActionError';
 
 /** Where a document of a kind opens; the others have no page of their own. */
 const PAGE: Record<string, string> = {
@@ -50,7 +51,7 @@ export default function NumberCheckPage() {
           <h2>{t('numcheck.title')}</h2>
           <Link className="pill" to={`/c/${companyID}/numbering`}>« {t('nav.numbering')}</Link>
         </div>
-        {error && <div className="error" role="alert">{error}</div>}
+        <ActionError text={error} />
         {!data && !error && <p className="muted">{t('common.loading')}</p>}
         {data && (
           <>

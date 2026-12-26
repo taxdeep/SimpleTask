@@ -30,12 +30,13 @@ import { differs, useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import { allReady, useNeeded } from '../lib/needed';
 import type { TaxCode } from '../lib/api';
-import { confirm } from '../ui';
+import { Badge, confirm, DatePicker, toast } from '../ui';
 import { useCreateIntent } from '../lib/createIntent';
 import { lastBankKey } from '../components/CreateMenu';
 import ChequeTag from '../components/ChequeTag';
 import { useChequeBooks } from '../lib/cheques';
 import { setItem } from '../lib/storage';
+import ActionError from '../components/ActionError';
 
 const money = (s: string) => fmtUnits(toUnits(s));
 
@@ -119,7 +120,6 @@ export default function BankPage() {
     || (editing && !!editFrom && differs([editName, editNo, editLimit, editDay], editOf(editFrom))));
 
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
   const fail = (e: unknown, fallback: string) => setError(e instanceof Error ? e.message : fallback);
@@ -236,7 +236,7 @@ export default function BankPage() {
 
   async function handleCreateAccount(e: FormEvent) {
     e.preventDefault();
-    setError(''); setOk('');
+    setError('');
     const owed = accKind === 'credit_card';
     const start = opening.trim() ? parseMoney(opening) : 0n;
     const limit = owed && accLimit.trim() ? parseMoney(accLimit) : 0n;
@@ -258,7 +258,7 @@ export default function BankPage() {
       });
       setAccName(''); setAccNo(''); setOpening('0.00'); setOpeningDate(''); setAccLimit(''); setAccDay('');
       setShowNew(false);
-      setOk((owed ? t('card.addCard') : t('bank.addAccount')) + ' ✓');
+      toast.success(t('bank.saved'));
       await refresh();
       if (acc.id) setSelectedId(acc.id);
     } catch (err) {
@@ -284,7 +284,7 @@ export default function BankPage() {
   async function handleSaveEdit(e: FormEvent) {
     e.preventDefault();
     if (!selected || !editFrom) return;
-    setError(''); setOk('');
+    setError('');
     setBusy(true);
     try {
       await updateBankAccount(companyID, selected.id, {
@@ -292,7 +292,7 @@ export default function BankPage() {
         ...(card ? { credit_limit: editLimit || '0', statement_day: editDay ? Number(editDay) : 0 } : {}),
       });
       setEditing(false);
-      setOk(t('bank.saved'));
+      toast.success(t('bank.saved'));
       await refresh();
     } catch (err) {
       await refresh();
@@ -305,12 +305,12 @@ export default function BankPage() {
 
   async function setActive(a: BankAccount, on: boolean) {
     if (!on && !(await confirm({ title: `${t('bank.deactivate')} · ${a.name}`, body: t('bank.deactivateConfirm').replace('{name}', a.name), confirmLabel: t('bank.deactivate'), danger: true }))) return;
-    setError(''); setOk('');
+    setError('');
     setBusy(true);
     try {
       if (on) await reactivateBankAccount(companyID, a.id);
       else await deactivateBankAccount(companyID, a.id);
-      setOk(on ? t('bank.reactivated') : t('bank.deactivated'));
+      toast.success(on ? t('bank.reactivated') : t('bank.deactivated'));
       if (!on) setTab('register');
       await refresh();
     } catch (err) {
@@ -322,13 +322,13 @@ export default function BankPage() {
   }
 
   async function handleVoid(l: RegisterLine) {
-    const label = `${l.date} ${l.memo || ''} ${money(toUnits(l.deposit) > 0n ? l.deposit : l.withdrawal)}`.trim();
+    const label = `${l.date} · ${money(toUnits(l.deposit) > 0n ? l.deposit : l.withdrawal)}${l.memo ? ` · ${l.memo}` : ''}`;
     if (!(await confirm({ title: t('bank.voidAction'), body: t('bank.voidConfirm').replace('{tx}', label), confirmLabel: t('bank.voidAction'), danger: true }))) return;
-    setError(''); setOk('');
+    setError('');
     setBusy(true);
     try {
       await voidBankTransaction(companyID, l.tx_id);
-      setOk(t('bank.voided'));
+      toast.success(t('bank.voided'));
       await Promise.all([refresh(), loadRegister()]);
     } catch (err) {
       await Promise.all([refresh(), loadRegister()]);
@@ -340,7 +340,7 @@ export default function BankPage() {
 
   /** Everything entered for an account was posted: show it in the register, unless another account is open by now. */
   function entryPosted(accountID: string, message: string) {
-    setOk(message);
+    toast.success(message);
     reloadBooks();
     refresh();
     if (accountID !== onScreen.current) return;
@@ -356,7 +356,7 @@ export default function BankPage() {
   /** Deposit the ticked receipts in one amount. */
   async function handleDeposit(e: FormEvent) {
     e.preventDefault();
-    setError(''); setOk('');
+    setError('');
     if (busy) return;
     if (depPick.size === 0) {
       setError(t('deposit.pickSome'));
@@ -370,7 +370,7 @@ export default function BankPage() {
         idempotency_key: depKey.current,
       });
       depKey.renew();
-      setOk(`${t('deposit.done').replace('{amt}', money(res.amount)).replace('{n}', String(depPick.size))} · ${res.doc_no}`);
+      toast.success(`${t('deposit.done').replace('{amt}', money(res.amount)).replace('{n}', String(depPick.size))} · ${res.doc_no}`);
       setDepDesc(''); setDepRef(''); setDepPick(new Set());
       setTab('register');
       await Promise.all([refresh(), loadRegister()]);
@@ -408,7 +408,7 @@ export default function BankPage() {
     <button
       key={a.id}
       className={`bank-row ${a.id === selectedId ? 'active' : ''} ${a.is_active ? '' : 'inactive'}`}
-      onClick={() => { setSelectedId(a.id); setError(''); setOk(''); }}
+      onClick={() => { setSelectedId(a.id); setError(''); }}
       type="button"
     >
       <div>
@@ -476,7 +476,7 @@ export default function BankPage() {
                 </div>
                 <label>
                   {t('bank.openingDate')}
-                  <input type="date" value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} />
+                  <DatePicker value={openingDate} onChange={setOpeningDate} ariaLabel={t('bank.openingDate')} />
                   <span className="muted small">{t('bank.openingDateHint')}</span>
                 </label>
                 {newError && <div className="error" role="alert">{newError}</div>}
@@ -538,7 +538,7 @@ export default function BankPage() {
                   <div>
                     <h2>
                       {selected.name}{' '}
-                      {!selected.is_active && <span className="badge-muted">{t('bank.inactive')}</span>}
+                      {!selected.is_active && <Badge tone="neutral">{t('bank.inactive')}</Badge>}
                     </h2>
                     <span className="muted small">
                       {[
@@ -607,8 +607,7 @@ export default function BankPage() {
 
               <div className="admin-msgs">
                 <LoadProblem of={needs} />
-                {error && <div className="error">{error}</div>}
-                {ok && <div className="ok">{ok}</div>}
+                <ActionError text={error} />
               </div>
 
               {tab === 'deposit' && selected.is_active && !card ? (
@@ -657,7 +656,7 @@ export default function BankPage() {
                   <div className="form-row deposit-form">
                     <label>
                       {t('bank.date')}
-                      <input type="date" value={depDate} onChange={(e) => setDepDate(e.target.value)} required />
+                      <DatePicker value={depDate} onChange={setDepDate} required ariaLabel={t('bank.date')} />
                     </label>
                     <label className="grow">
                       {t('bank.desc')}
@@ -718,7 +717,7 @@ export default function BankPage() {
                               <td>{l.party}</td>
                               <td>
                                 <ChequeTag no={l.cheque_no} />{l.memo}
-                                {isVoid && <span className="badge-muted"> {t('bank.void')}</span>}
+                                {isVoid && <Badge tone="neutral"> {t('bank.void')}</Badge>}
                               </td>
                               <td className="num">{dep !== 0n ? fmtUnits(dep) : ''}</td>
                               <td className="num">{wd !== 0n ? fmtUnits(wd) : ''}</td>
@@ -745,7 +744,7 @@ export default function BankPage() {
               {accounts.filter((a) => a.is_active && entering.includes(a.id)).map((a) => (
                 <BankEntry key={a.id} companyID={companyID} account={a} base={cur.base} mode={addMode} shown={tab === 'add' && a.id === selectedId}
                   books={books} ready={allReady(needs)} taxCodes={taxes.data} counterOptions={a.id === selectedId ? counterOptions : []}
-                  onDraft={onDraft} onStart={() => { setOk(''); setError(''); }} onPosted={entryPosted} onFailed={entryFailed} />
+                  onDraft={onDraft} onStart={() => { setError(''); }} onPosted={entryPosted} onFailed={entryFailed} />
               ))}
             </>
           )}

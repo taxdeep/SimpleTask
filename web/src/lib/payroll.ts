@@ -1,4 +1,4 @@
-import { evalAmount } from './calc';
+import { evalAmount } from './calc.ts';
 import type { Employee, PayRun } from './types';
 
 export const PROVINCES = ['AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'SK', 'YT'];

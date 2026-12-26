@@ -8,7 +8,8 @@ import { useLang } from '../lib/i18n';
 import { useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { BankAccount, BankTransaction } from '../lib/types';
-import { confirm } from '../ui';
+import { Badge, confirm, DatePicker, toast } from '../ui';
+import ActionError from '../components/ActionError';
 
 const money = (s: string | undefined) => fmtUnits(toUnits(s ?? '0'));
 
@@ -34,7 +35,6 @@ export default function BankTransferPage() {
   const [desc, setDesc] = useState('');
   const [ref, setRef] = useState('');
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
   useLeaveGuard(touched);
@@ -91,7 +91,7 @@ export default function BankTransferPage() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
-    setError(''); setOk('');
+    setError('');
     const out = parseMoney(amount), into = cross ? parseMoney(toAmount) : null;
     if (out === null || out <= 0n || (cross && (into === null || into <= 0n))) {
       setError(t('bank.err.notAmount').replace('{f}', out === null || out <= 0n ? t(cross ? 'transfer.amountOut' : 'bank.amount') : t('transfer.amountIn')));
@@ -107,7 +107,7 @@ export default function BankTransferPage() {
       });
       idemKey.renew();
       const fx = toUnits(res.fx_amount);
-      setOk(`${t('transfer.done')} ${res.doc_no}` + (res.replayed ? ` · ${t('bank.replayed').replace('{n}', '1')}` : '') + (fx !== 0n ? ` · ${fx > 0n ? t('transfer.fxGain') : t('transfer.fxLoss')} ${fmtUnits(fx < 0n ? -fx : fx)}` : ''));
+      toast.success(`${t('transfer.done')} ${res.doc_no}` + (res.replayed ? ` · ${t('bank.replayed').replace('{n}', '1')}` : '') + (fx !== 0n ? ` · ${fx > 0n ? t('transfer.fxGain') : t('transfer.fxLoss')} ${fmtUnits(fx < 0n ? -fx : fx)}` : ''));
       setAmount(''); setToAmount(''); setDesc(''); setRef(''); setTouched(false);
       await load();
     } catch (err) {
@@ -120,11 +120,11 @@ export default function BankTransferPage() {
 
   async function voidTransfer(tr: BankTransaction) {
     if (!(await confirm({ title: t('bank.voidAction'), body: t('transfer.voidConfirm'), confirmLabel: t('bank.voidAction'), danger: true }))) return;
-    setError(''); setOk('');
+    setError('');
     setBusy(true);
     try {
       await voidBankTransaction(companyID, tr.id);
-      setOk(t('bank.voided'));
+      toast.success(t('bank.voided'));
       await load();
     } catch (err) {
       await load(); // it may be void by now
@@ -181,7 +181,7 @@ export default function BankTransferPage() {
             <div className="form-row">
               <label>
                 {t('bank.date')}
-                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+                <DatePicker value={date} onChange={setDate} required ariaLabel={t('bank.date')} />
               </label>
               <label>
                 {cross ? `${t('transfer.amountOut')} (${fromAcc!.currency})` : `${t('bank.amount')}${fromAcc ? ` (${fromAcc.currency})` : ''}`}
@@ -215,8 +215,7 @@ export default function BankTransferPage() {
             {cross && <p className="muted small">{t('transfer.fxHint')}</p>}
           </form>
           <div className="admin-msgs">
-            {error && <div className="error">{error}</div>}
-            {ok && <div className="ok">{ok}</div>}
+            <ActionError text={error} />
           </div>
         </section>
 
@@ -255,7 +254,7 @@ export default function BankTransferPage() {
                       <td>
                         {tr.description}
                         {tr.reference && <span className="muted"> #{tr.reference}</span>}
-                        {isVoid && <span className="badge-muted"> {t('bank.void')}</span>}
+                        {isVoid && <Badge tone="neutral"> {t('bank.void')}</Badge>}
                       </td>
                       <td className="nowrap">
                         {!isVoid && (

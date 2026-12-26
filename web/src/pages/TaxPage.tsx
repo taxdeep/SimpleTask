@@ -13,11 +13,12 @@ import { useLang } from '../lib/i18n';
 import { entryNo } from '../lib/journal';
 import { todayStr } from '../lib/fiscalYear';
 import { fmtUnits, toUnits } from '../lib/money';
-import Combobox, { type ComboOption } from '../components/Combobox';
+import { hasBadDate } from '../lib/validity';
 import EditConflict from '../components/EditConflict';
 import LoadProblem from '../components/LoadProblem';
-import { confirm } from '../ui';
+import { Badge, Combobox, type ComboOption, confirm, DatePicker, MessageBar, toast } from '../ui';
 import { useUrlTab } from '../lib/urlTab';
+import ActionError from '../components/ActionError';
 
 const FORMS = ['GST34', 'QST', 'PST'] as const;
 const PST_PROVINCES = ['BC', 'SK', 'MB'];
@@ -104,7 +105,6 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
   const [payDate, setPayDate] = useState(() => todayStr());
   const [payAccount, setPayAccount] = useState('1000');
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
   // Tax is paid in the base currency, from a cash or bank account kept in it.
@@ -145,7 +145,7 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
   }
 
   async function run(fn: () => Promise<void>) {
-    setError(''); setOk(''); setBusy(true);
+    setError(''); setBusy(true);
     try {
       await fn();
     } catch (e) {
@@ -157,11 +157,13 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
   }
 
   const doPreview = () => run(async () => {
+    if (hasBadDate()) throw new Error(t('ui.date.invalid'));
     setPreview(await previewTaxReturn(companyID, spec));
   });
 
   const doFile = () => run(async () => {
     if (!preview) return;
+    if (hasBadDate()) throw new Error(t('ui.date.invalid'));
     if (!(await confirm({
       title: t('tax.file'), body: t('tax.fileConfirm'), confirmLabel: t('tax.file'),
       facts: [
@@ -182,18 +184,19 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
       throw e;
     }
     setPreview(r);
-    setOk(t('tax.filed'));
+    toast.success(t('tax.filed'));
     await reload();
   });
 
   const doUnfile = (r: TaxReturn) => run(async () => {
     if (!(await confirm({ title: t('tax.unfile'), body: t('tax.unfileConfirm'), confirmLabel: t('tax.unfile'), danger: true }))) return;
     await unfileTaxReturn(companyID, r.id!);
-    setOk(t('tax.unfiled'));
+    toast.success(t('tax.unfiled'));
     await reload();
   });
 
   const doPay = (r: TaxReturn) => run(async () => {
+    if (hasBadDate()) throw new Error(t('ui.date.invalid'));
     const net = toUnits(r.net_tax), refund = net < 0n;
     const acct = bankOpts.find((o) => o.value === payAccount)?.label ?? payAccount;
     if (!(await confirm({
@@ -202,7 +205,7 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
     }))) return;
     await payTaxReturn(companyID, r.id!, { date: payDate, account_code: payAccount });
     setPayFor('');
-    setOk(t('tax.paidOk'));
+    toast.success(t('tax.paidOk'));
     await reload();
   });
 
@@ -222,15 +225,14 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
             </select>
           </label>
         )}
-        <label>{t('tax.periodStart')}<input type="date" value={spec.period_start} onChange={(e) => { setSpec({ ...spec, period_start: e.target.value }); setPreview(null); }} /></label>
-        <label>{t('tax.periodEnd')}<input type="date" value={spec.period_end} onChange={(e) => { setSpec({ ...spec, period_end: e.target.value }); setPreview(null); }} /></label>
+        <label>{t('tax.periodStart')}<DatePicker value={spec.period_start} onChange={(v) => { setSpec({ ...spec, period_start: v }); setPreview(null); }} ariaLabel={t('tax.periodStart')} /></label>
+        <label>{t('tax.periodEnd')}<DatePicker value={spec.period_end} onChange={(v) => { setSpec({ ...spec, period_end: v }); setPreview(null); }} ariaLabel={t('tax.periodEnd')} /></label>
         <button onClick={doPreview} disabled={busy}>{t('tax.preview')}</button>
         <button className="primary" onClick={doFile} disabled={busy || !preview || preview.status !== 'preview' || !!overlap}>{t('tax.file')}</button>
       </div>
       <p className="muted small">{t('tax.returnHint')}</p>
-      {overlap && <p className="badge-warn">{t('tax.overlapHint').replace('{p}', `${overlap.period_start} – ${overlap.period_end}`)}</p>}
-      {error && <div className="error">{error}</div>}
-      {ok && <div className="ok">{ok}</div>}
+      {overlap && <MessageBar tone="warning">{t('tax.overlapHint').replace('{p}', `${overlap.period_start} – ${overlap.period_end}`)}</MessageBar>}
+      <ActionError text={error} />
 
       {preview && (
         <div className="tax-return">
@@ -242,7 +244,7 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
               <tr className="total"><td>{isGST ? '109 · ' : ''}{t(toUnits(preview.net_tax) < 0n ? 'tax.refund' : 'tax.net')}</td><td className="num"><b>{fmt(preview.net_tax)}</b></td></tr>
             </tbody>
           </table>
-          {preview.prior_lines > 0 && <p className="badge-warn">{t('tax.priorLines').replace('{n}', String(preview.prior_lines))}</p>}
+          {preview.prior_lines > 0 && <MessageBar tone="warning">{t('tax.priorLines').replace('{n}', String(preview.prior_lines))}</MessageBar>}
           {preview.codes.length > 0 && (
             <table className="report">
               <thead><tr><th>{t('doc.tax')}</th><th>{t('tax.name')}</th><th className="num">{t('tax.output')}</th><th className="num">{t('tax.input')}</th></tr></thead>
@@ -288,7 +290,7 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
                 <tr className={payFor === r.id ? 'row-active' : ''}>
                   <td>{r.form}{r.jurisdiction && r.form === 'PST' ? ` ${r.jurisdiction}` : ''}</td>
                   <td>{r.period_start} – {r.period_end}</td>
-                  <td><span className={r.status === 'paid' ? 'badge-ok' : 'badge-info'}>{t(r.status === 'paid' ? 'tax.status.paid' : 'tax.status.filed')}</span></td>
+                  <td><Badge tone={r.status === 'paid' ? 'success' : 'info'}>{t(r.status === 'paid' ? 'tax.status.paid' : 'tax.status.filed')}</Badge></td>
                   <td className="num">{fmt(r.output_tax)}</td>
                   <td className="num">{fmt(r.input_tax)}</td>
                   <td className="num">{fmt(r.net_tax)}</td>
@@ -306,9 +308,9 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
                   <tr>
                     <td colSpan={8}>
                       <div className="form-row">
-                        <label>{t('tax.payDate')}<input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} /></label>
+                        <label>{t('tax.payDate')}<DatePicker value={payDate} onChange={setPayDate} ariaLabel={t('tax.payDate')} /></label>
                         <label className="grow">{t('tax.payAccount')}
-                          <Combobox value={payAccount} onChange={setPayAccount} options={bankOpts} placeholder={t('search.typeAcct')} noMatchText={t('search.noMatch')} />
+                          <Combobox value={payAccount} onChange={setPayAccount} options={bankOpts} required placeholder={t('search.typeAcct')} />
                         </label>
                         <span className="muted">{t(toUnits(r.net_tax) < 0n ? 'tax.refundHint' : 'tax.payHint').replace('{amt}', fmtUnits(toUnits(r.net_tax) < 0n ? -toUnits(r.net_tax) : toUnits(r.net_tax)))}</span>
                         <button className="primary" onClick={() => doPay(r)} disabled={busy || !payAccount}>{t('tax.postPayment')}</button>
@@ -349,7 +351,6 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
   const [clean, setClean] = useState<CodeForm | null>(null);
   useLeaveGuard(!!form && differs(form, clean), newTab);
   const [error, setError] = useState('');
-  const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
   /** Somebody else saved the code being edited. */
   const [conflict, setConflict] = useState(false);
@@ -374,7 +375,7 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
   useEffect(() => { reload(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyID]);
 
   function open(f: CodeForm) {
-    setError(''); setOk(''); setConflict(false);
+    setError(''); setConflict(false);
     setForm(f);
     setClean(f);
   }
@@ -390,7 +391,8 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
 
   async function save() {
     if (!form) return;
-    setError(''); setOk(''); setBusy(true);
+    if (hasBadDate()) return setError(t('ui.date.invalid'));
+    setError(''); setBusy(true);
     const { editing, group, in_use: _inUse, ...body } = form;
     if (group) {
       body.parts = (body.parts ?? []).filter(Boolean);
@@ -402,7 +404,7 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
     try {
       if (editing) await updateTaxCode(companyID, editing, body);
       else await createTaxCode(companyID, body);
-      setOk(t('tax.codeSaved'));
+      toast.success(t('tax.codeSaved'));
       setForm(null);
       await reload();
     } catch (e) {
@@ -425,8 +427,7 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
         <button onClick={() => open(blankForm(true))}>+ {t('tax.newGroup')}</button>
         <span className="muted small">{t('tax.codesHint')}</span>
       </div>
-      {error && <div className="error">{error}</div>}
-      {ok && <div className="ok">{ok}</div>}
+      <ActionError text={error} />
 
       {form && (
         <div className="card tax-code-form">
@@ -460,7 +461,7 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
             <div className="form-row">
               {(form.parts ?? []).map((p, i) => (
                 <label key={i} className="grow">{t('tax.part')} {i + 1}
-                  <Combobox value={p} disabled={fixed} onChange={(v) => set({ parts: (form.parts ?? []).map((x, j) => (j === i ? v : x)) })} options={singleOpts} noMatchText={t('search.noMatch')} />
+                  <Combobox value={p} disabled={fixed} onChange={(v) => set({ parts: (form.parts ?? []).map((x, j) => (j === i ? v : x)) })} options={singleOpts} required ariaLabel={`${t('tax.part')} ${i + 1}`} />
                 </label>
               ))}
               {!fixed && <button className="ghost" onClick={() => set({ parts: [...(form.parts ?? []), ''] })}>+ {t('tax.part')}</button>}
@@ -468,16 +469,16 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
           ) : (
             <div className="form-row">
               <label className="grow">{t('tax.salesAccount')}
-                <Combobox value={form.sales_account ?? ''} onChange={(v) => set({ sales_account: v })} options={liabOpts} emptyLabel={t('tax.defaultAccount')} placeholder={t('tax.defaultAccount')} noMatchText={t('search.noMatch')} />
+                <Combobox value={form.sales_account ?? ''} onChange={(v) => set({ sales_account: v })} options={liabOpts} emptyLabel={t('tax.defaultAccount')} placeholder={t('tax.defaultAccount')} />
               </label>
               <label className="grow">{t('tax.purchaseAccount')}
-                <Combobox value={form.purchase_account ?? ''} onChange={(v) => set({ purchase_account: v })} options={assetOpts} emptyLabel={t('tax.defaultAccount')} placeholder={t('tax.defaultAccount')} noMatchText={t('search.noMatch')} />
+                <Combobox value={form.purchase_account ?? ''} onChange={(v) => set({ purchase_account: v })} options={assetOpts} emptyLabel={t('tax.defaultAccount')} placeholder={t('tax.defaultAccount')} />
               </label>
             </div>
           )}
           <div className="form-row">
-            <label>{t('tax.effectiveFrom')}<input type="date" value={form.effective_from} onChange={(e) => set({ effective_from: e.target.value })} /></label>
-            <label>{t('tax.effectiveTo')}<input type="date" value={form.effective_to} onChange={(e) => set({ effective_to: e.target.value })} /></label>
+            <label>{t('tax.effectiveFrom')}<DatePicker value={form.effective_from ?? ''} onChange={(v) => set({ effective_from: v })} ariaLabel={t('tax.effectiveFrom')} /></label>
+            <label>{t('tax.effectiveTo')}<DatePicker value={form.effective_to ?? ''} onChange={(v) => set({ effective_to: v })} ariaLabel={t('tax.effectiveTo')} /></label>
             <label className="check"><input type="checkbox" checked={form.is_active !== false} onChange={(e) => set({ is_active: e.target.checked })} /> {t('tax.active')}</label>
             <button className="primary" onClick={save} disabled={busy}>{t('tax.save')}</button>
             <button className="ghost" onClick={() => setForm(null)}>{t('tax.cancel')}</button>
@@ -505,7 +506,7 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
               <td>{c.purchase_account || ''}</td>
               <td className="small">{c.effective_from || c.effective_to ? `${c.effective_from || '…'} – ${c.effective_to || '…'}` : ''}</td>
               <td>
-                <span className={c.is_active === false ? 'badge-muted' : 'badge-ok'}>{t(c.is_active === false ? 'tax.inactive' : 'tax.active')}</span>
+                <Badge tone={c.is_active === false ? 'neutral' : 'success'}>{t(c.is_active === false ? 'tax.inactive' : 'tax.active')}</Badge>
                 {c.in_use && <span className="muted small"> · {t('tax.inUse')}</span>}
               </td>
               <td className="num"><button className="link" onClick={() => edit(c)}>{t('tax.edit')}</button></td>

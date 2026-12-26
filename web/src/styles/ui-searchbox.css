@@ -1,10 +1,24 @@
 /* C-SEARCHBOX · components/02. Same control shell as C-INPUT. */
 
+.ui-searchbox-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ui-searchbox-count {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .ui-searchbox {
   position: relative;
   display: inline-flex;
   align-items: center;
-  width: 240px;
+  width: 320px;
+  max-width: 100%;
   height: var(--control-h);
 }
 
