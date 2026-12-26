@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Check, Plus, Printer, X } from 'lucide-react';
 import {
   addPayRunEmployee, deletePayRun, getPayRun, listEmployees, payRunAction, removePayLine, setPayDays, setPayDeductions, setPayEarnings, setPayments,
+  RequestError,
 } from '../../lib/api';
 import { centsText, evalAmount, roundCents, toCents } from '../../lib/calc';
 import { useLang, type TKey } from '../../lib/i18n';
@@ -180,18 +181,33 @@ export default function RunWizard(p: Props) {
     }
   }
 
+  /** After a failed action: it may have been done all the same, so show the run as it is. */
+  async function look() {
+    try {
+      load(await getPayRun(companyID, runID));
+    } catch (e) {
+      if (!(e instanceof RequestError) || e.status !== 404) return;
+      release();
+      p.onClose();
+    }
+    p.onChanged();
+  }
+
   /** Save first, then run a server action that returns the run. */
   async function act(fn?: () => Promise<PayRun>): Promise<boolean> {
     p.clearMsgs();
     setBusy(true);
+    let saved = false;
     try {
-      if (!(await save())) return false;
+      saved = await save();
+      if (!saved) return false;
       if (fn) {
         load(await fn());
         p.onChanged();
       }
       return true;
     } catch (e) {
+      if (saved) await look();
       onError(e);
       return false;
     } finally {
@@ -222,6 +238,7 @@ export default function RunWizard(p: Props) {
       p.onChanged();
       p.onClose();
     } catch (e) {
+      await look();
       onError(e);
     }
   }

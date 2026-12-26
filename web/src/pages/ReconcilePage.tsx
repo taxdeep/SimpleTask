@@ -14,6 +14,7 @@ import {
 } from '../lib/api';
 import { postableAccounts } from '../lib/accounts';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { useLeaveGuard } from '../lib/leaveGuard';
 import { useLatest } from '../lib/latest';
 import { useLang } from '../lib/i18n';
 import { entryNo } from '../lib/journal';
@@ -109,6 +110,8 @@ export default function ReconcilePage() {
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [loading, setLoading] = useState(true);
+  /** Something was typed in the first step. */
+  const [begun, setBegun] = useState(false);
 
   // What is shown belongs to the report's own account.
   const account = accounts.find((a) => a.id === (report?.account_id ?? accountID));
@@ -129,11 +132,12 @@ export default function ReconcilePage() {
   const expenseAccounts = useMemo(() => toOptions('expense'), [chart]);
   const incomeAccounts = useMemo(() => toOptions('income'), [chart]);
 
-  async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  async function run<T>(fn: () => Promise<T>, act = false): Promise<T | undefined> {
     setBusy(true); setError(''); setOk('');
     try {
       return await fn();
     } catch (e) {
+      if (act) await look().catch(() => {});
       setError(e instanceof Error ? e.message : String(e));
       return undefined;
     } finally {
@@ -167,7 +171,7 @@ export default function ReconcilePage() {
 
   // Load the account's reconciliation history; open a draft if present.
   const latest = useLatest();
-  async function reload(openID?: string) {
+  async function reload(openID?: string, keepTyped = false) {
     // An answer that comes after another account was picked is dropped.
     const live = latest();
     const acc = accounts.find((a) => a.id === accountID);
@@ -180,6 +184,8 @@ export default function ReconcilePage() {
       const rep = await getReconciliation(companyID, id);
       if (!live()) return;
       setReport(rep);
+      setBegun(false);
+      if (keepTyped) return;
       setStmtDate(rep.statement_date);
       setStmtBal(plainUnits(sg(toUnits(rep.statement_balance))));
       setServiceCharge(rep.service_charge && toUnits(rep.service_charge) !== 0n ? plainUnits(toUnits(rep.service_charge)) : '');
@@ -188,12 +194,26 @@ export default function ReconcilePage() {
       setInterestAccount(rep.interest_account ?? '');
     } else {
       setReport(null);
+      setBegun(false);
       // A new reconciliation starts where the last one ended.
       setStmtDate(defaultStatementDate(list, acc));
     }
   }
 
+  /** After a failed action, which may have been done all the same: show what is there, and keep what was typed. */
+  async function look() {
+    if (report) {
+      await reload(report.id, true).catch(() => reload());
+      return;
+    }
+    const list = await listReconciliations(companyID, accountID);
+    const draft = list.find((r) => r.status === 'draft');
+    if (draft) await reload(draft.id);
+    else setHistory(list);
+  }
+
   useEffect(() => {
+    setBegun(false);
     setReport(null); setHistory([]); setError(''); setOk('');
     setStmtDate(lastMonthEnd(todayStr())); setStmtBal('');
     setServiceCharge(''); setServiceAccount('');
@@ -219,7 +239,7 @@ export default function ReconcilePage() {
     await run(async () => {
       const r = await startReconciliation(companyID, accountID, input());
       await reload(r.id);
-    });
+    }, true);
   }
 
   async function saveStatement() {
@@ -227,15 +247,15 @@ export default function ReconcilePage() {
     await run(async () => {
       await updateReconciliation(companyID, report.id, input());
       await reload(report.id);
-    });
+    }, true);
   }
 
   async function tick(ids: string[], cleared: boolean) {
     if (!report || ids.length === 0) return;
     await run(async () => {
       await setReconciliationCleared(companyID, report.id, ids, cleared);
-      await reload(report.id);
-    });
+      await reload(report.id, statementChanged);
+    }, true);
   }
 
   async function complete() {
@@ -244,7 +264,7 @@ export default function ReconcilePage() {
       await completeReconciliation(companyID, report.id);
       await reload(report.id);
       setOk(t('recon.completed'));
-    });
+    }, true);
   }
 
   async function discard() {
@@ -252,7 +272,7 @@ export default function ReconcilePage() {
     await run(async () => {
       await discardReconciliation(companyID, report.id);
       await reload();
-    });
+    }, true);
   }
 
   async function undoLast() {
@@ -260,7 +280,7 @@ export default function ReconcilePage() {
     await run(async () => {
       await reopenReconciliation(companyID, latestCompleted.id);
       await reload(latestCompleted.id);
-    });
+    }, true);
   }
 
   // Draft lines split into withdrawals (negative) and deposits (positive).
@@ -281,6 +301,8 @@ export default function ReconcilePage() {
       sg(toUnits(stmtBal)) !== toUnits(report.statement_balance) ||
       toUnits(serviceCharge || '0') !== toUnits(report.service_charge || '0') ||
       toUnits(interest || '0') !== toUnits(report.interest_earned || '0'));
+
+  useLeaveGuard(statementChanged || (!report && begun));
 
   if (loading) {
     return <div className="page"><main className="content"><p className="muted">{t('common.loading')}</p></main></div>;
@@ -322,7 +344,7 @@ export default function ReconcilePage() {
               )}
             </div>
 
-            <div className="recon-begin-grid">
+            <div className="recon-begin-grid" onChange={() => setBegun(true)}>
               <div className="card recon-begin-fields">
                 <label>
                   {t('recon.statementDate')}

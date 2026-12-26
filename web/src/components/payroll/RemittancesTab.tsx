@@ -6,6 +6,7 @@ import { todayStr } from '../../lib/fiscalYear';
 import { useLang, type TKey } from '../../lib/i18n';
 import { fmtUnits, toUnits } from '../../lib/money';
 import type { Remittances, RemittancePeriod } from '../../lib/types';
+import { confirm } from '../../ui';
 import type { Say } from './EmployeesTab';
 import { fmt, YearNav } from './filing';
 
@@ -100,7 +101,9 @@ export default function RemittancesTab({ companyID, say, onSettings }: { company
                       <tr key={x.id} className="pr-sub">
                         <td colSpan={8}>{t('remit.paidOn')} {x.paid_on}{x.reference && ` · ${x.reference}`}</td>
                         <td className="num">{fmt(x.amount)}</td><td />
-                        <td><button className="ghost" type="button" disabled={busy} title={t('remit.remove')} aria-label={t('remit.remove')} onClick={() => act(() => deleteRemittance(companyID, x.id))}><X size={14} /></button></td>
+                        <td><button className="ghost" type="button" disabled={busy} title={t('remit.remove')} aria-label={t('remit.remove')} onClick={async () => {
+                          if (await confirm({ title: t('remit.removeAsk').replace('{amt}', fmt(x.amount)).replace('{d}', x.paid_on), confirmLabel: t('remit.remove'), danger: true })) act(() => deleteRemittance(companyID, x.id));
+                        }}><X size={14} /></button></td>
                       </tr>
                     ))}
                     {open === p.end && (

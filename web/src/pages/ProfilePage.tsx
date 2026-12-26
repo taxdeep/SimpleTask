@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { myCompanies, updateCompanyProfile, type CompanyProfileInput } from '../lib/api';
 import { currencyOptions, normCurrency } from '../lib/currencies';
+import { differs, useLeaveGuard } from '../lib/leaveGuard';
 import { useLang } from '../lib/i18n';
 import { todayStr } from '../lib/fiscalYear';
 import type { Company } from '../lib/types';
@@ -88,6 +89,12 @@ export default function ProfilePage() {
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
+
+  useLeaveGuard(!!company && canEdit && differs(
+    [name, address, taxID, incorporated, fiscalStartValue(fiscalMonth, fiscalDay), baseCurrency, allowed],
+    [company.Name ?? '', company.Address ?? '', company.TaxID ?? '', company.IncorporationDate ?? '',
+      fiscalStartValue(...splitFiscalStart(company.FiscalYearStart)), company.BaseCurrency ?? 'CAD', company.AllowedCurrencies ?? []],
+  ));
 
   // Currencies that can still be added: not the base, not already selected,
   // not the one currently typed.

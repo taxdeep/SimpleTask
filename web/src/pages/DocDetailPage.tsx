@@ -40,7 +40,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
   const [voidError, setVoidError] = useState('');
 
   const latest = useLatest();
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<Doc | undefined> => {
     const live = latest();
     try {
       const [doc, gl] = await Promise.all([getDoc(companyID, mod, kind, docID), getDocEntries(companyID, mod, kind, docID)]);
@@ -51,6 +51,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
       setEntries(gl);
       setOpen(list);
       setError('');
+      return doc;
     } catch (e) {
       if (live()) setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
@@ -84,7 +85,12 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
       toast.success(m('voided').replace('{no}', no));
       await load();
     } catch (e) {
-      setVoidError(e instanceof Error ? e.message : String(e));
+      // It may be void all the same, when only the answer was lost.
+      const message = e instanceof Error ? e.message : String(e);
+      if ((await load())?.status === 'void') {
+        setVoiding(false);
+        setError(message);
+      } else setVoidError(message);
     } finally {
       setBusy(false);
     }
@@ -97,6 +103,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
       await unallocate(companyID, mod, id);
       await load();
     } catch (e) {
+      await load();
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);

@@ -12,8 +12,10 @@ import {
 import { fmtUnits, toUnits } from '../lib/money';
 import { useLatest } from '../lib/latest';
 import { useLang, type TKey } from '../lib/i18n';
+import { differs, useLeaveGuard } from '../lib/leaveGuard';
 import { rank } from '../lib/search';
 import { useCompanyCurrencies } from '../lib/currencies';
+import LoadProblem from '../components/LoadProblem';
 import ListFilter, { useListFilter } from '../components/ListFilter';
 import { REPORT_GROUPS, type AccountRole, type ChartAccount, type ChartInput } from '../lib/types';
 import { confirm } from '../ui';
@@ -64,6 +66,9 @@ export default function ChartAccountPage() {
   const [roles, setRoles] = useState<AccountRole[]>([]);
   const roleLabel = (r: string) => (ROLE_KEYS.has(r) ? t(`role.${r}` as TKey) : r);
   const [form, setForm] = useState<ChartInput>(emptyForm);
+  /** The form as it was opened. */
+  const [clean, setClean] = useState<ChartInput>(emptyForm);
+  useLeaveGuard(differs(form, clean));
   const [editingCode, setEditingCode] = useState('');
   const [q, setQ, listRef] = useListFilter<HTMLElement>();
   const shownAccounts = useMemo(
@@ -92,10 +97,12 @@ export default function ChartAccountPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
 
-  function resetForm() {
-    setForm({ ...emptyForm, currency: cur.base });
-    setEditingCode('');
+  function start(code: string, f: ChartInput) {
+    setEditingCode(code);
+    setForm(f);
+    setClean(f);
   }
+  const resetForm = () => start('', { ...emptyForm, currency: cur.base });
 
   // "＋ New › Add account": a blank form.
   useCreateIntent(['account'], () => resetForm());
@@ -116,6 +123,7 @@ export default function ChartAccountPage() {
       resetForm();
       await refresh();
     } catch (err) {
+      await refresh(); // it may have been saved
       setError(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
@@ -124,8 +132,7 @@ export default function ChartAccountPage() {
 
   function handleEdit(a: ChartAccount) {
     setError('');
-    setEditingCode(a.code);
-    setForm({
+    start(a.code, {
       code: a.code, name: a.name, type: a.type,
       currency: a.currency, is_postable: a.is_postable,
       report_group: a.report_group, parent_code: a.parent_code,
@@ -175,9 +182,11 @@ export default function ChartAccountPage() {
 
   // A new account defaults to the base currency once the company is known.
   useEffect(() => {
-    if (cur.loaded && !editingCode) setForm((f) => ({ ...f, currency: cur.base }));
+    if (!cur.ready || editingCode) return;
+    setForm((f) => ({ ...f, currency: cur.base }));
+    setClean((f) => ({ ...f, currency: cur.base }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur.loaded, cur.base]);
+  }, [cur.ready, cur.base]);
 
   // Only asset and liability accounts may be kept in a foreign currency (the
   // server enforces the same rule); income, expense and equity use the base.
@@ -321,7 +330,7 @@ export default function ChartAccountPage() {
               <div className="grow" />
             </div>
             <div className="form-row">
-              <button className="primary" type="submit" disabled={busy}>
+              <button className="primary" type="submit" disabled={busy || !cur.ready}>
                 {editingCode ? t('common.save') : t('chart.add')}
               </button>
               {editingCode && (
@@ -419,6 +428,7 @@ export default function ChartAccountPage() {
         </section>
 
         <div className="admin-msgs">
+          <LoadProblem of={[cur]} />
           {error && <div className="error">{error}</div>}
           {ok && <div className="ok">{ok}</div>}
         </div>

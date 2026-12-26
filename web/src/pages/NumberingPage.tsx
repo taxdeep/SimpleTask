@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { nextEntryNo } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { entryNo } from '../lib/journal';
+import { useLeaveGuard } from '../lib/leaveGuard';
 import { useLang, type TKey } from '../lib/i18n';
 import { formatNumber, getNumbering, putNumbering, type Numbering, type NumberingRow } from '../lib/numbering';
 import { useCompany } from '../lib/useCompany';
@@ -28,6 +29,7 @@ export default function NumberingPage() {
     let live = true;
     getNumbering(companyID).then((n) => live && setData(n))
       .catch((e) => live && setError(e instanceof Error ? e.message : t('common.loadFailed')));
+    // An example only; without it there is a dash.
     nextEntryNo(companyID, todayStr()).then((n) => live && setJournal(n.entry_no ? entryNo(n) : '')).catch(() => {});
     return () => {
       live = false;
@@ -55,6 +57,7 @@ export default function NumberingPage() {
     };
   });
   const changed = rows.filter((r) => r.changed);
+  useLeaveGuard(changed.length > 0);
   const label = (r: { module: string; type: string }) => t(`numbering.${r.module}.${r.type}` as TKey);
   const twins = rows.filter((r) => rows.some((x) => x.key !== r.key && x.lead === r.lead));
 

@@ -8,12 +8,12 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"net"
 	"net/http"
 	"os"
-	"path"
-	"path/filepath"
+	"os/signal"
 	"strconv"
-	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -103,6 +103,7 @@ func main() {
 		log.Printf("ensure account roles: %v", err)
 	}
 	go provision.KeepPeriodsAhead(context.Background(), pool, 6*time.Hour)
+	go identity_store.KeepSessionsTidy(context.Background(), db)
 
 	// ── Platform services ─────────────────────────────────────────────────────
 	platStore := platform_store.New()
@@ -171,14 +172,12 @@ func main() {
 	r := chi.NewRouter()
 	// Authenticate + authorize every /api/c/{companyID}/... request (session,
 	// company membership, role per route). Must be installed before any route.
-	r.Use(httpSrv.CompanyGuard)
+	r.Use(compress, limitBodies, httpSrv.CompanyGuard)
 	r.Get("/api/version", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"name":"Citus","version":"` + Version + `"}`))
 	})
-	r.Get("/healthz", func(w http.ResponseWriter, req *http.Request) {
-		_, _ = w.Write([]byte("ok"))
-	})
+	r.Get("/healthz", healthz(pool))
 	httpSrv.Register(r)
 	opsSvc := ops.NewService(pool, Version, ops.BackupConfig{
 		Dir: os.Getenv("BACKUP_DIR"), DSN: os.Getenv("BACKUP_DATABASE_URL"), PgDump: os.Getenv("PG_DUMP"),
@@ -233,8 +232,14 @@ func main() {
 		// Default web/API port is 8081; override with LISTEN_ADDR=:PORT.
 		addr = ":8081"
 	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("listen: %v", err)
+	}
+	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(stopping, stop) // a second signal ends the process at once
 	log.Printf("Citus %s listening on %s", Version, addr)
-	if err := http.ListenAndServe(addr, r); err != nil {
+	if err := serve(stopping, ln, r); err != nil {
 		log.Fatalf("serve: %v", err)
 	}
 
@@ -272,37 +277,4 @@ func fieldCipher() *fieldcrypt.Cipher {
 		return nil
 	}
 	return c
-}
-
-// spaFallback serves the built SPA, letting the client router handle deep
-// links and refreshes.
-//
-// The rule is "anything that is not a file and not an API call is a route":
-// a hardcoded whitelist of route prefixes silently 404s every route added
-// later (it broke /admin and /c/:id/members as soon as they existed), so it is
-// deliberately not used here.
-func spaFallback(dir string) http.HandlerFunc {
-	fs := http.FileServer(http.Dir(dir))
-	index := filepath.Join(dir, "index.html")
-	return func(w http.ResponseWriter, req *http.Request) {
-		clean := path.Clean(req.URL.Path)
-
-		// API and health endpoints must 404 loudly instead of returning HTML.
-		if strings.HasPrefix(clean, "/api/") || clean == "/healthz" {
-			http.NotFound(w, req)
-			return
-		}
-
-		// A real asset (JS, CSS, image) is served as-is.
-		if clean != "/" {
-			candidate := filepath.Join(dir, filepath.FromSlash(clean))
-			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-				fs.ServeHTTP(w, req)
-				return
-			}
-		}
-
-		// Everything else is a client-side route.
-		http.ServeFile(w, req, index)
-	}
 }

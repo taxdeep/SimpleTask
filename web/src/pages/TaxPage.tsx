@@ -1,18 +1,20 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
-  createTaxCode, fileTaxReturn, listChartAccounts, listTaxCodes, listTaxReturns, payTaxReturn,
+  createTaxCode, fileTaxReturn, listTaxCodes, listTaxReturns, payTaxReturn,
   previewTaxReturn, unfileTaxReturn, updateTaxCode,
 } from '../lib/api';
 import type { TaxCode, TaxCodeInput, TaxReturn, TaxReturnSpec } from '../lib/api';
 import type { ChartAccount } from '../lib/types';
 import { useCompanyCurrencies } from '../lib/currencies';
-import { postableOptions } from '../lib/accounts';
+import { postableOptions, useChartAccounts } from '../lib/accounts';
+import { differs, newTab, useLeaveGuard } from '../lib/leaveGuard';
 import { useLang } from '../lib/i18n';
 import { entryNo } from '../lib/journal';
 import { todayStr } from '../lib/fiscalYear';
 import { fmtUnits, toUnits } from '../lib/money';
 import Combobox, { type ComboOption } from '../components/Combobox';
+import LoadProblem from '../components/LoadProblem';
 import { confirm } from '../ui';
 import { useUrlTab } from '../lib/urlTab';
 
@@ -60,14 +62,8 @@ export default function TaxPage() {
   const { companyID = '' } = useParams();
   const { t } = useLang();
   const [tab, setTab] = useUrlTab<'returns' | 'codes'>(['returns', 'codes'], 'returns');
-  const [accounts, setAccounts] = useState<ChartAccount[]>([]);
-  const [loadError, setLoadError] = useState('');
-
-  useEffect(() => {
-    listChartAccounts(companyID).then((x) => setAccounts(x ?? []))
-      .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : t('common.loadFailed')));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyID]);
+  const chart = useChartAccounts(companyID);
+  const { accounts } = chart;
 
   return (
     <div className="page">
@@ -76,7 +72,7 @@ export default function TaxPage() {
           <div className="list-head">
             <h2>{t('tax.title')}</h2>
           </div>
-          {loadError && <div className="error">{loadError}</div>}
+          <LoadProblem of={[chart]} />
           <div className="report-tabs">
             {(['returns', 'codes'] as const).map((id) => (
               <button key={id} className={`pill ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>
@@ -152,6 +148,7 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
     try {
       await fn();
     } catch (e) {
+      await reload(); // it may have been done all the same
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -323,15 +320,18 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
   const { t } = useLang();
   const [codes, setCodes] = useState<TaxCode[]>([]);
   const [form, setForm] = useState<CodeForm | null>(null);
+  /** The form as it was opened. */
+  const [clean, setClean] = useState<CodeForm | null>(null);
+  useLeaveGuard(!!form && differs(form, clean), newTab);
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
   const opts = (type: string) => accounts
-    .filter((a) => a.type === type && a.is_postable && a.is_active && !a.control_module && (!cur.loaded || a.currency === cur.base))
+    .filter((a) => a.type === type && a.is_postable && a.is_active && !a.control_module && (!cur.ready || a.currency === cur.base))
     .map<ComboOption>((a) => ({ value: a.code, label: `${a.code} · ${a.name}` }));
-  const liabOpts = useMemo(() => opts('liability'), [accounts, cur.base, cur.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
-  const assetOpts = useMemo(() => opts('asset'), [accounts, cur.base, cur.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const liabOpts = useMemo(() => opts('liability'), [accounts, cur.base, cur.ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  const assetOpts = useMemo(() => opts('asset'), [accounts, cur.base, cur.ready]); // eslint-disable-line react-hooks/exhaustive-deps
   const singleOpts = useMemo<ComboOption[]>(() => codes.filter((c) => !c.is_group && c.is_active)
     .map((c) => ({ value: c.code, label: `${c.code} · ${c.name}`, hint: pct(c.rate) })), [codes]);
 
@@ -344,9 +344,13 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
   }
   useEffect(() => { reload(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyID]);
 
-  function edit(c: TaxCode) {
+  function open(f: CodeForm) {
     setError(''); setOk('');
-    setForm({
+    setForm(f);
+    setClean(f);
+  }
+  function edit(c: TaxCode) {
+    open({
       editing: c.code, group: !!c.is_group, in_use: !!c.in_use, code: c.code, name: c.name,
       tax_type: c.tax_type, jurisdiction: c.jurisdiction, rate: c.rate, recoverable_pct: c.recoverable_pct,
       sales_account: c.sales_account ?? '', purchase_account: c.purchase_account ?? '',
@@ -373,6 +377,7 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
       setForm(null);
       await reload();
     } catch (e) {
+      await reload();
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -386,8 +391,8 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
   return (
     <>
       <div className="form-row">
-        <button onClick={() => { setForm(blankForm(false)); setError(''); setOk(''); }}>+ {t('tax.newCode')}</button>
-        <button onClick={() => { setForm(blankForm(true)); setError(''); setOk(''); }}>+ {t('tax.newGroup')}</button>
+        <button onClick={() => open(blankForm(false))}>+ {t('tax.newCode')}</button>
+        <button onClick={() => open(blankForm(true))}>+ {t('tax.newGroup')}</button>
         <span className="muted small">{t('tax.codesHint')}</span>
       </div>
       {error && <div className="error">{error}</div>}

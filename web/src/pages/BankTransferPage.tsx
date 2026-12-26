@@ -5,6 +5,7 @@ import { parseMoney } from '../lib/calc';
 import { todayStr } from '../lib/fiscalYear';
 import { useIdemKey } from '../lib/idempotency';
 import { useLang } from '../lib/i18n';
+import { useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import type { BankAccount, BankTransaction } from '../lib/types';
 import { confirm } from '../ui';
@@ -35,6 +36,8 @@ export default function BankTransferPage() {
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState(false);
+  useLeaveGuard(touched);
   const idemKey = useIdemKey('bank-transfer');
 
   async function load() {
@@ -105,7 +108,7 @@ export default function BankTransferPage() {
       idemKey.renew();
       const fx = toUnits(res.fx_amount);
       setOk(`${t('transfer.done')} ${res.doc_no}` + (res.replayed ? ` · ${t('bank.replayed').replace('{n}', '1')}` : '') + (fx !== 0n ? ` · ${fx > 0n ? t('transfer.fxGain') : t('transfer.fxLoss')} ${fmtUnits(fx < 0n ? -fx : fx)}` : ''));
-      setAmount(''); setToAmount(''); setDesc(''); setRef('');
+      setAmount(''); setToAmount(''); setDesc(''); setRef(''); setTouched(false);
       await load();
     } catch (err) {
       await load(); // it may be in the list
@@ -124,6 +127,7 @@ export default function BankTransferPage() {
       setOk(t('bank.voided'));
       await load();
     } catch (err) {
+      await load(); // it may be void by now
       setError(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
@@ -157,7 +161,7 @@ export default function BankTransferPage() {
             <Link to={`/c/${companyID}/bank`} className="pill">« {t('nav.bank')}</Link>
           </div>
           {active.length < 2 && <p className="muted">{t('transfer.needTwo')}</p>}
-          <form onSubmit={submit} className="transfer-form">
+          <form onSubmit={submit} onChange={() => setTouched(true)} className="transfer-form">
             <div className="form-row">
               <label className="grow">
                 {t('transfer.from')}

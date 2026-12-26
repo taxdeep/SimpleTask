@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, BookOpen, Merge, Trash2, X } from 'lucide-react';
+import LoadProblem from '../components/LoadProblem';
 import Combobox from '../components/Combobox';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { listTaxCodes } from '../lib/api';
+import { useNeeded } from '../lib/needed';
 import { useLang } from '../lib/i18n';
 import {
   adoptMerchants, deleteMerchantRule, mergeMerchants, merchantCandidates, merchantMemory, saveMerchantRule, splitMerchantName,
@@ -36,9 +38,11 @@ export default function MerchantsPage() {
   const [merging, setMerging] = useState('');
   const [into, setInto] = useState('');
 
-  const { accounts } = useChartAccounts(companyID);
+  const chart = useChartAccounts(companyID);
+  const { accounts } = chart;
   const options = useMemo(() => postableOptions(accounts, { bank: false }), [accounts]);
-  const [taxes, setTaxes] = useState<ReturnType<typeof taxOptions>>([]);
+  const codes = useNeeded(async () => taxOptions((await listTaxCodes(companyID)) ?? []), [] as ReturnType<typeof taxOptions>, [companyID]);
+  const { data: taxes } = codes;
   useEffect(() => {
     let live = true;
     setM(null);
@@ -46,7 +50,6 @@ export default function MerchantsPage() {
     setError('');
     setFind('');
     merchantMemory(companyID).then((x) => live && setM(x)).catch((e) => live && setError(message(e)));
-    listTaxCodes(companyID).then((l) => live && setTaxes(taxOptions(l ?? []))).catch(() => {});
     return () => { live = false; };
   }, [companyID]);
 
@@ -121,6 +124,7 @@ export default function MerchantsPage() {
           {canEdit && !rows && <button type="button" className="act" disabled={busy || !m} onClick={learn}><BookOpen size={14} /> {t('merchant.learn')}</button>}
         </header>
         <p className="muted ik-intro">{t('merchant.intro')}</p>
+        <LoadProblem of={[chart, codes]} optional />
         {error && <MessageBar key={error} tone="error" onDismiss={() => setError('')}>{error}</MessageBar>}
 
         {rows && (

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
 import { listChartAccounts } from './api';
+import { useNeeded, type Needed } from './needed';
 import type { ChartAccount } from './types';
 import type { ComboOption } from '../components/Combobox';
 
@@ -7,14 +7,9 @@ import type { ComboOption } from '../components/Combobox';
  * The company's chart of accounts, for account pickers. `reload` reads it
  * again (after an account was added elsewhere).
  */
-export function useChartAccounts(companyID: string): { accounts: ChartAccount[]; reload: () => void } {
-  const [accounts, setAccounts] = useState<ChartAccount[]>([]);
-  const reload = useCallback(() => {
-    if (!companyID) return;
-    listChartAccounts(companyID).then((x) => setAccounts(x ?? [])).catch(() => {});
-  }, [companyID]);
-  useEffect(() => { reload(); }, [reload]);
-  return { accounts, reload };
+export function useChartAccounts(companyID: string): Needed & { accounts: ChartAccount[] } {
+  const { data: accounts, ready, error, reload } = useNeeded(async () => (await listChartAccounts(companyID)) ?? [], [] as ChartAccount[], [companyID]);
+  return { accounts, ready, error, reload };
 }
 
 /** What a picker offers; every field is optional. */

@@ -34,6 +34,7 @@ export default function JournalDetailPage() {
     let live = true;
     setD(null);
     setSources([]);
+    // Links to other pages; the entry can be read without them.
     entrySources(companyID, entryID).then((x) => live && setSources(x ?? [])).catch(() => {});
     setError('');
     setReversing(false);
@@ -43,6 +44,7 @@ export default function JournalDetailPage() {
         if (!live) return;
         setD(x);
         if (x.lines.some((l) => l.contact_id)) {
+          // Without the names the contacts are left out.
           listParties(companyID, 'all')
             .then((ps) => live && setNames(Object.fromEntries((ps ?? []).map((p) => [p.id, p.name]))))
             .catch(() => {});

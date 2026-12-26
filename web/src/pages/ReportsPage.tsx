@@ -320,7 +320,7 @@ function ReportView({ companyID, company, loaded }: { companyID: string; company
     if (tab !== 'detail' || accounts.length) return;
     listChartAccounts(companyID)
       .then((a) => setAccounts(a ?? []))
-      .catch(() => {});
+      .catch((e) => setError(e instanceof Error ? e.message : t('common.loadFailed')));
   }, [companyID, tab, accounts.length]);
 
   /** Open an account's transactions for a column (browser Back returns). */

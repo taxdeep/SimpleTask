@@ -1,12 +1,14 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronDown, ChevronRight, Columns3, Download, PanelLeft, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react';
+import LoadProblem from '../components/LoadProblem';
 import Combobox from '../components/Combobox';
 import IntakeColumns from '../components/IntakeColumns';
 import IntakeOriginal, { useHideOriginal } from '../components/IntakeOriginal';
 import IntakeLineEditor from '../components/IntakeLineEditor';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { friendlyError, listBankAccounts, listParties, listTaxCodes } from '../lib/api';
+import { allReady, useNeeded } from '../lib/needed';
 import { useLang, type TKey } from '../lib/i18n';
 import {
   addIntakeLine, deleteIntakeLine, discardIntake, editIntakeLine, getIntake, intakeFileURL, isBlocked, isReading, isVisual, postIntake,
@@ -106,15 +108,15 @@ export default function IntakeReviewPage({ onBill }: {
   const [adding, setAdding] = useState(false);
   usePageTitle(r?.file_name, t('intake.title'));
 
-  const { accounts } = useChartAccounts(companyID);
-  const [banks, setBanks] = useState<BankAccount[]>([]);
-  const [parties, setParties] = useState<Party[]>([]);
-  const [taxes, setTaxes] = useState<ReturnType<typeof taxOptions>>([]);
-  useEffect(() => {
-    listBankAccounts(companyID).then((l) => setBanks(l ?? [])).catch(() => {});
-    listParties(companyID, 'all').then((l) => setParties(l ?? [])).catch(() => {});
-    listTaxCodes(companyID).then((l) => setTaxes(taxOptions(l ?? []))).catch(() => {});
-  }, [companyID]);
+  const chart = useChartAccounts(companyID);
+  const bankList = useNeeded(async () => (await listBankAccounts(companyID)) ?? [], [] as BankAccount[], [companyID]);
+  const people = useNeeded(async () => (await listParties(companyID, 'all')) ?? [], [] as Party[], [companyID]);
+  const codes = useNeeded(async () => taxOptions((await listTaxCodes(companyID)) ?? []), [] as ReturnType<typeof taxOptions>, [companyID]);
+  const needs = [chart, bankList, people, codes];
+  const { accounts } = chart;
+  const { data: banks } = bankList;
+  const { data: parties } = people;
+  const { data: taxes } = codes;
 
   // Changes go to the server one after another; each answer is the whole
   // document, so the last one is what counts.
@@ -215,14 +217,15 @@ export default function IntakeReviewPage({ onBill }: {
     setError('');
     setPosting(true);
     // Wait for ticks and changes still on their way.
-    await run(() => finish(postIntake(companyID, docID, ticked.map((l) => l.id)), 'intake.postedN'));
+    const ok = await run(() => finish(postIntake(companyID, docID, ticked.map((l) => l.id)), 'intake.postedN'));
+    if (!ok) await run(() => getIntake(companyID, docID)); // some may have been posted
     setPosting(false);
   }
   async function undo(l?: IntakeLine) {
     const title = l ? t('intake.undoOneAsk') : t('intake.undoAllAsk').replace('{n}', String(posted));
     if (!(await confirm({ title, body: t('intake.undoBody'), confirmLabel: t('intake.undoOne'), danger: true }))) return;
     setError('');
-    run(() => finish(undoIntake(companyID, docID, l ? [l.id] : []), 'intake.undoneN'));
+    if (!(await run(() => finish(undoIntake(companyID, docID, l ? [l.id] : []), 'intake.undoneN')))) run(() => getIntake(companyID, docID));
   }
   /** Reads the file again, after a change of its columns or from the start. */
   const again = (fn: () => Promise<unknown>) => {
@@ -367,6 +370,7 @@ export default function IntakeReviewPage({ onBill }: {
           )}
           {editable && posted > 0 && <button type="button" className="act" onClick={() => undo()}><Undo2 size={14} /> {t('intake.undoAll')}</button>}
         </header>
+        <LoadProblem of={needs} />
         {error && <MessageBar key={error} tone="error" onDismiss={() => setError('')}>{error}</MessageBar>}
         {status && isReading(status) && <MessageBar tone="info"><span className="ik-reading">{t('intake.readingNow')}</span></MessageBar>}
         {r && r.error_code && !isReading(r.status) && (
@@ -474,7 +478,7 @@ export default function IntakeReviewPage({ onBill }: {
                 {editable && (
                   <div className="ik-post">
                     <span>{t('intake.sum').replace('{n}', String(ticked.length)).replace('{i}', fmtUnits(total(1))).replace('{o}', fmtUnits(-total(-1)))}</span>
-                    <button type="button" className="primary" disabled={ticked.length === 0 || posting} onClick={post}>
+                    <button type="button" className="primary" disabled={ticked.length === 0 || posting || !allReady(needs)} onClick={post}>
                       {t(posting ? 'intake.posting' : 'intake.post')}{ticked.length > 0 && !posting && ` (${ticked.length})`}
                     </button>
                   </div>

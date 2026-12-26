@@ -448,6 +448,20 @@ func TestRemittances(t *testing.T) {
 	f.must(err)
 	eqd(t, "January paid", r.Periods[0].Paid, jan.Total.String())
 	eqd(t, "T4 line 82", f.t4().Totals.Remitted, jan.Total.String())
+	// The same form sent again is the same payment; another reference is another.
+	_, err = add(payroll.Remittance{PeriodEnd: "2026-01-31", PaidOn: "2026-02-10", Amount: jan.Total, Reference: " web "})
+	f.wantCode(err, "payroll.remittance.duplicate")
+	r, err = add(payroll.Remittance{PeriodEnd: "2026-01-31", PaidOn: "2026-02-10", Amount: jan.Total, Reference: "second"})
+	f.must(err)
+	for _, p := range r.Periods[0].Payments {
+		if p.Reference == "second" {
+			r, err = call(f, func(ctx context.Context, tx platform.Tx) (payroll.Remittances, error) {
+				return f.svc.DeleteRemittance(ctx, tx, p.ID)
+			})
+			f.must(err)
+		}
+	}
+	eqd(t, "January paid once", r.Periods[0].Paid, jan.Total.String())
 	_, err = add(payroll.Remittance{PeriodEnd: "2026-01-31", PaidOn: "2026-02-10", Amount: decimal.Zero})
 	f.wantCode(err, "payroll.remittance.bad_amount")
 

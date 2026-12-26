@@ -1,10 +1,12 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useParams } from 'react-router-dom';
-import { me, myCompanies, needsSetup, setCompanyLanguage } from './lib/api';
+import { me, myCompanies, needsSetup, RequestError, setCompanyLanguage } from './lib/api';
 import { LanguageProvider, useLang } from './lib/i18n';
-import { Loading, ToastHost, ConfirmHost } from './ui';
+import { LeaveGuardHost } from './lib/leaveGuard';
+import { ErrorState, Loading, ToastHost, ConfirmHost } from './ui';
 import type { Company } from './lib/types';
 import AppShell from './components/AppShell';
+import ReloginHost from './components/ReloginHost';
 import LoginPage from './pages/LoginPage';
 import SetupPage from './pages/SetupPage';
 import CompanyPage from './pages/CompanyPage';
@@ -66,9 +68,11 @@ function CompanyShell({
   children: React.ReactNode;
 }) {
   const [company, setCompany] = useState<Company | null>(null);
-  const { setLang } = useLang();
+  const [failed, setFailed] = useState('');
+  const { t, setLang } = useLang();
 
-  useEffect(() => {
+  function load() {
+    setFailed('');
     myCompanies()
       .then((r) => {
         // companyID is in the URL; find the matching company.
@@ -79,9 +83,10 @@ function CompanyShell({
           if (c.Language) setLang(c.Language);
         }
       })
-      .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+      .catch((e) => setFailed(e instanceof Error ? e.message : String(e)));
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(load, []);
 
   async function handleLanguageChange(l: 'zh' | 'en') {
     if (!company) return;
@@ -101,6 +106,11 @@ function CompanyShell({
       isSysadmin={isSysadmin}
       onLanguageChange={handleLanguageChange}
     >
+      {failed && (
+        <div className="error load-problem" role="alert">
+          {t('app.companyDown')} {failed} <button type="button" className="ghost" onClick={load}>{t('ui.action.retry')}</button>
+        </div>
+      )}
       {children}
     </AppShell>
   );
@@ -483,26 +493,30 @@ export default function App() {
   const [isSysadmin, setIsSysadmin] = useState(false);
   const [needsFirstRun, setNeedsFirstRun] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [down, setDown] = useState('');
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const u = await me();
+  // Only "no session" leads to the login page. A server that does not answer
+  // is not a reason to log in again.
+  async function start() {
+    try {
+      const u = await me().catch((e) => {
+        if (e instanceof RequestError && e.status === 401) return null;
+        throw e;
+      });
+      if (u) {
         setUserId(u.user_id);
         setIsSysadmin(!!u.is_sysadmin);
-      } catch {
-        setUserId(null);
-        try {
-          const s = await needsSetup();
-          setNeedsFirstRun(s.needs_setup);
-        } catch {
-          setNeedsFirstRun(false);
-        }
-      } finally {
-        setLoading(false);
+      } else {
+        setNeedsFirstRun((await needsSetup()).needs_setup);
       }
-    })();
-  }, []);
+      setDown('');
+    } catch (e) {
+      setDown(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => { start(); }, []);
 
   async function handleLogin() {
     const u = await me();
@@ -536,6 +550,10 @@ export default function App() {
     return <LanguageProvider><LoadingScreen /></LanguageProvider>;
   }
 
+  if (down) {
+    return <LanguageProvider><DownScreen message={down} onRetry={start} /></LanguageProvider>;
+  }
+
   if (!userId && needsFirstRun) {
     return (
       <LanguageProvider>
@@ -559,9 +577,25 @@ export default function App() {
   return (
     <LanguageProvider>
       <AppRoutes userId={userId} isSysadmin={isSysadmin} />
+      <LeaveGuardHost />
+      <ReloginHost userId={userId} />
       <ToastHost />
       <ConfirmHost />
     </LanguageProvider>
+  );
+}
+
+/** The server did not say who is logged in. */
+function DownScreen({ message, onRetry }: { message: string; onRetry: () => Promise<void> }) {
+  const { t } = useLang();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="login-wrap">
+      <div className="card login-card">
+        <h1>{t('app.down')}</h1>
+        <ErrorState message={message} retrying={busy} onRetry={async () => { setBusy(true); await onRetry(); setBusy(false); }} />
+      </div>
+    </div>
   );
 }
 

@@ -2,9 +2,11 @@ package http
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
+	"citus/core/identity"
 	"citus/core/platform"
 	"citus/core/tenancy"
 )
@@ -98,7 +100,8 @@ func hasSegPrefix(path, prefix string) bool {
 // root router (r.Use) BEFORE any route is registered, so every current and
 // future company route is covered without each module having to remember:
 //
-//  1. a valid session (401 auth.required otherwise);
+//  1. a valid session (401 auth.required otherwise; 503 server.unavailable
+//     when that cannot be told);
 //  2. membership of that company, or sysadmin (403 company.forbidden);
 //  3. the role the route needs (403 auth.insufficient_role).
 //
@@ -125,7 +128,7 @@ func (s *Server) CompanyGuard(next http.Handler) http.Handler {
 
 		uid, err := s.currentUser(req)
 		if err != nil {
-			writeErr(w, http.StatusUnauthorized, "auth.required", "login required")
+			writeAuthErr(w, err)
 			return
 		}
 
@@ -153,7 +156,7 @@ func (s *Server) CompanyGuard(next http.Handler) http.Handler {
 			writeErr(w, http.StatusForbidden, "company.forbidden", "not a member of this company")
 			return
 		case err != nil:
-			writeErr(w, http.StatusInternalServerError, "internal", "authorization check failed")
+			writeAuthErr(w, err)
 			return
 		}
 
@@ -168,6 +171,18 @@ func (s *Server) CompanyGuard(next http.Handler) http.Handler {
 		ctx = platform.ContextAsPerson(ctx, rolesUpTo(rank)...)
 		next.ServeHTTP(w, req.WithContext(ctx))
 	})
+}
+
+// writeAuthErr answers a request whose session could not be confirmed. Only a
+// session that does not exist (any more) is 401, which makes the browser ask
+// for a login: a database that does not answer is no reason to throw people out.
+func writeAuthErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, identity.ErrNotFound) {
+		writeErr(w, http.StatusUnauthorized, "auth.required", "login required")
+		return
+	}
+	log.Printf("check session: %v", err)
+	writeErr(w, http.StatusServiceUnavailable, "server.unavailable", "the server cannot answer right now")
 }
 
 // rolesUpTo lists the company roles a rank includes.

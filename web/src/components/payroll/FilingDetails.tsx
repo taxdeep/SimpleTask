@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { getFilingDetails, saveFilingDetails } from '../../lib/api';
 import { useLang, type TKey } from '../../lib/i18n';
+import { differs, newTab, useLeaveGuard } from '../../lib/leaveGuard';
 import type { FilingDetails as Details } from '../../lib/types';
 import type { Say } from './EmployeesTab';
 
@@ -10,9 +11,12 @@ const REMITTERS: Details['remitter_type'][] = ['quarterly', 'regular', 'threshol
 export default function FilingDetails({ companyID, say }: { companyID: string; say: Say }) {
   const { t } = useLang();
   const [d, setD] = useState<Details | null>(null);
+  const [saved, setSaved] = useState<Details | null>(null);
+  useLeaveGuard(differs(d, saved), newTab);
+  const show = (x: Details) => { setD(x); setSaved(x); };
 
   useEffect(() => {
-    getFilingDetails(companyID).then(setD).catch(say.error);
+    getFilingDetails(companyID).then(show).catch(say.error);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
   if (!d) return null;
@@ -20,7 +24,7 @@ export default function FilingDetails({ companyID, say }: { companyID: string; s
   async function save(e: FormEvent) {
     e.preventDefault();
     try {
-      setD(await saveFilingDetails(companyID, d!));
+      show(await saveFilingDetails(companyID, d!));
       say.ok(t('payroll.saved') + ' ✓');
     } catch (err) {
       say.error(err);

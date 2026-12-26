@@ -317,8 +317,12 @@ func (s *Server) login(w http.ResponseWriter, req *http.Request) {
 		sess, err = s.identity.Login(req.Context(), tx, body.Email, body.Password)
 		return err
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, identity.ErrBadCredentials):
 		writeErr(w, http.StatusUnauthorized, "auth.failed", "invalid credentials")
+		return
+	case err != nil:
+		writeAuthErr(w, err)
 		return
 	}
 	// Set the opaque token in an HttpOnly cookie. Secure is only set when the
@@ -360,15 +364,18 @@ func (s *Server) logout(w http.ResponseWriter, req *http.Request) {
 func (s *Server) me(w http.ResponseWriter, req *http.Request) {
 	uid, err := s.currentUser(req)
 	if err != nil {
-		writeErr(w, http.StatusUnauthorized, "auth.required", "login required")
+		writeAuthErr(w, err)
 		return
 	}
 	// is_sysadmin drives the administration nav in the UI.
 	var isAdmin bool
-	_ = s.db.InTx(req.Context(), "", func(tx platform.Tx) error {
-		isAdmin, _ = s.identity.IsSysadmin(req.Context(), tx, uid)
-		return nil
-	})
+	if err := s.db.InTx(req.Context(), "", func(tx platform.Tx) (err error) {
+		isAdmin, err = s.identity.IsSysadmin(req.Context(), tx, uid)
+		return err
+	}); err != nil {
+		writeAuthErr(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user_id":     string(uid),
 		"is_sysadmin": isAdmin,
@@ -378,7 +385,7 @@ func (s *Server) me(w http.ResponseWriter, req *http.Request) {
 func (s *Server) myCompanies(w http.ResponseWriter, req *http.Request) {
 	uid, err := s.currentUser(req)
 	if err != nil {
-		writeErr(w, http.StatusUnauthorized, "auth.required", "login required")
+		writeAuthErr(w, err)
 		return
 	}
 	ctx := platform.ContextWithUserID(req.Context(), uid)

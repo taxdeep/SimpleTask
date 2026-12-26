@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, Plus, Printer, X } from 'lucide-react';
 import { getT4Comparison, saveT4Comparison } from '../../lib/api';
+import { newTab, useLeaveGuard } from '../../lib/leaveGuard';
 import { useLang, type TKey } from '../../lib/i18n';
 import { fmtUnits, toUnits } from '../../lib/money';
 import type { T4Comparison, T4Return, T4Slip, T4Totals } from '../../lib/types';
@@ -37,6 +38,7 @@ export default function T4Compare({ companyID, r, say, onBack }: { companyID: st
   const [slips, setSlips] = useState<Record<string, Typed>>({});
   const [added, setAdded] = useState<string[]>([]);
   const [dirty, setDirty] = useState(false);
+  useLeaveGuard(dirty, newTab);
   const [busy, setBusy] = useState(false);
 
   function load(c: T4Comparison) {

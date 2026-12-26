@@ -17,6 +17,7 @@ import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { centsText, evalAmount, roundCents, toCents } from '../lib/calc';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { todayStr } from '../lib/fiscalYear';
+import { allReady, useNeeded } from '../lib/needed';
 import { useLang } from '../lib/i18n';
 import { entryNo, isEditableContent } from '../lib/journal';
 import { useLeaveGuard } from '../lib/leaveGuard';
@@ -25,6 +26,7 @@ import type { Party, PeriodInfo } from '../lib/types';
 import Combobox, { type ComboOption } from '../components/Combobox';
 import { useIdemKey } from '../lib/idempotency';
 import LineGrid, { fmtAmount } from '../components/LineGrid';
+import LoadProblem from '../components/LoadProblem';
 import { DatePicker } from '../ui';
 
 /** Entry types a user may post by hand (the server refuses the others). */
@@ -117,9 +119,12 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [next, setNext] = useState('');
-  const [periods, setPeriods] = useState<PeriodInfo[] | null>(null);
-  const [parties, setParties] = useState<Party[]>([]);
-  const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
+  const calendar = useNeeded(async () => (await listPeriods(companyID)) ?? [], [] as PeriodInfo[], [companyID]);
+  const people = useNeeded(async () => (await listParties(companyID, 'all')) ?? [], [] as Party[], [companyID]);
+  const taxes = useNeeded(async () => (await listTaxCodes(companyID)) ?? [], [] as TaxCode[], [companyID]);
+  const periods = calendar.ready ? calendar.data : null;
+  const needs = [chart, cur, calendar, people, taxes];
+  const ready = allReady(needs);
   const gridBox = useRef<HTMLDivElement>(null);
   // One key per form: a retry after a lost response posts nothing twice.
   const idemKey = useIdemKey('entry');
@@ -130,19 +135,13 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
   const entryCur = currency || base;
   const foreign = entryCur !== base;
   const dirty = contentOf(memo, lines) !== clean;
-  const release = useLeaveGuard(dirty && !busy);
-
-  useEffect(() => {
-    listPeriods(companyID).then((x) => setPeriods(x ?? [])).catch(() => {});
-    listParties(companyID, 'all').then((x) => setParties(x ?? [])).catch(() => {});
-    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(() => {});
-  }, [companyID]);
+  const release = useLeaveGuard(dirty || reason.trim() !== '');
 
   // Load the entry to copy or correct.
   useEffect(() => {
     if (!sourceID) return;
     let live = true;
-    Promise.all([getJournalEntry(companyID, sourceID), listPeriods(companyID).catch(() => [] as PeriodInfo[])])
+    Promise.all([getJournalEntry(companyID, sourceID), listPeriods(companyID)])
       .then(([d, ps]) => {
         if (!live) return;
         setSource(d);
@@ -192,7 +191,7 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
   // day's close, as documents use); the user may override it.
   useEffect(() => {
     setRateNote('');
-    if (!cur.loaded || !foreign) {
+    if (!cur.ready || !foreign) {
       if (!foreign) setRate('1');
       return;
     }
@@ -209,7 +208,7 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyID, entryCur, date, foreign, cur.loaded]);
+  }, [companyID, entryCur, date, foreign, cur.ready]);
 
   // Preview of the number this entry will get.
   useEffect(() => {
@@ -225,8 +224,8 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
 
   // ── Pickers ──
   const accountOpts = useMemo(() => postableOptions(chart.accounts, { currency: entryCur, base }), [chart.accounts, entryCur, base]);
-  const partyOpts = useMemo(() => partyOptions(parties, t('party.bothMark')), [parties, t]);
-  const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
+  const partyOpts = useMemo(() => partyOptions(people.data, t('party.bothMark')), [people.data, t]);
+  const taxOpts = useMemo(() => taxOptions(taxes.data), [taxes.data]);
 
   // ── Totals, in whole cents ──
   const rateNum = foreign ? evalAmount(rate) ?? 0 : 1;
@@ -394,6 +393,7 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
   // ── Posting ──
   /** What stops the entry from posting, or ''. */
   function problem(): string {
+    if (!ready) return t('load.wait');
     if (!date) return t('je.err.date');
     if (periodNote) return periodNote.text;
     if (revNote) return revNote;
@@ -628,14 +628,15 @@ function EntryForm({ copyID, correctID, last, onPostedNew }: {
               </div>
               <Link className="ghost" to={correctID ? `${listPath}/${correctID}` : listPath}>{t('common.cancel')}</Link>
               {!correctID && (
-                <button onClick={() => post(true)} disabled={busy} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>
+                <button onClick={() => post(true)} disabled={busy || !ready} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>
               )}
-              <button className="primary" onClick={() => post(false)} disabled={busy} title="Ctrl+Enter">
+              <button className="primary" onClick={() => post(false)} disabled={busy || !ready} title="Ctrl+Enter">
                 {t(busy ? 'ledger.posting' : correctID ? 'je.postCorrect' : 'ledger.post')}
               </button>
             </div>
           </section>
         )}
+        {!blocked && <LoadProblem of={needs} />}
         {error && <div className="error" role="alert">{error}</div>}
         {!loading && !blocked && <p className="muted small je-tips">{t('je.tips')}</p>}
       </main>

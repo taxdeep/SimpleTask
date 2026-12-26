@@ -79,7 +79,7 @@ function noEnterSubmit(e: KeyboardEvent) {
  * a grid, or one split over several counter accounts. The page keeps one of
  * these per account, so what is typed for an account stays with it.
  */
-export default function BankEntry({ companyID, account, base, shown, mode, books, taxCodes, counterOptions, onDraft, onStart, onPosted, onFailed }: {
+export default function BankEntry({ companyID, account, base, shown, mode, books, ready, taxCodes, counterOptions, onDraft, onStart, onPosted, onFailed }: {
   companyID: string;
   account: BankAccount;
   base: string;
@@ -87,6 +87,8 @@ export default function BankEntry({ companyID, account, base, shown, mode, books
   shown: boolean;
   mode: 'batch' | 'split';
   books: ChequeBook[];
+  /** Whether the accounts and tax codes to choose from are there. */
+  ready: boolean;
   taxCodes: TaxCode[];
   counterOptions: ComboOption[];
   /** Whether something is typed that is not posted. */
@@ -378,7 +380,7 @@ export default function BankEntry({ companyID, account, base, shown, mode, books
                 : (spTotal >= 0n ? t('bank.splitIn') : t('bank.splitOut'))}</span>
               <b>{fmtUnits(abs(spTotal))} {account.currency}</b>
             </div>
-            <button className="primary" type="submit" disabled={busy}>{busy ? t('ledger.posting') : t('bank.post')}</button>
+            <button className="primary" type="submit" disabled={busy || !ready}>{busy ? t('ledger.posting') : t('bank.post')}</button>
           </div>
         </form>
       ) : (
@@ -424,7 +426,7 @@ export default function BankEntry({ companyID, account, base, shown, mode, books
               <span className="lbl">{outLabel}</span>
               <b>{fmtUnits(-sum(txLines.filter((l) => l.dir === 'out')))}</b>
             </div>
-            <button className="primary" type="submit" disabled={busy}>{busy ? t('ledger.posting') : t('bank.post')}</button>
+            <button className="primary" type="submit" disabled={busy || !ready}>{busy ? t('ledger.posting') : t('bank.post')}</button>
           </div>
         </form>
       )}

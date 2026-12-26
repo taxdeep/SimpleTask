@@ -4,6 +4,7 @@ import { createEmployee, getEmployee, getPayrollSettings, listEmployees, revealS
 import { useCreateIntent } from '../../lib/createIntent';
 import { todayStr } from '../../lib/fiscalYear';
 import { useLang, type TKey } from '../../lib/i18n';
+import { differs, newTab, useLeaveGuard } from '../../lib/leaveGuard';
 import { fmtUnits, toUnits } from '../../lib/money';
 import { FREQUENCIES, missingForT4, nextEmployeeNo, PROVINCES, vacationRateLow } from '../../lib/payroll';
 import type { DeductionType, Employee, PaymentMethod, RecurringDeduction, VacationMethod, YTDOpening } from '../../lib/types';
@@ -29,10 +30,14 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
   const [list, setList] = useState<Employee[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [form, setForm] = useState<Partial<Employee>>(blankEmployee);
+  /** The form as it was opened. */
+  const [clean, setClean] = useState<Partial<Employee>>(blankEmployee);
+  useLeaveGuard(differs(form, clean), newTab);
+  const start = (f: Partial<Employee>) => { setForm(f); setClean(f); };
   const [sinReady, setSinReady] = useState(true);
   const [dedTypes, setDedTypes] = useState<DeductionType[]>([]);
   // "＋ New › Add employee": a blank form.
-  useCreateIntent(['employee'], () => setForm(blankEmployee()));
+  useCreateIntent(['employee'], () => start(blankEmployee()));
   const [busy, setBusy] = useState(false);
 
   async function refresh() {
@@ -74,9 +79,10 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
         ? await updateEmployee(companyID, form.id, body)
         : await createEmployee(companyID, body);
       say.ok(t('payroll.saved') + ' ✓');
-      setForm(form.id ? await getEmployee(companyID, saved.id) : blankEmployee());
+      start(form.id ? await getEmployee(companyID, saved.id) : blankEmployee());
       await refresh();
     } catch (err) {
+      await refresh(); // a new one may be there all the same
       say.error(err);
     } finally {
       setBusy(false);
@@ -85,7 +91,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
 
   async function startEdit(id: string) {
     try {
-      setForm(await getEmployee(companyID, id));
+      start(await getEmployee(companyID, id));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) {
       say.error(e);
@@ -97,7 +103,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
       <section className="card" data-create="employee">
         <div className="list-head">
           <h2>{form.id ? t('payroll.editEmployee') : t('payroll.newEmployee')}</h2>
-          {form.id && <button className="ghost" type="button" onClick={() => setForm(blankEmployee())}>+ {t('payroll.newEmployee')}</button>}
+          {form.id && <button className="ghost" type="button" onClick={() => start(blankEmployee())}>+ {t('payroll.newEmployee')}</button>}
         </div>
         <form onSubmit={handleSubmit} autoComplete="off">
           <div className="form-row">
@@ -205,7 +211,7 @@ export default function EmployeesTab({ companyID, say }: { companyID: string; sa
           </div>
           <button className="primary" type="submit" disabled={busy}>{t('common.save')}</button>
         </form>
-        {form.id && <YTDForm companyID={companyID} employee={form as Employee} onSaved={(e) => { setForm(e); say.ok(t('payroll.saved') + ' ✓'); }} say={say} />}
+        {form.id && <YTDForm companyID={companyID} employee={form as Employee} onSaved={(e) => { start(e); say.ok(t('payroll.saved') + ' ✓'); }} say={say} />}
       </section>
 
       <section className="card list-card">
@@ -373,6 +379,7 @@ function YTDForm({ companyID, employee, onSaved, say }: {
     employee.ytd_openings?.find((o) => o.tax_year === y)
     ?? { tax_year: y, gross: '0', pensionable: '0', insurable: '0', cpp: '0', cpp2: '0', ei: '0', federal_tax: '0', provincial_tax: '0' };
   const [ytd, setYtd] = useState<YTDOpening>(() => blank(year));
+  useLeaveGuard(differs(ytd, blank(ytd.tax_year)), newTab);
 
   useEffect(() => {
     setYtd(blank(ytd.tax_year));

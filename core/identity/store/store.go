@@ -7,7 +7,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -46,23 +48,66 @@ func (s *Store) InsertSession(ctx context.Context, tx platform.Tx, r identity.Se
 	return err
 }
 
-func (s *Store) SessionUser(ctx context.Context, tx platform.Tx, tokenHash string) (platform.UserID, error) {
+func (s *Store) SessionUser(ctx context.Context, tx platform.Tx, tokenHash string, terms identity.SessionTerms) (platform.UserID, error) {
 	var uid string
-	var expires int64
+	var extend bool
 	if err := tx.QueryRowContext(ctx, `
-		SELECT s.user_id::text, extract(epoch from s.expires_at)::bigint
+		SELECT s.user_id::text,
+		       s.expires_at < now() + make_interval(secs => $2::float8 / 2)
+		       AND s.expires_at < s.created_at + make_interval(secs => $3::float8)
 		FROM platform.sessions s
 		JOIN identity.users u ON u.id = s.user_id
 		-- A deactivated user loses access immediately, even with a live session.
 		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()
 		  AND u.is_active`,
-		tokenHash).Scan(&uid, &expires); err != nil {
+		tokenHash, terms.IdleSec, terms.LongestSec).Scan(&uid, &extend); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", identity.ErrNotFound
 		}
 		return "", err
 	}
+	if extend {
+		// The condition again: of several requests at once, one writes.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE platform.sessions
+			SET expires_at = LEAST(now() + make_interval(secs => $2::float8), created_at + make_interval(secs => $3::float8))
+			WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at < now() + make_interval(secs => $2::float8 / 2)`,
+			tokenHash, terms.IdleSec, terms.LongestSec); err != nil {
+			return "", err
+		}
+	}
 	return platform.UserID(uid), nil
+}
+
+// DropOldSessions deletes the sessions that ended more than 30 days ago.
+func DropOldSessions(ctx context.Context, tx platform.Tx) (int64, error) {
+	res, err := tx.ExecContext(ctx, `
+		DELETE FROM platform.sessions
+		WHERE LEAST(expires_at, revoked_at) < now() - interval '30 days'`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// KeepSessionsTidy drops old sessions now and once a day until ctx is done.
+func KeepSessionsTidy(ctx context.Context, db *platform.DB) {
+	t := time.NewTicker(24 * time.Hour)
+	defer t.Stop()
+	for {
+		err := db.InTx(ctx, "", func(tx platform.Tx) error {
+			_, err := DropOldSessions(ctx, tx)
+			return err
+		})
+		if err != nil {
+			log.Printf("drop old sessions: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 func (s *Store) DeleteSession(ctx context.Context, tx platform.Tx, tokenHash string) error {

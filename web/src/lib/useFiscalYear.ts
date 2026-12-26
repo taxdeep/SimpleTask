@@ -20,6 +20,7 @@ export function useFiscalYear(companyID: string) {
         setYear(currentFiscalYear(c));
         setToday(todayStr());
       })
+      // The year by the calendar stays, and every page shows the one it uses.
       .catch(() => {});
     return () => {
       alive = false;

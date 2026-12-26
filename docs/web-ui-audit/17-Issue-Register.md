@@ -6,7 +6,7 @@
 - **优先级**：P0 = 会造成错账或重复入账；P1 = 会丢失录入、显示错误数字、越权或严重阻碍日常录入；P2 = 效率、一致性、可维护性；P3 = 小改进。
 - **验证**：已实测 = 在隔离测试服务器上用浏览器或接口重现；代码核实 = 从源码直接得出；推断 = 依据并发或环境语义推出，修复前须先写出能重现的测试。
 - **阶段**：对应 [18 实施路线图](18-Implementation-Roadmap.md)。
-- **进度**：阶段 0（WEB-001 至 WEB-016）已在 v0.38 修复，各条目的“状态”一栏写明做法；条目其余内容保留审计时的原文，行号以基线 v0.37 为准。
+- **进度**：阶段 0（WEB-001 至 WEB-016）已在 v0.38 修复，阶段 9（WEB-031 至 WEB-036、WEB-098 至 WEB-103）已在 v0.39 修复，各条目的“状态”一栏写明做法；条目其余内容保留审计时的原文，行号以基线 v0.37 为准。
 - 工作量是一名熟悉本仓库的开发者的估计，含测试，不含评审。标 ★ 的会改动过账、取整、成员规则或核销逻辑，**实施前须单独批准**。
 - 源码路径中省略前缀的，前端在 `web/src/` 下，后端在仓库根目录下。
 
@@ -776,6 +776,7 @@
 
 ### WEB-031 · P1 · 保存过程中会话失效：整页跳走，录入内容和当前地址都丢失，离开保护也恰好关闭
 
+- **状态**：v0.39 已修复。原页面不动，在上面弹出登录框；读请求登录后自动继续，写请求在执行前就被拒绝，由用户再点一次。换了用户登录则回到首页。离开保护不再因为“提交中”而关闭。
 - **模块**：会话 / 全部录入页
 - **位置**：web/src/lib/api.ts:581-585；DocForm.tsx:105、DocPaymentPage.tsx:72、ChequeFormPage.tsx:128、JournalEntryPage.tsx:132；web/src/lib/leaveGuard.ts
 - **现状**：任何请求返回 401（/me 与登录除外）就 `window.location.assign('/')`。登录后停在首页，不回到原页。四个录入页的离开保护写成 `touched && !busy`，提交中保护是关的，所以浏览器不会询问。
@@ -796,6 +797,7 @@
 
 ### WEB-032 · P1 · 数据库或服务器瞬时错误被当成“未登录”：接口返回 401，页面整页跳走；启动时一次失败就显示登录页
 
+- **状态**：v0.39 已修复。只有“没有会话”才返回 401，其余返回 503 `server.unavailable`；启动失败显示错误与重试，不显示登录页。
 - **模块**：会话 / 网关
 - **位置**：core/http/guard.go:131-135；core/http/http.go:360-365（me）、408-420（currentUser）；web/src/App.tsx:487-505
 - **现状**：`CompanyGuard` 对 `currentUser` 的任何错误都回 401 auth.required。`me` 相同。前端 App 的启动 effect 对 `me()` 的任何异常都 `setUserId(null)`，显示登录页。
@@ -816,6 +818,7 @@
 
 ### WEB-033 · P1 · 请求没有超时，也不认断网：等待可无限长，错误直接显示浏览器英文原文，且不告诉用户结果未知
 
+- **状态**：v0.39 已修复。读 30 秒、写 60 秒超时，慢操作（上传、AI）5 分钟；断网、超时、连不上、回复不完整分开提示。写操作分两种说法：带幂等键的“再点一次是安全的”，其余“可能已经完成，请先核对”。不自动重试写操作。
 - **模块**：前端网络层
 - **位置**：web/src/lib/api.ts:569-592（request）、1684-1699（saveFile）
 - **现状**：`request()` 直接 fetch，没有 AbortSignal、超时、离线判断。网络失败抛出浏览器的 `TypeError: Failed to fetch`，各页面用 `e.message` 原样显示。成功但不是 JSON 时抛出 SyntaxError 原文。
@@ -836,6 +839,7 @@
 
 ### WEB-034 · P1 · 代扣款缴纳记录可被双击重复保存，删除也不确认
 
+- **状态**：v0.39 已修复。同期、同日、同金额、同参考号的记录被拒（`payroll.remittance.duplicate`，在公司级锁内检查）；删除前先确认。
 - **模块**：工资 / 缴款
 - **位置**：web/src/components/payroll/RemittancesTab.tsx:50-59、97、102；modules/payroll/remittances.go:259-265
 - **现状**：`act()` 没有 busy 标志，保存按钮从不禁用；后端直接 INSERT，没有唯一约束，也没有键。删除按钮点一下就删。
@@ -855,6 +859,7 @@
 
 ### WEB-035 · P1 · 每个请求都用 argon2id（64 MiB）计算会话令牌，且在占用数据库连接的事务内
 
+- **状态**：v0.39 已修复。令牌改用 SHA-256，口令仍用 argon2id。本机 `/api/me` 200 次：中位数 2.6 ms，P95 3.2 ms（原先 43–48 ms）。升级后所有人重新登录一次。
 - **模块**：会话 / 服务端性能
 - **位置**：core/identity/identity.go:328-333、348-351；core/http/http.go:408-420；cmd/citus/main.go:72
 - **现状**：`hashToken` 用 `argon2.IDKey(token, nil, 1, 64*1024, 1, 32)`。每个公司请求由 CompanyGuard 验证一次；profile、language、fiscal-year-start 的处理函数再调 `requireUser`，算第二次。
@@ -874,6 +879,7 @@
 
 ### WEB-036 · P1 · 银行录入、转账、资料类表单没有离开保护：误点菜单会丢掉整表录入
 
+- **状态**：v0.39 已修复。银行录入、存款、新账户、转账、客户、供应商、科目、公司资料、编号规则、税码、对账单、员工、期初累计、离职证明、T4 对数、申报资料和工资设置都有离开保护，保存后不再询问。整个应用只有一个拦截点，一页可以有多个表单。
 - **模块**：银行 / 往来单位 / 科目 / 公司资料 / 员工 / 账单识别
 - **位置**：web/src/pages/BankPage.tsx（批量表格支持整块粘贴，pasteGrid）、BankTransferPage.tsx、PartiesPage.tsx、ChartAccountPage.tsx、ProfilePage.tsx、IntakeBillPage.tsx、components/payroll/EmployeesTab.tsx
 - **现状**：`useLeaveGuard` 只用在 DocForm、DocPaymentPage、ChequeFormPage、JournalEntryPage、RunWizard 五处。
@@ -2063,6 +2069,7 @@
 
 ### WEB-098 · P2 · 24 处 .catch(() => {}) 吞掉加载错误，选择器变空且没有说明
 
+- **状态**：v0.39 已修复。录入必需的清单加载失败时说明原因、可以重试，并停用过账；商户记忆和智能录入首页的清单只提示不停用。其余可有可无的加载保留静默，并注明原因。
 - **模块**：数据获取
 - **位置**：web/src/lib/accounts.ts:14；lib/currencies.ts:55,67；lib/cheques.ts:53；App.tsx:82；pages/JournalEntryPage.tsx:135-137；ChequeFormPage.tsx:169；IntakePage.tsx:50；IntakeReviewPage.tsx:114-116；MerchantsPage.tsx:49；ReportsPage.tsx:307；ReportsHome.tsx:126-133 等
 - **现状**：科目、税码、币种、往来单位加载失败时忽略错误。
@@ -2082,6 +2089,7 @@
 
 ### WEB-099 · P2 · 靠状态锁防重的写操作在响应丢失后报“已定稿 / 期间重叠 / 已作废”，且页面不刷新，用户无法看出上一次已经成功
 
+- **状态**：v0.39 已修复。操作失败后重新读取状态再显示错误：工资单、工资申报、税务申报、期间、对账、单据与支票作废、银行账户、转账。
 - **模块**：工资 / 税务 / 结账 / 对账 / 作废
 - **位置**：RunWizard.tsx 的 act；TaxPage.tsx:150-160（run）；PeriodsPage.tsx handleMonthClose / handleYearEnd；ReconcilePage.tsx complete；DocDetailPage.tsx:76-86；ChequeDetailPage.tsx doVoid
 - **现状**：后端都正确拒绝第二次执行（见 09 章写操作表），没有重复入账。但前端 catch 只显示错误，不重新读取对象，按钮和状态仍是旧的。
@@ -2101,6 +2109,7 @@
 
 ### WEB-100 · P2 · 服务器错误把数据库原文显示给用户；重名往来单位显示 SQL 错误；saveFile 是第二套没有会话处理的请求代码
 
+- **状态**：v0.39 已修复。重名返回 409 `parties.name_conflict`；数据库原文只进控制台，界面显示“服务器出错”；下载与普通请求共用同一套代码。
 - **模块**：错误处理
 - **位置**：core/parties/http.go:188-196、216-227；core/http/http.go 多处 `writeErr(500, "internal", err.Error())`；web/src/lib/api.ts:587、1684-1699
 - **现状**：500 类响应的 message 是 Go 错误串。新增或修改往来单位重名时，`ux_parties_company_name` 冲突未被识别，返回 `parties.create_failed` 和驱动原文，前端没有该代码的文字。saveFile 复制了一份 fetch，不处理 401。
@@ -2120,6 +2129,7 @@
 
 ### WEB-101 · P2 · HTTP 服务没有任何超时和优雅停机，健康检查不查数据库
 
+- **状态**：v0.39 已修复。请求头 10 秒、空闲 2 分钟超时；停机时等待进行中的请求，最多 30 秒；`/healthz` 检查数据库，不通返回 503；请求正文上限 2 MB（上传文件除外）。
 - **模块**：服务端
 - **位置**：cmd/citus/main.go:179-181、237
 - **现状**：`http.ListenAndServe(addr, r)`，默认 Server 没有 ReadHeader / Read / Write / Idle 超时；收到停止信号立即退出；/healthz 固定返回 ok。
@@ -2139,6 +2149,7 @@
 
 ### WEB-102 · P2 · 静态资源不压缩、无缓存策略；发版后旧资源地址返回 index.html（200）
 
+- **状态**：v0.39 已修复。gzip 压缩；带哈希的资源缓存一年，页面每次核对；不存在的资源返回 404；窗口重新获得焦点时核对版本，有新版本给出刷新按钮，不自动刷新。
 - **模块**：服务端 / 静态资源
 - **位置**：cmd/citus/main.go:284-318（spaFallback）
 - **现状**：http.FileServer 直接输出，没有 gzip，没有 Cache-Control。找不到的 /assets/*.js 会落到 index.html，状态 200。index.html 也没有 no-cache。
@@ -2159,6 +2170,7 @@
 
 ### WEB-103 · P2 · 会话固定 7 天到期不续期，也不提前提醒；过期会话从不清理
 
+- **状态**：v0.39 已修复。7 天内用过就自动延长 7 天，从登录起最多 30 天；结束超过 30 天的会话每天清理。没有做到期前提醒：会话失效时录入不会丢失，不再需要。
 - **模块**：会话
 - **位置**：cmd/citus/main.go:111；core/http/http.go:327-334；core/identity/store/store.go:41-72
 - **现状**：登录时写入 now+7 天，之后不延长。Cookie 没有 Expires / MaxAge，是浏览器会话 Cookie，关浏览器一般即失效（浏览器开启“继续上次浏览”时会保留）。登录接口返回 `expires`，前端没有使用。

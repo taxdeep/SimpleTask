@@ -191,6 +191,8 @@ func (s *Server) create(w http.ResponseWriter, req *http.Request) {
 		if err == ErrInvalidType || err.Error() == "parties: name required" || errors.As(err, &ie) {
 			status = http.StatusBadRequest
 			code = "parties.invalid"
+		} else if err == ErrNameConflict {
+			status, code = http.StatusConflict, "parties.name_conflict"
 		}
 		writeJSON(w, status, map[string]string{"code": code, "message": err.Error()})
 		return
@@ -220,6 +222,8 @@ func (s *Server) update(w http.ResponseWriter, req *http.Request) {
 		var ie *InvalidError
 		if errors.As(err, &ie) {
 			status, code = http.StatusBadRequest, "parties.invalid"
+		} else if err == ErrNameConflict {
+			status, code = http.StatusConflict, "parties.name_conflict"
 		} else if err != ErrNotFound {
 			status = http.StatusUnprocessableEntity
 		}

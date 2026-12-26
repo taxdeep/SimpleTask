@@ -65,6 +65,7 @@ export default function PeriodsPage() {
       setOk(`${p.fiscal_year}-P${p.period_no} → ${statusLabel[next]} ✓`);
       await refresh();
     } catch (e) {
+      await refresh(); // it may have been done all the same
       setError(e instanceof Error ? e.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
@@ -87,6 +88,7 @@ export default function PeriodsPage() {
       setOk(res.entry_id ? `${t('period.yearEnd')} ✓ ${t('periods.entryNo')} ${entryNo(res)}` : `${t('period.yearEnd')}（${t('period.nothing')}）`);
       await refresh();
     } catch (e) {
+      await refresh(); // it may have been done all the same
       setError(e instanceof Error ? e.message : t('periods.yearEndFailed'));
     } finally {
       setBusy(false);
@@ -101,6 +103,7 @@ export default function PeriodsPage() {
       setOk(res.entry_id ? `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no} ${t('periods.entryNo')} ${entryNo(res)}` : `${t('period.monthClose')} ✓ ${p.fiscal_year}-P${p.period_no}（${t('period.nothing')}）`);
       await refresh();
     } catch (e) {
+      await refresh(); // it may have been done all the same
       setError(e instanceof Error ? e.message : t('periods.monthCloseFailed'));
     } finally {
       setBusy(false);
@@ -120,6 +123,7 @@ export default function PeriodsPage() {
       setOpenYear('');
       await refresh();
     } catch (e) {
+      await refresh(); // it may have been done all the same
       setError(e instanceof Error ? e.message : t('period.openYear'));
     } finally {
       setBusy(false);

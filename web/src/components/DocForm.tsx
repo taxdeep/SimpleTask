@@ -11,6 +11,7 @@ import { useLang } from '../lib/i18n';
 import { useIdemKey } from '../lib/idempotency';
 import { useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { allReady, useNeeded } from '../lib/needed';
 import { NO_AUTOFILL } from '../lib/noAutofill';
 import { partyOptions, taxOptions } from '../lib/partyLabel';
 import { addDays } from '../lib/reportPeriods';
@@ -20,6 +21,7 @@ import { DocNumberField } from './DocNumberField';
 import DocTax, { badTax, lineAmount, type TaxOverrides } from './DocTax';
 import { RateField, useExchangeRate } from './ExchangeRate';
 import LineGrid from './LineGrid';
+import LoadProblem from './LoadProblem';
 import { Combobox as PartyBox, confirm, DatePicker, Select, toast } from '../ui';
 
 export type DocFormKind = 'docs' | 'credits';
@@ -77,8 +79,11 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
   const against = credit && from ? from : null;
   const chart = useChartAccounts(companyID);
   const cur = useCompanyCurrencies(companyID);
-  const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
-  const [customers, setCustomers] = useState<Party[]>([]);
+  const taxes = useNeeded(async () => (await listTaxCodes(companyID)) ?? [], [] as TaxCode[], [companyID]);
+  const people = useNeeded(async () => (await listParties(companyID, mod === 'ar' ? 'customer' : 'vendor')) ?? [], [] as Party[], [companyID, mod]);
+  const { data: customers } = people;
+  const needs = [chart, cur, taxes, people];
+  const ready = allReady(needs);
 
   const [number, setNumber] = useState({ no: '', goOn: false });
   const [contact, setContact] = useState(start?.party_id ?? from?.party_id ?? '');
@@ -103,20 +108,9 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
   const [error, setError] = useState('');
   // One key per form: a retry after a lost response gets what the first one posted.
   const idemKey = useIdemKey(mod);
-  const release = useLeaveGuard(touched && !busy);
+  const release = useLeaveGuard(touched);
 
-  useEffect(() => {
-    let live = true;
-    const fail = (e: unknown) => live && setError(e instanceof Error ? e.message : t('common.loadFailed'));
-    listTaxCodes(companyID).then((x) => live && setTaxCodes(x ?? [])).catch(fail);
-    listParties(companyID, mod === 'ar' ? 'customer' : 'vendor').then((x) => live && setCustomers(x ?? [])).catch(fail);
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyID, kind]);
-
-  const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
+  const taxOpts = useMemo(() => taxOptions(taxes.data), [taxes.data]);
   const customerOpts = useMemo(() => partyOptions(customers, t('party.bothMark')), [customers, t]);
   const customer = customers.find((p) => p.id === contact);
   const currency = currencyPick || (customer && cur.codes.includes(customer.currency) ? customer.currency : '') || cur.base;
@@ -159,7 +153,7 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
     setError('');
     try {
       const p = await createParty(companyID, { ...start.newParty, currency });
-      setCustomers((l) => [...l, p]);
+      people.setData((l) => [...l, p]);
       setTouched(true);
       setContact(p.id);
     } catch (e) {
@@ -200,6 +194,7 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
   }
 
   function problem(): string {
+    if (!ready) return t('load.wait');
     if (!date) return m('err.date');
     if (start && !contact) return t('intake.bill.needVendor');
     if (!credit && due && due < date) return m('err.due');
@@ -311,17 +306,17 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
           onChange={(v) => { setNumber(v); setTouched(true); }} />
         <div className="fld ar-f">
           <span>{t('doc.date')}</span>
-          <DatePicker value={date} onChange={setDate} ariaLabel={t('doc.date')} />
+          <DatePicker value={date} onChange={(v) => { setDate(v); setTouched(true); }} ariaLabel={t('doc.date')} />
         </div>
         {!credit && (
           <div className="fld ar-f">
             <span>{t('doc.due')}</span>
-            <DatePicker value={due} onChange={setDue} ariaLabel={t('doc.due')} />
+            <DatePicker value={due} onChange={(v) => { setDue(v); setTouched(true); }} ariaLabel={t('doc.due')} />
           </div>
         )}
         <div className="fld ar-cur">
           <span>{t('ledger.currency')}</span>
-          <Select value={currency} onChange={setCurrency} ariaLabel={t('ledger.currency')} disabled={!!against || cur.codes.length <= 1}
+          <Select value={currency} onChange={(v) => { setCurrency(v); setTouched(true); }} ariaLabel={t('ledger.currency')} disabled={!!against || cur.codes.length <= 1}
             options={(cur.codes.includes(currency) ? cur.codes : [currency, ...cur.codes]).map((c) => ({ value: c, label: c }))} />
         </div>
       </div>
@@ -375,9 +370,10 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
           <span className="muted small">{t('common.pasteHint')}</span>
         </div>
         <DocTax companyID={companyID} date={date} currency={currency} lines={taxLines} onTotal={setGross} full
-          overrides={mod === 'ap' ? overrides : undefined} onOverrides={mod === 'ap' ? setOverrides : undefined} />
+          overrides={mod === 'ap' ? overrides : undefined} onOverrides={mod === 'ap' ? (o) => { setOverrides(o); setTouched(true); } : undefined} />
       </div>
 
+      <LoadProblem of={needs} />
       {error && <div className="error" role="alert">{error}</div>}
       <div className="entry-actions ar-actions">
         <Link className="ghost" to={against ? `/c/${companyID}/${mod}/${COLL[mod].docs}/${against.id}` : list}>{t('common.cancel')}</Link>
@@ -389,8 +385,8 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
             ? <span className="badge-ok">{t('intake.bill.agrees')}</span>
             : <span className="badge-bad">{t('intake.bill.off').replace('{t}', fmtUnits(toUnits(start.printed))).replace('{d}', fmtUnits(off < 0n ? -off : off))}</span>)}
         </div>
-        {onAnother && <button onClick={() => post(true)} disabled={busy} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>}
-        <button className="primary" onClick={() => post(false)} disabled={busy} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : onPost ? 'intake.bill.approve' : 'ledger.post')}</button>
+        {onAnother && <button onClick={() => post(true)} disabled={busy || !ready} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>}
+        <button className="primary" onClick={() => post(false)} disabled={busy || !ready} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : onPost ? 'intake.bill.approve' : 'ledger.post')}</button>
       </div>
     </section>
   );

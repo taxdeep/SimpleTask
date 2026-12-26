@@ -399,8 +399,7 @@ func (s *Service) Activate(ctx context.Context, tx platform.Tx, companyID platfo
 	if errors.Is(err, sql.ErrNoRows) {
 		return Party{}, ErrNotFound
 	}
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) && pe.Code == "23505" {
+	if nameTaken(err) {
 		return Party{}, ErrNameConflict
 	}
 	return p, err
@@ -429,11 +428,21 @@ func (s *Service) Create(ctx context.Context, tx platform.Tx, companyID platform
 		colSQL += ", " + c
 		valSQL += fmt.Sprintf(", $%d", len(args))
 	}
-	return scanParty(tx.QueryRowContext(ctx, `
+	p, err := scanParty(tx.QueryRowContext(ctx, `
 		INSERT INTO parties.parties (company_id, party_type, name, email, phone,
 		  address, tax_reg_no, currency, notes, created_by`+colSQL+`)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10,'')::uuid`+valSQL+`)
 		RETURNING `+partyCols, args...))
+	if nameTaken(err) {
+		return Party{}, ErrNameConflict
+	}
+	return p, err
+}
+
+// nameTaken: another active party has this name.
+func nameTaken(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "ux_parties_company_name"
 }
 
 // Update edits an existing party and returns it.
@@ -470,6 +479,9 @@ func (s *Service) Update(ctx context.Context, tx platform.Tx, companyID platform
 		RETURNING `+partyCols, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Party{}, ErrNotFound
+	}
+	if nameTaken(err) {
+		return Party{}, ErrNameConflict
 	}
 	if err != nil {
 		return Party{}, err

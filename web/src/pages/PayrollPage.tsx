@@ -9,6 +9,7 @@ import RunWizard, { type Step } from '../components/payroll/RunWizard';
 import { createPayRun, getPayrollSettings, listPayRuns, updatePayrollSettings } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
+import { differs, newTab, useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, toUnits } from '../lib/money';
 import { FREQUENCIES, nextPeriod } from '../lib/payroll';
 import type { DeductionType, EarningType, PayRun, PayrollSettings } from '../lib/types';
@@ -239,9 +240,12 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
 function SettingsTab({ companyID, say }: { companyID: string; say: Say }) {
   const { t } = useLang();
   const [s, setS] = useState<PayrollSettings | null>(null);
+  const [saved, setSaved] = useState<PayrollSettings | null>(null);
+  useLeaveGuard(differs(s, saved), newTab);
+  const show = (x: PayrollSettings) => { setS(x); setSaved(x); };
 
   useEffect(() => {
-    getPayrollSettings(companyID).then(setS).catch(say.error);
+    getPayrollSettings(companyID).then(show).catch(say.error);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
 
@@ -262,7 +266,7 @@ function SettingsTab({ companyID, say }: { companyID: string; say: Say }) {
   async function save(e: FormEvent) {
     e.preventDefault();
     try {
-      setS(await updatePayrollSettings(companyID, s!));
+      show(await updatePayrollSettings(companyID, s!));
       say.ok(t('payroll.saved') + ' ✓');
     } catch (err) {
       say.error(err);

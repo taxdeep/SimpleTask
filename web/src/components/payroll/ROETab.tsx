@@ -3,6 +3,7 @@ import { ArrowLeft, Download, Plus, Printer, X } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { amendROE, createROE, deleteROE, downloadROE, getROE, listEmployees, listROEs, saveROE } from '../../lib/api';
 import { useLang, type TKey } from '../../lib/i18n';
+import { newTab, useLeaveGuard } from '../../lib/leaveGuard';
 import { fmtUnits, toUnits } from '../../lib/money';
 import type { Employee, ROE, ROEAmount, ROEPeriod, ROESummary } from '../../lib/types';
 import { confirm } from '../../ui/confirm';
@@ -103,6 +104,8 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
   const { t } = useLang();
   const [x, setX] = useState<ROE | null>(null);
   const [dirty, setDirty] = useState(false);
+  const release = useLeaveGuard(dirty, (a, b) => newTab(a, b)
+    || new URLSearchParams(a.search).get('roe') !== new URLSearchParams(b.search).get('roe'));
   const [busy, setBusy] = useState(false);
   const [serial, setSerial] = useState('');
   const [fillHours, setFillHours] = useState('');
@@ -130,6 +133,8 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
       await fn();
       say.ok(ok);
     } catch (e) {
+      // It may have been done all the same; what is typed stays.
+      if (!dirty) await getROE(companyID, id).then((r) => setX(shown(r)), () => {});
       say.error(e);
     } finally {
       setBusy(false);
@@ -175,9 +180,7 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
   return (
     <section className="card roe">
       <div className="pr-bar">
-        <button className="ghost act no-print" type="button" onClick={async () => {
-          if (!dirty || await confirm({ title: t('roe.leave'), confirmLabel: t('roe.leaveYes'), danger: true })) show('');
-        }}><ArrowLeft size={14} /> {t('common.back')}</button>
+        <button className="ghost act no-print" type="button" onClick={() => show('')}><ArrowLeft size={14} /> {t('common.back')}</button>
         <h2>{t('roe.one')} · {x.employee_name}</h2>
         <span className={locked ? 'badge-ok' : 'badge-muted'}>{t(`roe.status.${x.status}` as TKey)}{x.serial_no && ` ${x.serial_no}`}</span>
         <div className="grow" />
@@ -281,7 +284,7 @@ function Editor({ companyID, id, say, show }: { companyID: string; id: string; s
               </li>
             </ol>
             <button className="link" type="button" disabled={busy} onClick={async () => {
-              if (await confirm({ title: t('roe.delete'), confirmLabel: t('roe.deleteYes'), danger: true })) await act(async () => { await deleteROE(companyID, x.id); show(''); });
+              if (await confirm({ title: t('roe.delete'), confirmLabel: t('roe.deleteYes'), danger: true })) await act(async () => { await deleteROE(companyID, x.id); release(); show(''); });
             }}>{t('roe.delete')}</button>
           </>
         )}

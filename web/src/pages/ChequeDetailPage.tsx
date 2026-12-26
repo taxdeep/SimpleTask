@@ -56,6 +56,7 @@ export default function ChequeDetailPage() {
       toast.success(t('chq.voided').replace('{no}', c.number));
       await load();
     } catch (e) {
+      await load(); // it may be void all the same
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);

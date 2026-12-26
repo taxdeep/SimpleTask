@@ -30,6 +30,7 @@ export function DocNumberField({ companyID, mod, kind, date, value, onChange }: 
   useEffect(() => {
     if (!year) return;
     let live = true;
+    // Only shows what the number will be.
     nextNumber(companyID, mod, kind, `${year}-01-01`).then((n) => live && setNext(n)).catch(() => {});
     return () => {
       live = false;

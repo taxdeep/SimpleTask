@@ -45,6 +45,7 @@ export default function T4Tab({ companyID, say, onSettings }: { companyID: strin
       then?.(x);
       say.ok(ok);
     } catch (e) {
+      await getT4(companyID, year).then(setR, () => {}); // it may have been done all the same
       say.error(e);
     } finally {
       setBusy(false);

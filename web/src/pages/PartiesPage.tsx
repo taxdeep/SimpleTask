@@ -9,10 +9,13 @@ import {
 } from '../lib/api';
 import { useLatest } from '../lib/latest';
 import { useLang } from '../lib/i18n';
+import { differs, useLeaveGuard } from '../lib/leaveGuard';
+import { allReady, useNeeded } from '../lib/needed';
 import { useCreateIntent } from '../lib/createIntent';
 import { rank } from '../lib/search';
 import { useCompanyCurrencies } from '../lib/currencies';
 import Combobox from '../components/Combobox';
+import LoadProblem from '../components/LoadProblem';
 import ListFilter, { useListFilter } from '../components/ListFilter';
 import type { Party, PartyInput } from '../lib/types';
 import type { TaxCode } from '../lib/api';
@@ -33,24 +36,25 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   const [parties, setParties] = useState<Party[]>([]);
   const [form, setForm] = useState<PartyInput>(emptyForm);
   const [editingId, setEditingId] = useState('');
-  const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
-  const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
-  useEffect(() => {
-    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(loadFailed);
-  }, [companyID]);
+  /** The form as it was opened. */
+  const [clean, setClean] = useState<PartyInput>(emptyForm);
+  useLeaveGuard(differs(form, clean));
+  const taxes = useNeeded(async () => (await listTaxCodes(companyID)) ?? [], [] as TaxCode[], [companyID]);
+  const taxOpts = useMemo(() => taxOptions(taxes.data), [taxes.data]);
+  const needs = [cur, taxes];
   const [q, setQ, listRef] = useListFilter<HTMLElement>();
   const shownParties = useMemo(() => rank(parties, q, (p) => [p.name, p.email, p.phone, p.tax_reg_no, p.address, p.notes]), [parties, q]);
   const [error, setError] = useState('');
-  // A failed load shows in the page's error area instead of an empty list (A-22).
-  const loadFailed = (e: unknown) => setError(e instanceof Error ? e.message : t('common.loadFailed'));
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
   // A new contact defaults to the base currency once the company is known.
   useEffect(() => {
-    if (cur.loaded && !editingId) setForm((f) => ({ ...f, currency: cur.base }));
+    if (!cur.ready || editingId) return;
+    setForm((f) => ({ ...f, currency: cur.base }));
+    setClean((f) => ({ ...f, currency: cur.base }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur.loaded, cur.base]);
+  }, [cur.ready, cur.base]);
 
   const latest = useLatest();
   async function refresh() {
@@ -64,14 +68,17 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   }
 
   useEffect(() => {
+    resetForm(); // customers and vendors share this page
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, kind]);
 
-  function resetForm() {
-    setForm({ ...emptyForm, type: kind, currency: cur.base });
-    setEditingId('');
+  function start(id: string, f: PartyInput) {
+    setEditingId(id);
+    setForm(f);
+    setClean(f);
   }
+  const resetForm = () => start('', { ...emptyForm, type: kind, currency: cur.base });
 
   // "＋ New › Add customer / supplier": a blank form.
   useCreateIntent(['party'], () => resetForm());
@@ -93,6 +100,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
       resetForm();
       await refresh();
     } catch (err) {
+      await refresh(); // it may have been saved
       setError(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
@@ -101,8 +109,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
 
   async function handleEdit(p: Party) {
     setError('');
-    setEditingId(p.id);
-    setForm({
+    start(p.id, {
       type: p.type, name: p.name, email: p.email, phone: p.phone,
       address: p.address, tax_reg_no: p.tax_reg_no, currency: p.currency,
       notes: p.notes, default_tax_code: p.default_tax_code ?? '',
@@ -176,7 +183,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
               <textarea value={form.notes} onChange={set('notes')} rows={2} />
             </label>
             <div className="form-row">
-              <button className="primary" type="submit" disabled={busy}>
+              <button className="primary" type="submit" disabled={busy || !allReady(needs)}>
                 {editingId ? t('common.save') : t('party.add')}
               </button>
               {editingId && (
@@ -225,6 +232,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
         </section>
 
         <div className="admin-msgs">
+          <LoadProblem of={needs} />
           {error && <div className="error">{error}</div>}
           {ok && <div className="ok">{ok}</div>}
         </div>

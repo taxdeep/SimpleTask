@@ -16,13 +16,16 @@ import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
 import type { BankAccount, RegisterLine, UndepositedItem } from '../lib/types';
 import BankEntry from '../components/BankEntry';
+import LoadProblem from '../components/LoadProblem';
 import { entryNo, MODULE_LABEL, sourceNo } from '../lib/journal';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { parseMoney } from '../lib/calc';
 import { useIdemKey } from '../lib/idempotency';
 import { useLatest } from '../lib/latest';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
+import { differs, useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
+import { allReady, useNeeded } from '../lib/needed';
 import type { TaxCode } from '../lib/api';
 import { confirm } from '../ui';
 import { useCreateIntent } from '../lib/createIntent';
@@ -35,6 +38,13 @@ const money = (s: string) => fmtUnits(toUnits(s));
 const isCard = (a?: BankAccount) => a?.kind === 'credit_card';
 /** A balance as the screens show it: a card's is the amount owed (ledger-signed balances are < 0 while owed). */
 const shownBalance = (a: BankAccount, s: string) => fmtUnits(isCard(a) ? -toUnits(s) : toUnits(s));
+
+/** An account as its edit form starts: name, number, credit limit, statement day. */
+const editOf = (a: BankAccount) => [
+  a.name, a.account_number,
+  toUnits(a.credit_limit || '0') !== 0n ? plainUnits(toUnits(a.credit_limit)) : '',
+  a.statement_day ? String(a.statement_day) : '',
+];
 
 /**
  * Bank: the account list on the left; on the right the selected account with
@@ -55,13 +65,14 @@ export default function BankPage() {
   const [regLoading, setRegLoading] = useState(false);
   // Chart of accounts, for the counter-account picker.
   const chart = useChartAccounts(companyID);
-  const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
+  const taxes = useNeeded(async () => (await listTaxCodes(companyID)) ?? [], [] as TaxCode[], [companyID]);
 
   // new account form (collapsed until asked for)
   const [showNew, setShowNew] = useState(false);
   const [accName, setAccName] = useState('');
   const [accNo, setAccNo] = useState('');
   const cur = useCompanyCurrencies(companyID);
+  const needs = [chart, cur, taxes];
   const [accCur, setAccCur] = useState('');
   const [opening, setOpening] = useState('0.00');
   const [openingDate, setOpeningDate] = useState('');
@@ -94,9 +105,12 @@ export default function BankPage() {
   const [depRef, setDepRef] = useState('');
   const depKey = useIdemKey('bank-deposit');
 
+  const selected = accounts.find((a) => a.id === selectedId);
+  useLeaveGuard(Object.values(drafts).some(Boolean) || depPick.size > 0 || !!depDesc || !!depRef
+    || (showNew && !!(accName || accNo || accLimit || accDay || openingDate || opening !== '0.00'))
+    || (editing && !!selected && differs([editName, editNo, editLimit, editDay], editOf(selected))));
+
   const [error, setError] = useState('');
-  // A failed load shows in the page's error area instead of an empty list (A-22).
-  const loadFailed = (e: unknown) => setError(e instanceof Error ? e.message : t('common.loadFailed'));
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -141,10 +155,6 @@ export default function BankPage() {
   }, [companyID]);
 
   useEffect(() => {
-    listTaxCodes(companyID).then((x) => setTaxCodes(x ?? [])).catch(loadFailed);
-  }, [companyID]);
-
-  useEffect(() => {
     if (wantedId) setSelectedId(wantedId);
   }, [wantedId]);
 
@@ -184,7 +194,6 @@ export default function BankPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
 
-  const selected = accounts.find((a) => a.id === selectedId);
   const card = isCard(selected);
   const activeBanks = accounts.filter((a) => a.is_active && !isCard(a));
   const activeCards = accounts.filter((a) => a.is_active && isCard(a));
@@ -221,6 +230,7 @@ export default function BankPage() {
       await refresh();
       if (acc.id) setSelectedId(acc.id);
     } catch (err) {
+      await refresh(); // it may have been added
       setNewError(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
@@ -229,10 +239,11 @@ export default function BankPage() {
 
   function startEdit() {
     if (!selected) return;
-    setEditName(selected.name);
-    setEditNo(selected.account_number);
-    setEditLimit(toUnits(selected.credit_limit || '0') !== 0n ? plainUnits(toUnits(selected.credit_limit)) : '');
-    setEditDay(selected.statement_day ? String(selected.statement_day) : '');
+    const [name, no, limit, day] = editOf(selected);
+    setEditName(name);
+    setEditNo(no);
+    setEditLimit(limit);
+    setEditDay(day);
     setEditing(true);
   }
 
@@ -250,6 +261,7 @@ export default function BankPage() {
       setOk(t('bank.saved'));
       await refresh();
     } catch (err) {
+      await refresh();
       fail(err, t('common.actionFailed'));
     } finally {
       setBusy(false);
@@ -267,6 +279,7 @@ export default function BankPage() {
       if (!on) setTab('register');
       await refresh();
     } catch (err) {
+      await refresh(); // it may have been done all the same
       fail(err, t('common.actionFailed'));
     } finally {
       setBusy(false);
@@ -283,6 +296,7 @@ export default function BankPage() {
       setOk(t('bank.voided'));
       await Promise.all([refresh(), loadRegister()]);
     } catch (err) {
+      await Promise.all([refresh(), loadRegister()]);
       fail(err, t('common.actionFailed'));
     } finally {
       setBusy(false);
@@ -322,10 +336,11 @@ export default function BankPage() {
       });
       depKey.renew();
       setOk(`${t('deposit.done').replace('{amt}', money(res.amount)).replace('{n}', String(depPick.size))} · ${res.doc_no}`);
-      setDepDesc(''); setDepRef('');
+      setDepDesc(''); setDepRef(''); setDepPick(new Set());
       setTab('register');
       await Promise.all([refresh(), loadRegister()]);
     } catch (err) {
+      await Promise.all([refresh(), loadRegister()]);
       fail(err, t('common.actionFailed'));
     } finally {
       setBusy(false);
@@ -430,7 +445,7 @@ export default function BankPage() {
                   <span className="muted small">{t('bank.openingDateHint')}</span>
                 </label>
                 {newError && <div className="error" role="alert">{newError}</div>}
-                <button className="primary" type="submit" disabled={busy}>{accKind === 'credit_card' ? t('card.addCard') : t('bank.addAccount')}</button>
+                <button className="primary" type="submit" disabled={busy || !cur.ready}>{accKind === 'credit_card' ? t('card.addCard') : t('bank.addAccount')}</button>
               </form>
             )}
 
@@ -552,6 +567,7 @@ export default function BankPage() {
               </div>
 
               <div className="admin-msgs">
+                <LoadProblem of={needs} />
                 {error && <div className="error">{error}</div>}
                 {ok && <div className="ok">{ok}</div>}
               </div>
@@ -689,7 +705,7 @@ export default function BankPage() {
               {/* Hidden, not removed: each account's draft stays its own. */}
               {accounts.filter((a) => a.is_active && entering.includes(a.id)).map((a) => (
                 <BankEntry key={a.id} companyID={companyID} account={a} base={cur.base} mode={addMode} shown={tab === 'add' && a.id === selectedId}
-                  books={books} taxCodes={taxCodes} counterOptions={a.id === selectedId ? counterOptions : []}
+                  books={books} ready={allReady(needs)} taxCodes={taxes.data} counterOptions={a.id === selectedId ? counterOptions : []}
                   onDraft={onDraft} onStart={() => { setOk(''); setError(''); }} onPosted={entryPosted} onFailed={entryFailed} />
               ))}
             </>

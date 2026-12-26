@@ -100,6 +100,7 @@ export default function ReportsHome({ companyID, company, loaded }: { companyID:
   }, []);
 
   // ── Key figures ──
+  // Each stands alone: one that does not load shows a dash.
   const [kpi, setKpi] = useState<Kpis>({});
   useEffect(() => {
     if (!loaded) return;

@@ -9,6 +9,7 @@ import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { decimals, isNumber } from '../lib/calc';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { todayStr } from '../lib/fiscalYear';
+import { allReady, useNeeded } from '../lib/needed';
 import { useLang } from '../lib/i18n';
 import { useIdemKey } from '../lib/idempotency';
 import { useLeaveGuard } from '../lib/leaveGuard';
@@ -23,6 +24,7 @@ import { lastBankKey } from '../components/CreateMenu';
 import DocTax, { badTax, type TaxOverrides } from '../components/DocTax';
 import { RateField, useExchangeRate } from '../components/ExchangeRate';
 import LineGrid from '../components/LineGrid';
+import LoadProblem from '../components/LoadProblem';
 import { Combobox as PayeeBox, DatePicker, MessageBar, Select, toast } from '../ui';
 
 interface DraftLine {
@@ -48,7 +50,8 @@ export default function ChequeFormPage() {
   const copy = params.get('copy') ?? '';
   const [round, setRound] = useState(0);
   const [from, setFrom] = useState<WrittenCheque | null>(null);
-  const [accounts, setAccounts] = useState<BankAccount[] | null>(null);
+  const banks = useNeeded(async () => (await listBankAccounts(companyID)).filter((a) => a.kind !== 'credit_card'), [] as BankAccount[], [companyID, round]);
+  const { data: accounts } = banks;
   const [error, setError] = useState('');
   const { company } = useCompany(companyID);
   usePageTitle(t('chq.write'), company?.Name);
@@ -58,7 +61,6 @@ export default function ChequeFormPage() {
     const fail = (e: unknown) => live && setError(e instanceof Error ? e.message : t('common.loadFailed'));
     setFrom(null);
     setError('');
-    listBankAccounts(companyID).then((l) => live && setAccounts(l.filter((a) => a.kind !== 'credit_card'))).catch(fail);
     if (copy) getCheque(companyID, copy).then((c) => live && setFrom(c)).catch(fail);
     return () => {
       live = false;
@@ -66,7 +68,7 @@ export default function ChequeFormPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, copy, round]);
 
-  const ready = accounts !== null && (!copy || round > 0 || from !== null);
+  const ready = banks.ready && (!copy || round > 0 || from !== null);
   return (
     <div className="page">
       <main className="content je-page ar-form chq-write">
@@ -74,14 +76,15 @@ export default function ChequeFormPage() {
           <Link className="ghost back-link" to={`/c/${companyID}/cheques`}><ArrowLeft size={14} /> {t('nav.cheques')}</Link>
           <h1>{t('chq.write')}</h1>
         </header>
+        <LoadProblem of={[banks]} />
         {error && <div className="error" role="alert">{error}</div>}
-        {!ready && !error && <p className="muted">{t('common.loading')}</p>}
+        {!ready && !error && !banks.error && <p className="muted">{t('common.loading')}</p>}
         {ready && accounts.length === 0 && (
           <section className="card"><p className="muted">{t('cheque.noAccount')} <Link to={`/c/${companyID}/bank?new=bank_account`}>{t('nav.bankAccounts')}</Link></p></section>
         )}
         {ready && accounts.length > 0 && (
           <Form key={`${copy}|${round}`} companyID={companyID} accounts={accounts} from={round === 0 ? from : null}
-            wanted={params.get('account') ?? ''} onAnother={() => { setAccounts(null); setRound((n) => n + 1); }} />
+            wanted={params.get('account') ?? ''} onAnother={() => setRound((n) => n + 1)} />
         )}
       </main>
     </div>
@@ -100,8 +103,11 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
   const chart = useChartAccounts(companyID);
   const cur = useCompanyCurrencies(companyID);
   const { books, reload: reloadBooks } = useChequeBooks(companyID);
-  const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
-  const [parties, setParties] = useState<Party[]>([]);
+  const taxes = useNeeded(async () => (await listTaxCodes(companyID)) ?? [], [] as TaxCode[], [companyID]);
+  const people = useNeeded(async () => (await listParties(companyID)) ?? [], [] as Party[], [companyID]);
+  const { data: parties } = people;
+  const needs = [chart, cur, taxes, people];
+  const ready = allReady(needs);
   const [open, setOpen] = useState<DocRow[]>([]);
 
   const [accountID, setAccountID] = useState(() => {
@@ -126,18 +132,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const idemKey = useIdemKey('cheque');
-  const release = useLeaveGuard(touched && !busy);
-
-  useEffect(() => {
-    let live = true;
-    const fail = (e: unknown) => live && setError(e instanceof Error ? e.message : t('common.loadFailed'));
-    listTaxCodes(companyID).then((x) => live && setTaxCodes(x ?? [])).catch(fail);
-    listParties(companyID).then((x) => live && setParties(x ?? [])).catch(fail);
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyID]);
+  const release = useLeaveGuard(touched);
 
   const account = accounts.find((a) => a.id === accountID) ?? accounts[0];
   const currency = account.currency;
@@ -149,7 +144,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
     value: p.name, label: p.name, keywords: [p.email, p.phone].filter(Boolean).join(' '),
     hint: t(p.type === 'customer' ? 'party.customer' : 'party.vendor'),
   })), [parties, t]);
-  const taxOpts = useMemo(() => taxOptions(taxCodes), [taxCodes]);
+  const taxOpts = useMemo(() => taxOptions(taxes.data), [taxes.data]);
   const accountOpts = useMemo(() => postableOptions(chart.accounts, { currency, base: cur.base, bank: false }), [chart.accounts, currency, cur.base]);
   const taxLines = useMemo(() => lines.map((l) => ({ amount: l.amount.replace(/,/g, ''), tax_code: l.tax })), [lines]);
   // A corrected tax amount belongs to the lines it was read against.
@@ -162,6 +157,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
   }, [taxKey]);
 
   // A bill that is already entered is paid with "Pay bills", not again here.
+  // Only a reminder: without an answer there is none.
   const vendorID = party && party.type !== 'customer' ? party.id : '';
   useEffect(() => {
     setOpen([]);
@@ -220,6 +216,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
   }
 
   function problem(): string {
+    if (!ready) return t('load.wait');
     if (!payee.trim()) return t('chq.err.payee');
     if (!number.trim()) return t('chq.err.number');
     if (!date) return t('ar.err.date');
@@ -293,7 +290,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
         </div>
         <div className="fld chq-account">
           <span>{t('cheque.account')}</span>
-          <Select value={accountID} onChange={(v) => { setAccountID(v); setNumber(null); }} ariaLabel={t('cheque.account')}
+          <Select value={accountID} onChange={(v) => { setAccountID(v); setNumber(null); setTouched(true); }} ariaLabel={t('cheque.account')}
             options={accounts.map((a) => ({ value: a.id, label: `${a.gl_code} · ${a.name}${a.currency !== cur.base ? ` (${a.currency})` : ''}` }))} />
           <small className={toUnits(gross) > toUnits(account.balance) ? 'ar-late' : 'muted'}>{t('bank.balance')} {fmtUnits(toUnits(account.balance))} {currency}</small>
         </div>
@@ -303,7 +300,7 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
         </div>
         <div className="fld ar-f">
           <span>{t('doc.date')}</span>
-          <DatePicker value={date} onChange={setDate} ariaLabel={t('doc.date')} />
+          <DatePicker value={date} onChange={(v) => { setDate(v); setTouched(true); }} ariaLabel={t('doc.date')} />
         </div>
       </div>
       <div className="entry-head ar-head">
@@ -361,10 +358,11 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
           <span className="muted small">{t('common.pasteHint')}</span>
         </div>
         <DocTax companyID={companyID} date={date} currency={currency} lines={taxLines} onTotal={setGross} full inclusive={included}
-          overrides={overrides} onOverrides={setOverrides} />
+          overrides={overrides} onOverrides={(o) => { setOverrides(o); setTouched(true); }} />
       </div>
       {toUnits(gross) > 0n && <p className="chq-words" lang="en">{amountInWords(gross)}</p>}
 
+      <LoadProblem of={needs} />
       {error && <div className="error" role="alert">{error}</div>}
       <div className="entry-actions ar-actions">
         <Link className="ghost" to={`/c/${companyID}/cheques`}>{t('common.cancel')}</Link>
@@ -373,8 +371,8 @@ function Form({ companyID, accounts, from, wanted, onAnother }: {
           <b>{fmtUnits(toUnits(gross))} {currency}</b>
           {fx.foreign && <span className="muted small">≈ {fx.inBase(toUnits(gross)) || '—'}</span>}
         </div>
-        <button onClick={() => post(true)} disabled={busy} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>
-        <button className="primary" onClick={() => post(false)} disabled={busy} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : 'ledger.post')}</button>
+        <button onClick={() => post(true)} disabled={busy || !ready} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>
+        <button className="primary" onClick={() => post(false)} disabled={busy || !ready} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : 'ledger.post')}</button>
       </div>
     </section>
   );

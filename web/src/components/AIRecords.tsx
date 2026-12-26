@@ -38,6 +38,7 @@ export default function AIRecords({ companyID }: { companyID: string }) {
     setOpen('');
     setError('');
     load(0);
+    // Without the names the ids are shown.
     listParties(companyID, 'all').then((l) => setNames(Object.fromEntries((l ?? []).map((p) => [p.id, p.name])))).catch(() => {});
   }, [load, companyID]);
 

@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { ComboOption } from '../components/Combobox';
 import { myCompanies } from './api';
+import { useLang } from './i18n';
+import { useNeeded, type Needed } from './needed';
 
 /** Known currency names, per UI language. */
 const NAMES: Record<string, { zh: string; en: string }> = {
@@ -50,28 +52,13 @@ export function normCurrency(v: string): string {
  * foreign currencies enabled under Company › Currencies. `loaded` turns true
  * once the company has been read.
  */
-export function useCompanyCurrencies(companyID: string): { base: string; codes: string[]; loaded: boolean } {
-  const [state, setState] = useState<{ base: string; allowed: string[]; loaded: boolean }>({
-    base: 'CAD',
-    allowed: [],
-    loaded: false,
-  });
-  useEffect(() => {
-    let live = true;
-    myCompanies()
-      .then((r) => {
-        const c = (r.companies ?? []).find((x) => x.ID === companyID);
-        if (!live || !c) return;
-        setState({ base: c.BaseCurrency || 'CAD', allowed: c.AllowedCurrencies ?? [], loaded: true });
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [companyID]);
-  const codes = useMemo(
-    () => [state.base, ...state.allowed.filter((c) => c && c !== state.base)],
-    [state.base, state.allowed],
-  );
-  return { base: state.base, codes, loaded: state.loaded };
+export function useCompanyCurrencies(companyID: string): Needed & { base: string; codes: string[] } {
+  const { t } = useLang();
+  const { data: { base, allowed }, ready, error, reload } = useNeeded(async () => {
+    const c = ((await myCompanies()).companies ?? []).find((x) => x.ID === companyID);
+    if (!c) throw new Error(t('profile.loadFail'));
+    return { base: c.BaseCurrency || 'CAD', allowed: c.AllowedCurrencies ?? [] };
+  }, { base: '', allowed: [] as string[] }, [companyID]);
+  const codes = useMemo(() => [base, ...allowed.filter((c) => c !== base)].filter(Boolean), [base, allowed]);
+  return { base, codes, ready, error, reload };
 }

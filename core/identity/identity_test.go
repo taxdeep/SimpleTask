@@ -1,6 +1,27 @@
 package identity
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+// TestTokenHashIsCheap: every request hashes its session token.
+func TestTokenHashIsCheap(t *testing.T) {
+	token, err := newOpaqueToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := hashToken(token); h == token || len(h) != 43 || h != hashToken(token) {
+		t.Fatalf("hash %q", h)
+	}
+	start := time.Now()
+	for range 1000 {
+		hashToken(token)
+	}
+	if each := time.Since(start) / 1000; each > 50*time.Microsecond {
+		t.Errorf("a token hash takes %v", each)
+	}
+}
 
 func TestHashVerify(t *testing.T) {
 	h, err := HashPassword("secret123")

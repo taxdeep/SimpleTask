@@ -1,4 +1,4 @@
-import { json, request } from './api';
+import { json, request, SLOW } from './api';
 import type { TKey } from './i18n';
 
 // AI (modules/ai): which models serve what is up to system administrators; a
@@ -76,7 +76,7 @@ export const saveAIModel = (id: string, m: { provider_id?: string; name?: string
   request(`/admin/ai/models${id && `/${id}`}`, json(id ? 'PUT' : 'POST', m));
 export const deleteAIModel = (id: string): Promise<AIConfig> => request(`/admin/ai/models/${id}`, { method: 'DELETE' });
 /** id "": the server's own model. */
-export const testAIModel = (id: string): Promise<AITest> => request(id ? `/admin/ai/models/${id}/test` : '/admin/ai/test', { method: 'POST' });
+export const testAIModel = (id: string): Promise<AITest> => request(id ? `/admin/ai/models/${id}/test` : '/admin/ai/test', { method: 'POST', timeoutMs: SLOW });
 export const chooseAIModels = (list: Pick<AIChoice, 'purpose' | 'model_id' | 'backup_id'>[]): Promise<AIConfig> =>
   request('/admin/ai/purposes', json('PUT', list));
 export const aiUsageOfAll = (): Promise<AICompanyUsage[]> => request('/admin/ai/usage');

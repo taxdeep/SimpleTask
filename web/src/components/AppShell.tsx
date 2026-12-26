@@ -1,7 +1,7 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { useLang } from '../lib/i18n';
-import { logout } from '../lib/api';
+import { logout, serverVersion } from '../lib/api';
 import type { Company } from '../lib/types';
 import GlobalSearch from './GlobalSearch';
 import CompanySwitcher from './CompanySwitcher';
@@ -20,6 +20,9 @@ import {
  * The right content area itself is split top/bottom by the consumer (e.g. the
  * dashboard shows "at a glance" cards on top and reports below).
  */
+/** The version this page came with: the first answer after it was loaded. */
+let loadedVersion = '';
+
 export default function AppShell({
   children,
   company,
@@ -113,12 +116,26 @@ export default function AppShell({
   // Every nav item is an exact route, so highlight it only on an exact match.
   // (Home is /c/:id, which must NOT light up on /c/:id/ar.)
   // The running server's version (GET /api/version), shown beside the name.
+  // Coming back to the tab asks again: after an upgrade this page is still the old one.
   const [version, setVersion] = useState('');
+  const [newer, setNewer] = useState('');
   useEffect(() => {
-    fetch('/api/version')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((v) => v && typeof v.version === 'string' && setVersion(v.version))
-      .catch(() => {});
+    let live = true;
+    let asked = 0;
+    const ask = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - asked < 60_000) return;
+      asked = Date.now();
+      // Only a label: without an answer it stays as it is.
+      serverVersion().then((v) => {
+        if (!live) return;
+        loadedVersion ||= v;
+        setVersion(loadedVersion);
+        setNewer(v === loadedVersion ? '' : v);
+      }).catch(() => {});
+    };
+    ask();
+    document.addEventListener('visibilitychange', ask);
+    return () => { live = false; document.removeEventListener('visibilitychange', ask); };
   }, []);
 
   const active = (to: string) => !!to && (location.pathname === to || (/\/(entries|ar|ap|numbering|intake)$/.test(to) && location.pathname.startsWith(`${to}/`)));
@@ -131,6 +148,7 @@ export default function AppShell({
           Citus
           {version && <span className="shell-rail-version" title={`${t('shell.version')} ${version}`}>v{version}</span>}
         </div>
+        {newer && <button type="button" className="shell-rail-newer" onClick={() => window.location.reload()}>{t('shell.newVersion').replace('{v}', newer)}</button>}
         {canCreate && <CreateMenu companyID={companyID!} role={company?.Role ?? ''} />}
         <div className="shell-rail-nav">
         {shown.map((n) => {
@@ -212,7 +230,7 @@ export default function AppShell({
             </div>
             <button
               className="toolbar-link"
-              onClick={async () => { await logout(); window.location.href = '/'; }}
+              onClick={async () => { await logout().catch(() => {}); window.location.href = '/'; }}
             >{t('top.logout')}</button>
           </div>
         </header>

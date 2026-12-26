@@ -144,3 +144,36 @@ func TestPartyRejectsInvalidType(t *testing.T) {
 		t.Fatalf("want ErrInvalidType, got %v", err)
 	}
 }
+
+// TestNameTaken: a name in use is refused as such, by a new party and by a
+// change; a retried form does not make a second party.
+func TestNameTaken(t *testing.T) {
+	pdb, svc := setup(t)
+	ctx := context.Background()
+	in := func(name string) parties.PartyInput {
+		return parties.PartyInput{Type: "customer", Name: name, Currency: "CAD"}
+	}
+	create := func(name string) (p parties.Party, err error) {
+		err = pdb.InTx(ctx, companyID, func(tx platform.Tx) (e error) {
+			p, e = svc.Create(ctx, tx, companyID, in(name))
+			return e
+		})
+		return p, err
+	}
+	if _, err := create("Taken Ltd"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := create("Taken Ltd"); err != parties.ErrNameConflict {
+		t.Errorf("same name again: %v", err)
+	}
+	other, err := create("Other Ltd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pdb.InTx(ctx, companyID, func(tx platform.Tx) error {
+		_, e := svc.Update(ctx, tx, companyID, other.ID, in("Taken Ltd"))
+		return e
+	}); err != parties.ErrNameConflict {
+		t.Errorf("renamed to a name in use: %v", err)
+	}
+}

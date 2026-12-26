@@ -35,12 +35,15 @@ func (s *Server) registerAdmin(r chi.Router) {
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
-// requireUser resolves the session and returns the user id, writing 401 on
-// failure.
+// requireUser returns the acting user, writing the error itself on failure. On
+// company routes the guard has already resolved the session.
 func (s *Server) requireUser(w http.ResponseWriter, req *http.Request) (platform.UserID, bool) {
+	if uid := platform.UserIDFromContext(req.Context()); uid != "" {
+		return uid, true
+	}
 	uid, err := s.currentUser(req)
 	if err != nil {
-		writeErr(w, http.StatusUnauthorized, "auth.required", "login required")
+		writeAuthErr(w, err)
 		return "", false
 	}
 	return uid, true

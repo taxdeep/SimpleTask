@@ -1,4 +1,4 @@
-import { json, request } from './api';
+import { json, request, SLOW } from './api';
 import type { DocRequest } from './docs';
 
 // Statements and vendor bills uploaded for posting (modules/intake). Amounts are signed from
@@ -195,7 +195,7 @@ export function uploadIntake(c: string, kind: DocKind, file: File, accountID = '
   body.append('kind', kind);
   if (accountID) body.append('account_id', accountID);
   body.append('file', file); // last: the server reads the parts in order
-  return request(at(c, '/documents'), { method: 'POST', body });
+  return request(at(c, '/documents'), { method: 'POST', body, timeoutMs: SLOW });
 }
 export const getIntake = (c: string, id: string): Promise<IntakeReview> => request(at(c, `/documents/${id}`));
 /** Checks the document against the books as they are now. */

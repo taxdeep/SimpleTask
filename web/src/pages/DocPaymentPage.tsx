@@ -7,6 +7,7 @@ import { cashAccounts, payFromAccounts, roleAccount, useChartAccounts } from '..
 import { nextCheque, useChequeBooks } from '../lib/cheques';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { todayStr } from '../lib/fiscalYear';
+import { allReady, useNeeded } from '../lib/needed';
 import { useLang, type TKey } from '../lib/i18n';
 import { useIdemKey } from '../lib/idempotency';
 import { useLeaveGuard } from '../lib/leaveGuard';
@@ -18,6 +19,7 @@ import type { Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
 import { DocNumberField } from '../components/DocNumberField';
 import { RateField, useExchangeRate } from '../components/ExchangeRate';
+import LoadProblem from '../components/LoadProblem';
 import { Combobox, DatePicker, Select, toast } from '../ui';
 
 const METHODS = ['', 'cash', 'cheque', 'transfer', 'card', 'other'] as const;
@@ -50,8 +52,11 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
   const navigate = useNavigate();
   const chart = useChartAccounts(companyID);
   const cur = useCompanyCurrencies(companyID);
-  const [customers, setCustomers] = useState<Party[]>([]);
-  const [open, setOpen] = useState<DocRow[] | null>(null);
+  const people = useNeeded(async () => (await listParties(companyID, mod === 'ar' ? 'customer' : 'vendor')) ?? [], [] as Party[], [companyID, mod]);
+  const open = useNeeded(() => openDocs(companyID, mod), [] as DocRow[], [companyID, mod]);
+  const { data: customers } = people;
+  const needs = [chart, cur, people, open];
+  const ready = allReady(needs);
 
   const [contact, setContact] = useState('');
   const [number, setNumber] = useState({ no: '', goOn: false });
@@ -70,29 +75,19 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const idemKey = useIdemKey(mod);
-  const release = useLeaveGuard(touched && !busy);
+  const release = useLeaveGuard(touched);
 
+  // Start with the document this was opened for.
   useEffect(() => {
-    let live = true;
-    const fail = (e: unknown) => live && setError(e instanceof Error ? e.message : t('common.loadFailed'));
-    listParties(companyID, mod === 'ar' ? 'customer' : 'vendor').then((x) => live && setCustomers(x ?? [])).catch(fail);
-    openDocs(companyID, mod).then((list) => {
-      if (!live) return;
-      setOpen(list);
-      const first = list.find((i) => i.id === invoice);
-      if (!first) return;
-      setContact(first.party_id);
-      setCurrency(first.currency);
-      setApplied({ [first.id]: plainUnits(toUnits(first.left)) });
-    }).catch(fail);
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyID, invoice]);
+    const first = open.data.find((i) => i.id === invoice);
+    if (!first) return;
+    setContact(first.party_id);
+    setCurrency(first.currency);
+    setApplied({ [first.id]: plainUnits(toUnits(first.left)) });
+  }, [open.data, invoice]);
 
   const customer = customers.find((p) => p.id === contact);
-  const mine = useMemo(() => (open ?? []).filter((i) => !contact || i.party_id === contact), [open, contact]);
+  const mine = useMemo(() => open.data.filter((i) => !contact || i.party_id === contact), [open.data, contact]);
   // Without a choice: the currency the customer owes in, else the customer's own.
   const currency = currencyPick
     || (contact && mine.length > 0 && !mine.some((i) => i.currency === cur.base) ? mine[0].currency : '')
@@ -155,6 +150,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
   }
 
   function problem(): string {
+    if (!ready) return t('load.wait');
     if (!date) return m('err.date');
     if (amount <= 0n || (typed !== null && !/^\s*\d*[\d,]*\.?\d*\s*$/.test(typed))) return m('err.amount');
     const over = docs.find((d) => toUnits(applied[d.id]) > toUnits(d.left) || toUnits(applied[d.id]) < 0n);
@@ -226,7 +222,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
           onChange={(v) => { setNumber(v); setTouched(true); }} />
         <div className="fld ar-f">
           <span>{m('payDate')}</span>
-          <DatePicker value={date} onChange={setDate} ariaLabel={m('payDate')} />
+          <DatePicker value={date} onChange={(v) => { setDate(v); setTouched(true); }} ariaLabel={m('payDate')} />
         </div>
         <div className="fld ar-f">
           <span>{m('amountPaid')}</span>
@@ -236,19 +232,19 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
         </div>
         <div className="fld ar-cur">
           <span>{t('ledger.currency')}</span>
-          <Select value={currency} onChange={(v) => { setCurrency(v); setApplied({}); }} ariaLabel={t('ledger.currency')} disabled={cur.codes.length <= 1}
+          <Select value={currency} onChange={(v) => { setCurrency(v); setApplied({}); setTouched(true); }} ariaLabel={t('ledger.currency')} disabled={cur.codes.length <= 1}
             options={(cur.codes.includes(currency) ? cur.codes : [currency, ...cur.codes]).map((c) => ({ value: c, label: c }))} />
         </div>
       </div>
       <div className="entry-head ar-head">
         <div className="fld ar-ref">
           <span>{m('cashAcct')}</span>
-          <Select value={account} onChange={setAccount} ariaLabel={m('cashAcct')}
+          <Select value={account} onChange={(v) => { setAccount(v); setTouched(true); }} ariaLabel={m('cashAcct')}
             options={accounts.map((a) => ({ value: a.code, label: `${a.code} · ${a.name}${a.currency !== cur.base ? ` (${a.currency})` : ''}` }))} />
         </div>
         <div className="fld ar-f">
           <span>{m('method')}</span>
-          <Select value={method} onChange={setMethod} ariaLabel={m('method')}
+          <Select value={method} onChange={(v) => { setMethod(v); setTouched(true); }} ariaLabel={m('method')}
             options={METHODS.map((m) => ({ value: m, label: t(`ar.method.${m || 'none'}` as TKey) }))} />
         </div>
         <div className="fld ar-f">
@@ -289,7 +285,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
           </tr>
         </thead>
         <tbody>
-          {docs.length === 0 && <tr><td colSpan={8} className="muted">{open === null ? t('common.loading') : m('noOutstanding')}</td></tr>}
+          {docs.length === 0 && <tr><td colSpan={8} className="muted">{open.ready ? m('noOutstanding') : open.error ? '—' : t('common.loading')}</td></tr>}
           {docs.map((d) => {
             const on = toUnits(applied[d.id]) !== 0n;
             const over = toUnits(applied[d.id]) > toUnits(d.left);
@@ -331,6 +327,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
         </div>
       </div>
 
+      <LoadProblem of={needs} />
       {error && <div className="error" role="alert">{error}</div>}
       <div className="entry-actions ar-actions">
         <Link className="ghost" to={invoice ? `/c/${companyID}/${mod}/${COLL[mod].docs}/${invoice}` : `/c/${companyID}/${mod}`}>{t('common.cancel')}</Link>
@@ -339,8 +336,8 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
           <b>{fmtUnits(amount)} {currency}</b>
           {fx.foreign && <span className="muted small">≈ {fx.inBase(amount) || '—'}</span>}
         </div>
-        <button onClick={() => post(true)} disabled={busy} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>
-        <button className="primary" onClick={() => post(false)} disabled={busy} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : 'ledger.post')}</button>
+        <button onClick={() => post(true)} disabled={busy || !ready} title="Ctrl+Shift+Enter">{t('je.postNew')}</button>
+        <button className="primary" onClick={() => post(false)} disabled={busy || !ready} title="Ctrl+Enter">{t(busy ? 'ledger.posting' : 'ledger.post')}</button>
       </div>
     </section>
   );

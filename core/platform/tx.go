@@ -125,6 +125,12 @@ func (db *DB) userIDFrom(ctx context.Context) UserID {
 	return ""
 }
 
+// UserIDFromContext returns the acting user the company guard resolved, or "".
+func UserIDFromContext(ctx context.Context) UserID {
+	v, _ := ctx.Value(UserIDCtxKey{}).(UserID)
+	return v
+}
+
 // ContextWithUserID attaches the acting user to a context so that InTx can
 // stamp it as app.user_id.
 func ContextWithUserID(ctx context.Context, uid UserID) context.Context {

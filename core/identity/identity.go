@@ -9,6 +9,7 @@ package identity
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -128,7 +129,8 @@ type Session struct {
 type Store interface {
 	UserByEmail(ctx context.Context, tx platform.Tx, email string) (UserRecord, error)
 	InsertSession(ctx context.Context, tx platform.Tx, s SessionRecord) error
-	SessionUser(ctx context.Context, tx platform.Tx, tokenHash string) (platform.UserID, error)
+	// SessionUser resolves a live session, and keeps it alive (SessionTerms).
+	SessionUser(ctx context.Context, tx platform.Tx, tokenHash string, terms SessionTerms) (platform.UserID, error)
 	DeleteSession(ctx context.Context, tx platform.Tx, tokenHash string) error
 	// InsertUser creates a new user. Used by bootstrap and by sysadmin user
 	// administration.
@@ -235,6 +237,18 @@ type Service struct {
 	ttlSec int64
 }
 
+// SessionTerms is how long sessions live. A session in use is extended: when
+// less than half of Idle is left it gets a full Idle again, never past Longest
+// after the login.
+type SessionTerms struct {
+	IdleSec    int64
+	LongestSec int64
+}
+
+// longestSessionSec: after 30 days a new login is needed however much a
+// session is used.
+const longestSessionSec = 30 * 24 * 3600
+
 // NewService constructs the identity service.
 func NewService(store Store, ttlSec int64) *Service {
 	if ttlSec <= 0 {
@@ -329,7 +343,8 @@ func (s *Service) Authenticate(ctx context.Context, tx platform.Tx, token string
 	if token == "" {
 		return "", ErrNotFound
 	}
-	return s.store.SessionUser(ctx, tx, hashToken(token))
+	return s.store.SessionUser(ctx, tx, hashToken(token),
+		SessionTerms{IdleSec: s.ttlSec, LongestSec: max(s.ttlSec, longestSessionSec)})
 }
 
 // Logout revokes a session.
@@ -345,7 +360,10 @@ func newOpaqueToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// hashToken is how a token is stored. A token is 32 random bytes, so nobody can
+// guess it from its hash and a slow password hash would only cost time: it is
+// computed for every request.
 func hashToken(token string) string {
-	b := argon2.IDKey([]byte(token), nil, 1, 64*1024, 1, 32)
-	return base64.RawStdEncoding.EncodeToString(b)
+	b := sha256.Sum256([]byte(token))
+	return base64.RawStdEncoding.EncodeToString(b[:])
 }

@@ -94,6 +94,14 @@ export function friendlyError(body: Partial<ApiError>): string {
       return zh ? '这台服务器还没有配置备份' : 'Backups are not set up on this server';
     case 'backup.failed':
       return `${zh ? '备份失败' : 'The backup failed'}: ${detail(body)}`;
+    case 'server.unavailable':
+      return zh ? '服务器暂时无法处理，请稍后再试' : 'The server cannot answer right now; try again in a moment';
+    case 'request.too_large':
+      return zh ? '内容太多，服务器没有接收，请分几次提交' : 'This is more than the server accepts at once; split it up';
+    case 'auth.failed':
+      return zh ? '邮箱或密码不正确' : 'Wrong email or password';
+    case 'parties.name_conflict':
+      return zh ? '已有同名的客户或供应商' : 'A customer or vendor with this name already exists';
     case 'auth.required':
       return zh ? '登录已失效，请重新登录' : 'Session expired, please log in again';
     case 'gl.bad_entry_type':
@@ -393,6 +401,7 @@ const PAYROLL_ERRORS: Record<string, [string, string]> = {
   'filing.bad_rpp_number': ['退休金计划登记号为七位数字', 'A pension plan registration number has seven digits'],
   'filing.version_conflict': ['申报资料已被他人修改，请刷新后重试', 'The filing details were changed by someone else; reload'],
   'filing.bad_year': ['年份无效', 'Invalid year'],
+  'remittance.duplicate': ['这笔缴款已经记录过。如果确实付了两次，请填写不同的参考号', 'This payment is already recorded. If you did pay twice, give them different references'],
   'remittance.bad_amount': ['汇款金额需大于 0，最多两位小数', 'The amount must be positive with at most two decimals'],
   't4.no_rates': ['没有该年份的 CRA 扣缴表，无法生成 T4', 'No CRA payroll tables for that year'],
   't4.bad_amount': ['金额最多两位小数', 'Amounts take at most two decimals'],
@@ -574,60 +583,134 @@ const ALLOC_ERRORS: Record<string, [string, string]> = {
   empty: ['请至少填写一笔核销金额', 'Enter at least one amount to allocate'],
 };
 
-/** RequestError.code when no answer came. */
-export const NO_ANSWER = 'network';
-
-/** What the server refused, with its code for those who can do something about it. */
+/**
+ * What the server refused, with its code for those who can do something about
+ * it, or why no usable answer came: net.offline, net.timeout, net.failed,
+ * net.bad_response. `status` is 0 when there was no answer.
+ */
 export class RequestError extends Error {
-  constructor(message: string, readonly code: string) {
+  constructor(message: string, readonly code: string, readonly status = 0) {
     super(message);
   }
 }
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  // Without an answer nobody knows whether a write was done: say so, so that
-  // it is looked up instead of entered again.
-  const writes = !!init?.method && init.method !== 'GET';
-  const noAnswer = () => {
-    const zh = (document.documentElement.lang || 'zh') !== 'en';
-    return new RequestError(writes
-      ? zh ? '没有收到服务器的回复，这次操作可能已经入账或保存，请先核对列表' : 'No answer from the server. This may already be recorded: check the list first'
-      : zh ? '连接不上服务器，请检查网络后重试' : 'Cannot reach the server; check the connection and try again', NO_ANSWER);
-  };
+const inChinese = () => (document.documentElement.lang || 'zh') !== 'en';
+
+const NO_ANSWER: Record<string, [string, string]> = {
+  'net.offline': ['电脑没有连上网络', 'This computer is offline'],
+  'net.timeout': ['服务器太久没有回复', 'The server took too long to answer'],
+  'net.failed': ['连接不上服务器', 'Cannot reach the server'],
+  'net.bad_response': ['服务器的回复不完整', 'The answer from the server was incomplete'],
+};
+
+/** Without an answer nobody knows whether a write was done: say so, and whether sending it again is safe. */
+function noAnswer(code: string, init: Sending): RequestError {
+  const zh = inChinese() ? 0 : 1;
+  const next: [string, string] = !writes(init) ? ['，请稍后重试', '; try again in a moment']
+    // The server returns what it already recorded under the same key.
+    : typeof init.body === 'string' && /"idempotency_key":"[^"]/.test(init.body)
+      ? ['，这一笔可能已经入账。再点一次是安全的，不会重复入账', '. This may already be recorded; sending it again is safe and records nothing twice']
+      : ['，这次操作可能已经完成。请先核对，再决定要不要重做', '. This may already be done: check before doing it again'];
+  return new RequestError(NO_ANSWER[code][zh] + next[zh], code);
+}
+
+/** Why a fetch, or reading its body, failed. */
+function lostCode(e: unknown): string {
+  if (e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError')) return 'net.timeout';
+  if (navigator.onLine === false) return 'net.offline';
+  return e instanceof SyntaxError ? 'net.bad_response' : 'net.failed';
+}
+
+export interface Sending extends RequestInit {
+  /** How long to wait for the answer; 30 seconds for a read, a minute for a write. */
+  timeoutMs?: number;
+}
+/** For what takes the server long: uploads, backups, asking an AI service. */
+export const SLOW = 5 * 60_000;
+const writes = (init: Sending) => !!init.method && init.method !== 'GET';
+
+// ── Session ended ────────────────────────────────────────────────────────────
+// The page stays as it is, with what was typed in it, while the user logs in
+// again (components/ReloginHost). Reads then go on by themselves; what was to
+// be saved was refused before anything was done, and is left to the user.
+
+let askLogin: (() => Promise<void>) | null = null;
+let asking: Promise<void> | null = null;
+/** Logins since the page was opened: an answer to a request from before the last one says nothing now. */
+let logins = 0;
+
+/** Says who asks for a login when the session has ended; returns how to take that back. */
+export function onSessionEnd(ask: () => Promise<void>): () => void {
+  askLogin = ask;
+  return () => { if (askLogin === ask) askLogin = null; };
+}
+function loginAgain(): Promise<void> {
+  asking ??= askLogin!().then(() => { logins++; }).finally(() => { asking = null; });
+  return asking;
+}
+class SessionEnded extends RequestError {}
+
+/** Text only a developer can read. */
+const TECHNICAL = /SQLSTATE|violates |constraint "|pgx|\bpq:|dial tcp|context (canceled|deadline)/;
+
+/** One request; the answer is good, or an error is thrown. */
+async function send(path: string, init: Sending): Promise<Response> {
+  const since = logins;
+  const { timeoutMs = writes(init) ? 60_000 : 30_000, ...rest } = init;
   let res: Response;
   try {
-    res = await fetch(BASE + path, {
-      credentials: 'same-origin',
-      ...init,
-    });
+    res = await fetch(BASE + path, { credentials: 'same-origin', signal: AbortSignal.timeout(timeoutMs), ...rest });
   } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') throw e;
-    throw noAnswer();
+    throw noAnswer(lostCode(e), init);
   }
+  if (res.ok) return res;
   // A proxy's answer in place of the server's.
-  if ([502, 503, 504].includes(res.status) && !res.headers.get('Content-Type')?.includes('json')) throw noAnswer();
-  if (!res.ok) {
-    let body: Partial<ApiError> = {};
-    try {
-      body = await res.json();
-    } catch {
-      // non-JSON error
+  if ([502, 503, 504].includes(res.status) && !res.headers.get('Content-Type')?.includes('json')) throw noAnswer('net.failed', init);
+  let body: Partial<ApiError> = {};
+  try {
+    body = await res.json();
+  } catch {
+    // non-JSON error
+  }
+  const zh = inChinese();
+  if (res.status === 401 && askLogin && path !== '/me' && path !== '/auth/login') {
+    if (since === logins) void loginAgain().catch(() => {});
+    throw new SessionEnded(zh ? '登录已失效，这次没有保存。重新登录后请再点一次' : 'Your session has ended and nothing was saved. Log in again, then press the button once more', 'auth.required', 401);
+  }
+  const known = friendlyError(body);
+  if (!known && (res.status >= 500 || TECHNICAL.test(body.message ?? ''))) {
+    console.error(`${init.method ?? 'GET'} ${path}: ${res.status} ${body.code ?? ''} ${body.message ?? ''}`);
+    throw new RequestError(zh ? '服务器出错，请稍后再试' : 'Something went wrong on the server; try again later', body.code ?? '', res.status);
+  }
+  throw new RequestError(known || body.message || (zh ? `请求失败 (${res.status})` : `Request failed (${res.status})`), body.code ?? '', res.status);
+}
+
+/** Reads waiting for a login, by path: a page that asks every few seconds waits once. */
+const waiting = new Map<string, Promise<unknown>>();
+
+export async function request<T>(path: string, init: Sending = {}): Promise<T> {
+  let res: Response;
+  try {
+    res = await send(path, init);
+  } catch (e) {
+    if (!(e instanceof SessionEnded) || writes(init)) throw e;
+    let again = waiting.get(path) as Promise<T> | undefined;
+    if (!again) {
+      again = (asking ?? Promise.resolve()).then(() => {
+        waiting.delete(path); // it may have to wait once more
+        return request<T>(path, init);
+      });
+      waiting.set(path, again);
     }
-    // Session expired or revoked (e.g. user deactivated): reload so the app
-    // shows the login screen. /me and login handle their own 401s.
-    if (res.status === 401 && path !== '/me' && path !== '/auth/login') {
-      window.location.assign('/');
-    }
-    const zh = (document.documentElement.lang || 'zh') !== 'en';
-    throw new RequestError(friendlyError(body) || body.message || (zh ? `请求失败 (${res.status})` : `Request failed (${res.status})`), body.code ?? '');
+    return again;
   }
   if (res.status === 204) {
     return undefined as T;
   }
   try {
     return (await res.json()) as T;
-  } catch {
-    throw noAnswer(); // cut off half way
+  } catch (e) {
+    throw noAnswer(lostCode(e), init); // cut off half way
   }
 }
 
@@ -662,6 +745,11 @@ export async function login(email: string, password: string): Promise<{ expires:
 /** POST /api/auth/logout — clears the session cookie. */
 export async function logout(): Promise<void> {
   await request('/auth/logout', { method: 'POST' });
+}
+
+/** GET /api/version — the version the server runs. */
+export async function serverVersion(): Promise<string> {
+  return (await request<{ version: string }>('/version')).version;
 }
 
 /** GET /api/me — current user id and whether they are a system administrator. */
@@ -1163,7 +1251,7 @@ export async function listBackups(): Promise<Backups> {
 }
 
 export async function createBackup(): Promise<Backups> {
-  return request('/admin/backups', { method: 'POST' });
+  return request('/admin/backups', { method: 'POST', timeoutMs: SLOW });
 }
 
 export async function deleteBackup(name: string): Promise<Backups> {
@@ -1723,13 +1811,15 @@ export async function listRates(companyID: string, currency: string, from: strin
 
 /** Fetches a file and hands it to the browser to save, under the name the server gives it. */
 async function saveFile(path: string): Promise<void> {
-  const res = await fetch(BASE + path, { method: 'POST', credentials: 'same-origin' });
-  if (!res.ok) {
-    let body: Partial<ApiError> = {};
-    try { body = await res.json(); } catch { /* non-JSON error */ }
-    throw new Error(friendlyError(body) || body.message || String(res.status));
+  const init: Sending = { method: 'POST', timeoutMs: SLOW };
+  const res = await send(path, init);
+  let file: Blob;
+  try {
+    file = await res.blob();
+  } catch (e) {
+    throw noAnswer(lostCode(e), init);
   }
-  const url = URL.createObjectURL(await res.blob());
+  const url = URL.createObjectURL(file);
   const a = document.createElement('a');
   a.href = url;
   a.download = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'download';

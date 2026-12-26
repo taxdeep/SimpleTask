@@ -1424,3 +1424,11 @@ label.ai-check input { width: auto; }
 .ai-server { font-size: 13px; }
 .ai-assign select { width: 100%; max-width: 320px; }
 .ai-assign td { vertical-align: top; }
+
+/* Asking for a login over the page: above every other dialog. */
+.relogin { z-index: calc(var(--z-dialog) + 1); }
+.relogin label { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.relogin .error { margin: 12px 0 0; }
+.load-problem { margin-bottom: 12px; }
+.load-problem button { margin-left: 6px; padding: 2px 10px; }
+.shell-rail-newer { margin: 0 12px 8px; padding: 6px 8px; border: 0; border-radius: 6px; background: #b45309; color: #fff; font-size: 12px; text-align: left; cursor: pointer; }

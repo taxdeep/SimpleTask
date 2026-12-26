@@ -256,6 +256,20 @@ func (s *Service) AddRemittance(ctx context.Context, tx platform.Tx, in Remittan
 	if len(in.Reference) > 100 {
 		return Remittances{}, fail("remittance.bad_reference", "the reference is too long")
 	}
+	// One at a time, so that a form sent twice is seen as the same payment. Two
+	// real payments of one amount on one day differ in their reference.
+	if err := serialize(ctx, tx); err != nil {
+		return Remittances{}, fmt.Errorf("payroll: lock remittances: %w", err)
+	}
+	var twice bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM payroll.remittances
+		WHERE company_id = $1 AND period_end = $2::date AND paid_on = $3::date AND amount = $4 AND reference = $5)`,
+		string(tx.CompanyID()), in.PeriodEnd, in.PaidOn, in.Amount.String(), in.Reference).Scan(&twice); err != nil {
+		return Remittances{}, fmt.Errorf("payroll: look for the same remittance: %w", err)
+	}
+	if twice {
+		return Remittances{}, fail("remittance.duplicate", "this payment is already recorded")
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO payroll.remittances (company_id, period_end, paid_on, amount, reference, created_by)
 		VALUES ($1, $2::date, $3::date, $4, $5, NULLIF($6,'')::uuid)`,

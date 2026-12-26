@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { FileText, Store, Trash2, UploadCloud } from 'lucide-react';
 import { friendlyError, listBankAccounts } from '../lib/api';
 import { useLatest } from '../lib/latest';
+import LoadProblem from '../components/LoadProblem';
+import { useNeeded } from '../lib/needed';
 import { useLang, type TKey } from '../lib/i18n';
 import {
   discardIntake, intakeOverview, isReading, listIntake, retryIntake, uploadIntake,
@@ -35,7 +37,8 @@ export default function IntakePage() {
 
   const [s, setS] = useState<IntakeOverview | null>(null);
   const [docs, setDocs] = useState<IntakeDoc[] | null>(null);
-  const [banks, setBanks] = useState<BankAccount[]>([]);
+  const bankList = useNeeded(async () => ((await listBankAccounts(companyID)) ?? []).filter((b) => b.is_active), [] as BankAccount[], [companyID]);
+  const { data: banks } = bankList;
   const [kind, setKind] = useState<DocKind>(() => (localStorage.getItem(KIND_KEY) === 'bill' ? 'bill' : 'statement'));
   const [account, setAccount] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
@@ -52,7 +55,6 @@ export default function IntakePage() {
     setDocs(null);
     setErrors([]);
     intakeOverview(companyID).then(setS).catch((e) => setErrors([message(e)]));
-    listBankAccounts(companyID).then((l) => setBanks((l ?? []).filter((b) => b.is_active))).catch(() => {});
     load();
   }, [companyID, load]);
 
@@ -111,6 +113,7 @@ export default function IntakePage() {
           <Link to="merchants" className="act"><Store size={14} /> {t('merchant.title')}</Link>
         </header>
         <p className="muted ik-intro">{t('intake.intro')}</p>
+        <LoadProblem of={[bankList]} optional />
         {errors.length > 0 && <MessageBar key={errors.join()} tone="error" onDismiss={() => setErrors([])}>{errors.map((e) => <div key={e}>{e}</div>)}</MessageBar>}
         {s && !s.storage && <MessageBar tone="warning">{t('intake.noStorage')}</MessageBar>}
         {noAI && (
