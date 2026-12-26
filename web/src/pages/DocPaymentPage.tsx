@@ -15,6 +15,7 @@ import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import { hasBadDate } from '../lib/validity';
 import { NO_AUTOFILL } from '../lib/noAutofill';
 import { usePageTitle } from '../lib/pageTitle';
+import { partyPath } from '../lib/parties';
 import { partyOptions } from '../lib/partyLabel';
 import type { Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
@@ -27,29 +28,32 @@ import ActionError from '../components/ActionError';
 
 const METHODS = ['', 'cash', 'cheque', 'transfer', 'card', 'other'] as const;
 
-/** Receive or make a payment and apply it to invoices or bills (?doc=<id> starts with one ticked). */
+/** Receive or make a payment and apply it to invoices or bills (?doc=<id> starts with one ticked, ?party=<id> with a customer or vendor). */
 export default function DocPaymentPage({ mod }: { mod: Mod }) {
   const { companyID = '' } = useParams();
   const [params] = useSearchParams();
+  const { t } = useLang();
   const m = useDocText(mod);
   const { company } = useCompany(companyID);
   const [round, setRound] = useState(0);
   const invoice = params.get('doc') ?? '';
+  /** Opened from a customer's or vendor's page. */
+  const party = params.get('party') ?? '';
   usePageTitle(m('new.payments'), company?.Name);
   return (
     <div className="page">
       <main className="content je-page ar-form">
         <header className="page-head">
-          <Link className="ghost back-link" to={`/c/${companyID}/${mod}`}><ArrowLeft size={14} /> {m('back')}</Link>
+          <Link className="ghost back-link" to={party ? partyPath(companyID, mod, party) : `/c/${companyID}/${mod}`}><ArrowLeft size={14} /> {party ? t(mod === 'ar' ? 'party.customer' : 'party.vendor') : m('back')}</Link>
           <h1>{m('new.payments')}</h1>
         </header>
-        <Form key={`${invoice}|${round}`} mod={mod} companyID={companyID} invoice={round === 0 ? invoice : ''} onAnother={() => setRound((n) => n + 1)} />
+        <Form key={`${invoice}|${round}`} mod={mod} companyID={companyID} invoice={round === 0 ? invoice : ''} party={party} onAnother={() => setRound((n) => n + 1)} />
       </main>
     </div>
   );
 }
 
-function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: string; invoice: string; onAnother: () => void }) {
+function Form({ mod, companyID, invoice, party, onAnother }: { mod: Mod; companyID: string; invoice: string; party: string; onAnother: () => void }) {
   const { t } = useLang();
   const m = useDocText(mod);
   const navigate = useNavigate();
@@ -97,6 +101,11 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
     setCurrency(first.currency);
     setApplied({ [first.id]: plainUnits(toUnits(first.left)) });
   }, [open.data, invoice]);
+  useEffect(() => {
+    if (!party || begun.current || !people.data.some((p) => p.id === party)) return;
+    begun.current = true;
+    setContact(party);
+  }, [people.data, party]);
 
   const customer = customers.find((p) => p.id === contact);
   const mine = useMemo(() => open.data.filter((i) => !contact || i.party_id === contact), [open.data, contact]);
@@ -343,7 +352,7 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
       <LoadProblem of={needs} />
       <ActionError text={error} />
       <div className="entry-actions ar-actions">
-        <Link className="ghost" to={invoice ? `/c/${companyID}/${mod}/${COLL[mod].docs}/${invoice}` : `/c/${companyID}/${mod}`}>{t('common.cancel')}</Link>
+        <Link className="ghost" to={invoice ? `/c/${companyID}/${mod}/${COLL[mod].docs}/${invoice}` : party ? partyPath(companyID, mod, party) : `/c/${companyID}/${mod}`}>{t('common.cancel')}</Link>
         <div className="totals">
           <span className="lbl">{m('amountPaid')}</span>
           <b>{fmtUnits(amount)} {currency}</b>

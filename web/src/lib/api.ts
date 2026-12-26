@@ -114,6 +114,8 @@ export function friendlyError(body: Partial<ApiError>): string {
       return zh ? '邮箱或密码不正确' : 'Wrong email or password';
     case 'parties.name_conflict':
       return zh ? '已有同名的客户或供应商' : 'A customer or vendor with this name already exists';
+    case 'parties.not_found':
+      return zh ? '找不到这个客户或供应商' : 'Customer or vendor not found';
     case 'auth.required':
       return zh ? '登录已失效，请重新登录' : 'Session expired, please log in again';
     case 'gl.bad_entry_type':

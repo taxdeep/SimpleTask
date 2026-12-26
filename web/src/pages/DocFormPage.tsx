@@ -5,6 +5,7 @@ import DocForm, { type DocFormKind } from '../components/DocForm';
 import { getDoc, useDocText, type Doc, type Mod } from '../lib/docs';
 import { useLang } from '../lib/i18n';
 import { usePageTitle } from '../lib/pageTitle';
+import { partyPath } from '../lib/parties';
 import { useCompany } from '../lib/useCompany';
 import ActionError from '../components/ActionError';
 
@@ -15,6 +16,8 @@ export default function DocFormPage({ mod, kind }: { mod: Mod; kind: DocFormKind
   const { t } = useLang();
   const m = useDocText(mod);
   const source = params.get(kind === 'credits' ? 'from' : 'copy') ?? '';
+  /** Opened from a customer's or vendor's page. */
+  const party = params.get('party') ?? '';
   const [round, setRound] = useState(0);
   const [doc, setDoc] = useState<Doc | null>(null);
   const [error, setError] = useState('');
@@ -36,19 +39,19 @@ export default function DocFormPage({ mod, kind }: { mod: Mod; kind: DocFormKind
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, source]);
 
-  const list = `/c/${companyID}/${mod}${kind === 'credits' ? '?tab=credits' : ''}`;
+  const list = party ? partyPath(companyID, mod, party) : `/c/${companyID}/${mod}${kind === 'credits' ? '?tab=credits' : ''}`;
   const from = source && round === 0 ? doc : null;
   return (
     <div className="page">
       <main className="content je-page ar-form">
         <header className="page-head">
-          <Link className="ghost back-link" to={list}><ArrowLeft size={14} /> {m('back')}</Link>
+          <Link className="ghost back-link" to={list}><ArrowLeft size={14} /> {party ? t(mod === 'ar' ? 'party.customer' : 'party.vendor') : m('back')}</Link>
           <h1>{m(`new.${kind}`)}</h1>
         </header>
         <ActionError text={error} />
         {source && round === 0 && !doc
           ? !error && <p className="muted">{t('common.loading')}</p>
-          : <DocForm key={`${kind}|${source}|${round}`} mod={mod} kind={kind} companyID={companyID} from={from} list={list}
+          : <DocForm key={`${kind}|${source}|${round}`} mod={mod} kind={kind} companyID={companyID} from={from} party={party} list={list}
             onAnother={kind === 'credits' && from ? undefined : () => setRound((n) => n + 1)} />}
       </main>
     </div>

@@ -20,7 +20,9 @@ import DocFormPage from './pages/DocFormPage';
 import DocPaymentPage from './pages/DocPaymentPage';
 import DocDetailPage from './pages/DocDetailPage';
 import AdminPage from './pages/AdminPage';
-import PartiesPage from './pages/PartiesPage';
+import PartyListPage from './pages/PartyListPage';
+import PartyNewPage from './pages/PartyNewPage';
+import PartyPage from './pages/PartyPage';
 import BankPage from './pages/BankPage';
 import BankTransferPage from './pages/BankTransferPage';
 import ChartAccountPage from './pages/ChartAccountPage';
@@ -327,7 +329,23 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         path="/c/:companyID/customers"
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
-            <PartiesPage key="customer" kind="customer" />
+            <PartyListPage key="ar" mod="ar" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/customers/new"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <PartyNewPage key="ar" mod="ar" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/customers/:partyID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <PartyPage key="ar" mod="ar" />
           </CompanyRoute>
         }
       />
@@ -335,7 +353,23 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         path="/c/:companyID/vendors"
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
-            <PartiesPage key="vendor" kind="vendor" />
+            <PartyListPage key="ap" mod="ap" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/vendors/new"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <PartyNewPage key="ap" mod="ap" />
+          </CompanyRoute>
+        }
+      />
+      <Route
+        path="/c/:companyID/vendors/:partyID"
+        element={
+          <CompanyRoute isSysadmin={isSysadmin}>
+            <PartyPage key="ap" mod="ap" />
           </CompanyRoute>
         }
       />

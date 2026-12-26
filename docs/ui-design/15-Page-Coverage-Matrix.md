@@ -35,7 +35,7 @@
 | # | 路由（前缀 `/c/:id`） | 取代 / 来源 | Page ID | 模板 | 设计文档 | 任务 | 阶段 |
 |---|---|---|---|---|---|---|---|
 | B1 | `/ar` | `ArPage.tsx` | P-AR-HUB | T-HUB | [pages/P-AR-HUB.md](pages/P-AR-HUB.md) | TASK-105、145 | BL-1 / BL-4 |
-| B2 | `/ar/customers…` | `PartiesPage.tsx`（客户） | P-AR-CUSTOMER | T-DOCLIST + T-PARTY360 | [pages/P-AR-CUSTOMER.md](pages/P-AR-CUSTOMER.md) | TASK-104、143 | BL-1 |
+| B2 | `/customers…`（设计为 `/ar/customers…`） | `PartyListPage` `PartyPage` `PartyNewPage`（v0.43 已实现） | P-AR-CUSTOMER | T-DOCLIST + T-PARTY360 | [pages/P-AR-CUSTOMER.md](pages/P-AR-CUSTOMER.md) | TASK-104、143 | BL-1 |
 | B3 | `/ar/quotes…` | 新 | P-AR-QUOTE | T-DOCLIST + T-DOC | [pages/P-AR-QUOTE.md](pages/P-AR-QUOTE.md) | TASK-131 | BL-3 |
 | B4 | `/ar/orders…` | 新 | P-AR-ORDER | T-DOCLIST + T-DOC | [pages/P-AR-ORDER.md](pages/P-AR-ORDER.md) | TASK-132 | BL-3 |
 | B5 | `/ar/invoices…` | `ArPage.tsx` 发票 + 列表 | P-AR-INVOICE | T-DOCLIST + T-DOC | [pages/P-AR-INVOICE.md](pages/P-AR-INVOICE.md) | TASK-102 | BL-1 |
@@ -45,7 +45,7 @@
 | B9 | `/ar/aging` | 新 | P-AR-AGING | T-AGING | [pages/P-AR-AGING.md](pages/P-AR-AGING.md) | TASK-141、143 | BL-4 |
 | B10 | `/ar/settings` | 新 | P-AR-SETTINGS | T-SETTINGS | [pages/P-AR-SETTINGS.md](pages/P-AR-SETTINGS.md) | TASK-124 | BL-2 |
 | B11 | `/ap` | `ApPage.tsx` | P-AP-HUB | T-HUB | [pages/P-AP-HUB.md](pages/P-AP-HUB.md) | TASK-115、145 | BL-1 / BL-4 |
-| B12 | `/ap/vendors…` | `PartiesPage.tsx`（供应商） | P-AP-VENDOR | T-DOCLIST + T-PARTY360 | [pages/P-AP-VENDOR.md](pages/P-AP-VENDOR.md) | TASK-114 | BL-1 |
+| B12 | `/vendors…`（设计为 `/ap/vendors…`） | 同 B2（v0.43 已实现） | P-AP-VENDOR | T-DOCLIST + T-PARTY360 | [pages/P-AP-VENDOR.md](pages/P-AP-VENDOR.md) | TASK-114 | BL-1 |
 | B13 | `/ap/orders…` | 新 | P-AP-ORDER | T-DOCLIST + T-DOC | [pages/P-AP-ORDER.md](pages/P-AP-ORDER.md) | TASK-133 | BL-3 |
 | B14 | `/ap/bills…` | `ApPage.tsx` 账单 + 列表 | P-AP-BILL | T-DOCLIST + T-DOC | [pages/P-AP-BILL.md](pages/P-AP-BILL.md) | TASK-112 | BL-1 |
 | B15 | `/ap/payments…` | `ApPage.tsx` 付款、`AllocationPanel.tsx` | P-AP-PAYMENT | T-DOCLIST + T-DOC §8 | [pages/P-AP-PAYMENT.md](pages/P-AP-PAYMENT.md) | TASK-113 | BL-1 |

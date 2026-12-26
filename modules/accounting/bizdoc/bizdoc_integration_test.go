@@ -753,18 +753,55 @@ func TestPartyBalances(t *testing.T) {
 	num(t, "acme credit_limit", acme["credit_limit"], "5000")
 	beta := items[1].(map[string]any)
 	num(t, "beta balance", beta["balance"], "0")
+	// Its USD invoice of 200, late, less the USD receipt of 50.
+	wantOthers := func(what string, v any) {
+		t.Helper()
+		l, _ := v.([]any)
+		if len(l) != 1 || l[0].(map[string]any)["currency"] != "USD" {
+			t.Fatalf("%s others: %v", what, v)
+		}
+		num(t, what+" USD balance", l[0].(map[string]any)["balance"], "150")
+		num(t, what+" USD overdue", l[0].(map[string]any)["overdue"], "200")
+	}
+	wantOthers("list", beta["others"])
+	if l, ok := acme["others"].([]any); !ok || len(l) != 0 {
+		t.Fatalf("acme others: %v", acme["others"])
+	}
+	count(t, "customers total_count", page["total_count"], 2)
+	totals := page["totals"].([]any)
+	if len(totals) != 2 || totals[0].(map[string]any)["currency"] != "CAD" || totals[1].(map[string]any)["currency"] != "USD" {
+		t.Fatalf("customer totals: %v", totals)
+	}
+	num(t, "CAD total", totals[0].(map[string]any)["balance"], "1100")
+	num(t, "USD total", totals[1].(map[string]any)["balance"], "150")
 	sc := page["status_counts"].(map[string]any)
-	for k, want := range map[string]int{"all": 2, "inactive": 1, "has_balance": 1, "overdue": 1} {
+	for k, want := range map[string]int{"all": 2, "inactive": 1, "has_balance": 2, "overdue": 2} {
 		count(t, "customers status_counts."+k, sc[k], want)
 	}
 	items, _ = e.list("/ar/customers?limit=10&status=has_balance")
-	if len(items) != 1 {
+	if len(items) != 2 {
 		t.Fatalf("has_balance: %v", items)
+	}
+	// By currency: Beta is a CAD customer that owes USD.
+	for cur, want := range map[string]int{"CAD": 2, "USD": 1, "EUR": 0} {
+		items, page = e.list("/ar/customers?limit=10&currency=" + cur)
+		if len(items) != want {
+			t.Fatalf("currency %s: %v", cur, items)
+		}
+		count(t, cur+" total_count", page["total_count"], want)
 	}
 	items, _ = e.list("/ar/customers?limit=10&status=inactive")
 	if len(items) != 1 || items[0].(map[string]any)["name"] != "Quiet Co" {
 		t.Fatalf("inactive customers: %v", items)
 	}
+	// q also finds a tax number, an address or a note.
+	taxed := e.party("customer", "Taxed Co", map[string]any{"tax_reg_no": "77123RT", "address": "9 Pier Rd", "notes": "pays late"})
+	for _, q := range []string{"77123", "pier+rd", "PAYS"} {
+		if items, _ = e.list("/ar/customers?limit=10&q=" + q); len(items) != 1 {
+			t.Fatalf("q %s: %v", q, items)
+		}
+	}
+	e.ok(200, "DELETE", "/parties/"+taxed, nil)
 	items, _ = e.list("/ar/customers?limit=10&sort=-balance")
 	if items[0].(map[string]any)["name"] != "Acme Ltd" {
 		t.Fatalf("sort -balance: %v", items)
@@ -796,6 +833,7 @@ func TestPartyBalances(t *testing.T) {
 	// Beta's USD receipt is outside its CAD balance; not a vendor-only party.
 	s = e.ok(200, "GET", "/ar/customers/"+d.beta+"/summary", nil)
 	num(t, "beta unallocated", s["unallocated"], "0")
+	wantOthers("summary", s["others"])
 	if s["credit_limit"] != nil || s["available_credit"] != nil {
 		t.Fatalf("no limit: %v", s)
 	}

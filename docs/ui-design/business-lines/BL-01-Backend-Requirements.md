@@ -192,6 +192,7 @@
 | `GET /parties/{id}/summary` | `GET /ar/customers/{id}/summary?as_of=`、`GET /ap/vendors/{id}/summary?as_of=` |
 
 - `/ar/customers` `/ap/vendors`：参数 `q`（名称、邮箱、电话、联系人）、`status`（`active` 缺省、`inactive`、`has_balance`、`overdue`；后两者只计启用的往来单位）、`currency`、`sort`（`party` 缺省、`balance`、`overdue`，可加 `-`）、`cursor` `limit`。总是返回信封；`totals[]` = `{ currency, balance, overdue }`；`status_counts` = `{ all, active, inactive, has_balance, overdue }`，其中 `all` = 启用的条数（状态条「全部」，P-AR-CUSTOMER §9）。行字段：`id type name contact_name email phone currency is_active payment_terms_days credit_limit balance overdue unallocated`。
+- v0.43 起：列表行与 `summary` 增加 `others`（`[{currency, balance, overdue}]`，往来单位币种以外的余额）；`totals`、`has_balance`、`overdue`、`currency` 都包括其他币种；`q` 另外匹配税号、两个地址和备注。
 - 余额口径：只计**往来单位币种**的单据与收付款；`balance` = 未结单据余额 − 未核销收付款 − 未使用贷项（BL-2 起；负数 = 预收 / 预付）；`overdue` = 到期日早于今天的未结余额；作废单据不计。
 - `summary`：`{ party_id, currency, as_of, balance, overdue, unallocated, credit_limit, available_credit, ytd_from, ytd_sales, last_payment_date, open_docs[≤5]{id,number,date,due_date,total,balance,status} }`。`as_of` 只排除其后日期的单据与收付款，核销按当前状态计（近似值）；`ytd_sales` 自 `as_of` 所在财年首日（按总账期间；无期间时取 1 月 1 日）起累计，AP 同名字段表示本年采购（OQ-BL-182 按此处理）；无信用额度时 `credit_limit` `available_credit` 为 `null`。非本线类型的往来单位 → 404 `{L}.not_found`。
 - `core/parties` 自身：`GET /parties/{id}`（含已停用）；`POST /parties/{id}/activate`（名称已被其他启用记录占用 → 409 `parties.name_conflict`）；`GET /parties?kind=` 带 `limit` 或 `cursor` 时返回信封并支持 `q` `status`（`active` 缺省 / `inactive` / `all`）`sort`（`name` / `-name`），不带时仍为旧的启用记录数组。

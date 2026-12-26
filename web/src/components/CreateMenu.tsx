@@ -88,13 +88,13 @@ export default function CreateMenu({ companyID, role }: { companyID: string; rol
       { key: 'create.invoice', to: `${base}/ar/invoices/new?new=invoice` },
       { key: 'create.receipt', to: `${base}/ar/receipts/new?new=receipt` },
       { key: 'create.credit', to: `${base}/ar/credits/new?new=credit` },
-      { key: 'create.customer', to: `${base}/customers?new=party` },
+      { key: 'create.customer', to: `${base}/customers/new?new=party` },
     ] },
     { key: 'create.group.purchases', items: [
       { key: 'create.bill', to: `${base}/ap/bills/new?new=bill` },
       { key: 'create.payment', to: `${base}/ap/payments/new?new=payment` },
       { key: 'create.vcredit', to: `${base}/ap/credits/new?new=credit` },
-      { key: 'create.vendor', to: `${base}/vendors?new=party` },
+      { key: 'create.vendor', to: `${base}/vendors/new?new=party` },
     ] },
     { key: 'create.group.bank', items: banks ? banking : [] },
     { key: 'create.group.other', items: [

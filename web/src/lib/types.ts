@@ -252,6 +252,12 @@ export interface Party {
   payment_terms_days?: number | null;
   /** Tax code new document lines start with ("" = none). */
   default_tax_code?: string;
+  /** Account they start with ("" = the usual one). */
+  default_account?: string;
+  contact_name?: string;
+  /** What a customer may owe; null: no limit. */
+  credit_limit?: string | null;
+  shipping_address?: string;
   version: number;
 }
 
@@ -266,6 +272,12 @@ export interface PartyInput {
   currency: string;
   notes: string;
   default_tax_code?: string;
+  /** Left out: as it was. */
+  default_account?: string;
+  contact_name?: string;
+  payment_terms_days?: number | null;
+  credit_limit?: string | null;
+  shipping_address?: string;
   /** The version the edit started from. */
   version?: number;
 }

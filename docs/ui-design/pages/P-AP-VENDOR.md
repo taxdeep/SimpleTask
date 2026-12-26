@@ -25,6 +25,8 @@ AP **没有**「催收记录」Tab（BL-00 §2.3、UI-TPL-P360-007）。
 
 现有：`web/src/pages/PartiesPage.tsx`，`kind="vendor"`（其余同 P-AR-CUSTOMER §3）。目标文件同 P-AR-CUSTOMER §3（同一组件；`CollectionNotes.tsx` 不用于本页）。`/c/:id/vendors`（含查询串）按 UI-BL-022 重定向到 `/c/:id/ap/vendors`。
 
+**v0.43 已实现**，与客户页共用一套组件；与设计不一致处见 [P-AR-CUSTOMER §20](P-AR-CUSTOMER.md)。路由保留 `/vendors…`，`PartiesPage.tsx` 已删除。
+
 ## 4. 继承的页面模板
 
 同 P-AR-CUSTOMER §4。

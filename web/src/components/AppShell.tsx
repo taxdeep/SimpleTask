@@ -134,7 +134,7 @@ export default function AppShell({
     return () => { live = false; document.removeEventListener('visibilitychange', ask); };
   }, []);
 
-  const active = (to: string) => !!to && (location.pathname === to || (/\/(entries|ar|ap|numbering|intake)$/.test(to) && location.pathname.startsWith(`${to}/`)));
+  const active = (to: string) => !!to && (location.pathname === to || (/\/(entries|ar|ap|customers|vendors|numbering|intake)$/.test(to) && location.pathname.startsWith(`${to}/`)));
 
   return (
     <div className="shell">

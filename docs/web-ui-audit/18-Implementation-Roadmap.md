@@ -158,7 +158,7 @@
 > - 录入表格里的原生日期格，以及窄屏下银行批量表格的说明列：阶段 4。
 > - 密度开关（WEB-042）：控件高度已统一，可以做，尚未排期。
 >
-> 客户与供应商页面的重做（[P-AR-CUSTOMER](../ui-design/pages/P-AR-CUSTOMER.md)、[P-AP-VENDOR](../ui-design/pages/P-AP-VENDOR.md)）不在本路线图各阶段内，建议作为 v0.43 单独做，待负责人决定。
+> 客户与供应商页面的重做（[P-AR-CUSTOMER](../ui-design/pages/P-AR-CUSTOMER.md)、[P-AP-VENDOR](../ui-design/pages/P-AP-VENDOR.md)）不在本路线图各阶段内，已作为 v0.43 单独完成，与设计的差别见 [P-AR-CUSTOMER §20](../ui-design/pages/P-AR-CUSTOMER.md)。同一版本修正了所有选项卡文字偏低的问题，并给录入表格的文字格补上读屏名称。
 
 **目标**：每个概念只剩一个组件，并补上错误边界和前端测试。
 

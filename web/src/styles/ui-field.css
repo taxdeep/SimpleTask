@@ -54,6 +54,11 @@
   height: 16px;
   line-height: 16px;
   font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.ui-field--left .ui-field-msg[role='alert'] {
   color: var(--color-error);
 }
 

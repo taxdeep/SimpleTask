@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { listParties } from '../lib/api';
 import { COLL, CREATE, KINDS, newPath, pageDocs, useDocText, type DocKind, type DocPage, type DocRow, type Mod } from '../lib/docs';
 import { todayStr } from '../lib/fiscalYear';
@@ -11,6 +11,7 @@ import { useLatest } from '../lib/latest';
 import { useRefreshOnFocus } from '../lib/refresh';
 import { useUrlText } from '../lib/useUrlText';
 import { usePageTitle } from '../lib/pageTitle';
+import { partyPath } from '../lib/parties';
 import { partyOptions } from '../lib/partyLabel';
 import { PRESETS, presetRange, type Preset } from '../lib/reportPeriods';
 import type { Party } from '../lib/types';
@@ -18,6 +19,7 @@ import { useCompany } from '../lib/useCompany';
 import { AllocStatusBadge, Combobox, DatePicker, DocStatusBadge, Select } from '../ui';
 import ActionError from '../components/ActionError';
 import EmptyRow from '../components/EmptyRow';
+import SortHead from '../components/SortHead';
 
 const PAGE = 50;
 /** Status filters per list; the value is what the server is asked for. */
@@ -200,18 +202,9 @@ export default function DocListPage({ mod }: { mod: Mod }) {
     );
   }
 
-  function head(label: string, by: string, num = false) {
-    const dir = sort === by ? 'up' : sort === `-${by}` ? 'down' : '';
-    // Dates and amounts start with the latest / largest; text from A.
-    const first = by === 'number' || by === 'party' || by === 'due' ? by : `-${by}`;
-    return (
-      <th className={num ? 'num' : undefined} aria-sort={dir === 'up' ? 'ascending' : dir === 'down' ? 'descending' : undefined}>
-        <button type="button" className="ar-sort" onClick={() => patch({ sort: dir === '' ? first : dir === 'up' ? `-${by}` : by })}>
-          {label}{dir === 'up' && <ArrowUp size={14} aria-hidden />}{dir === 'down' && <ArrowDown size={14} aria-hidden />}
-        </button>
-      </th>
-    );
-  }
+  // Dates and amounts start with the latest / largest; text and due dates from the first.
+  const head = (label: string, by: string, num = false) =>
+    <SortHead label={label} by={by} num={num} down={by === 'date' || num} sort={sort} onSort={(s) => patch({ sort: s })} />;
 
   return (
     <div className="page">
@@ -312,7 +305,7 @@ export default function DocListPage({ mod }: { mod: Mod }) {
                       {/* Our number is automatic; the vendor's is the one on paper. */}
                       {mod === 'ap' && r.reference && <span className="muted small"> · {r.reference}</span>}
                     </td>
-                    <td>{r.party_name || '—'}</td>
+                    <td>{r.party_id ? <Link className="quiet" to={partyPath(companyID, mod, r.party_id)} onClick={(e) => e.stopPropagation()}>{r.party_name}</Link> : '—'}</td>
                     <td className="nowrap">{r.date}</td>
                     {inv && (
                       <td className="nowrap">

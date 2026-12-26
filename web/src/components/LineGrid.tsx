@@ -324,6 +324,7 @@ export default function LineGrid<T>({
                       <input
                         className={`cell cell-${col.kind ?? 'text'}`}
                         type={col.kind === 'date' ? 'date' : 'text'}
+                        aria-label={typeof col.title === 'string' ? col.title : undefined}
                         inputMode={col.kind === 'amount' || col.kind === 'int' ? 'decimal' : undefined}
                         value={val}
                         placeholder={col.placeholder}

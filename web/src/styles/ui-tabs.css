@@ -56,14 +56,15 @@
 
 /* Hidden bold ghost prevents layout shift when selection changes weight. */
 .ui-tab-label {
-  display: grid;
-  grid-area: 1 / 1;
+  display: inline-flex;
+  flex-direction: column;
   white-space: nowrap;
 }
 
 .ui-tab-label::after {
   content: attr(data-label);
-  grid-area: 1 / 1;
+  height: 0;
+  overflow: hidden;
   font-weight: var(--font-weight-semibold);
   visibility: hidden;
   pointer-events: none;

@@ -34,7 +34,7 @@
 | 路由（前缀 `/c/:id`） | 现有源文件 | Page ID | 模板 | 文档 |
 |---|---|---|---|---|
 | `/ar` | `ArPage.tsx`（被取代） | P-AR-HUB | T-HUB | [P-AR-HUB.md](P-AR-HUB.md) |
-| `/ar/customers…` | `PartiesPage.tsx`（被取代） | P-AR-CUSTOMER | T-DOCLIST + T-PARTY360 | [P-AR-CUSTOMER.md](P-AR-CUSTOMER.md) |
+| `/customers…`（设计为 `/ar/customers…`） | `PartyListPage` `PartyPage` `PartyNewPage`（v0.43） | P-AR-CUSTOMER | T-DOCLIST + T-PARTY360 | [P-AR-CUSTOMER.md](P-AR-CUSTOMER.md) |
 | `/ar/quotes…` | —（新） | P-AR-QUOTE | T-DOCLIST + T-DOC | [P-AR-QUOTE.md](P-AR-QUOTE.md) |
 | `/ar/orders…` | —（新） | P-AR-ORDER | T-DOCLIST + T-DOC | [P-AR-ORDER.md](P-AR-ORDER.md) |
 | `/ar/invoices…` | `ArPage.tsx` | P-AR-INVOICE | T-DOCLIST + T-DOC | [P-AR-INVOICE.md](P-AR-INVOICE.md) |
@@ -44,7 +44,7 @@
 | `/ar/aging` | —（新） | P-AR-AGING | T-AGING | [P-AR-AGING.md](P-AR-AGING.md) |
 | `/ar/settings` | —（新） | P-AR-SETTINGS | T-SETTINGS | [P-AR-SETTINGS.md](P-AR-SETTINGS.md) |
 | `/ap` | `ApPage.tsx`（被取代） | P-AP-HUB | T-HUB | [P-AP-HUB.md](P-AP-HUB.md) |
-| `/ap/vendors…` | `PartiesPage.tsx`（被取代） | P-AP-VENDOR | T-DOCLIST + T-PARTY360 | [P-AP-VENDOR.md](P-AP-VENDOR.md) |
+| `/vendors…`（设计为 `/ap/vendors…`） | 同上（v0.43） | P-AP-VENDOR | T-DOCLIST + T-PARTY360 | [P-AP-VENDOR.md](P-AP-VENDOR.md) |
 | `/ap/orders…` | —（新） | P-AP-ORDER | T-DOCLIST + T-DOC | [P-AP-ORDER.md](P-AP-ORDER.md) |
 | `/ap/bills…` | `ApPage.tsx` | P-AP-BILL | T-DOCLIST + T-DOC | [P-AP-BILL.md](P-AP-BILL.md) |
 | `/ap/payments…` | `ApPage.tsx`、`AllocationPanel.tsx` | P-AP-PAYMENT | T-DOCLIST + T-DOC §8 | [P-AP-PAYMENT.md](P-AP-PAYMENT.md) |

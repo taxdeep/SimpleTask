@@ -4,7 +4,7 @@ import { Plus } from 'lucide-react';
 import { createParty, listParties, listTaxCodes, type TaxCode } from '../lib/api';
 import { decimals, isNumber } from '../lib/calc';
 import { COLL, CREATE, pageDocs, postDoc, useDocText, type Doc, type DocRequest, type Mod } from '../lib/docs';
-import { postableOptions, useChartAccounts } from '../lib/accounts';
+import { postableAccounts, postableOptions, useChartAccounts } from '../lib/accounts';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { addMonths, todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
@@ -14,6 +14,7 @@ import { fmtUnits, plainUnits, toUnits } from '../lib/money';
 import { hasBadDate } from '../lib/validity';
 import { allReady, useNeeded } from '../lib/needed';
 import { NO_AUTOFILL } from '../lib/noAutofill';
+import { partySummary } from '../lib/parties';
 import { partyOptions, taxOptions } from '../lib/partyLabel';
 import { addDays } from '../lib/reportPeriods';
 import type { Party, PartyInput } from '../lib/types';
@@ -42,7 +43,7 @@ const FIELDS = ['account', 'description', 'qty', 'unit_price', 'tax'] as const;
 let nextId = 1;
 /** The account a new line starts with: sales, or general expenses. */
 const DEFAULT_ACCOUNT: Record<Mod, string> = { ar: '4000', ap: '6000' };
-const mkLine = (mod: Mod, tax = ''): DraftLine => ({ id: nextId++, account: DEFAULT_ACCOUNT[mod], description: '', qty: '1', unit_price: '', tax });
+const mkLine = (mod: Mod, tax = '', account = DEFAULT_ACCOUNT[mod]): DraftLine => ({ id: nextId++, account, description: '', qty: '1', unit_price: '', tax });
 const isBlank = (l: DraftLine) => !l.unit_price.trim() && !l.description.trim();
 /** "2.5000" → "2.5": what the server stores, without the padding. */
 const trim0 = (s: string) => (s.includes('.') ? s.replace(/\.?0+$/, '') : s);
@@ -60,12 +61,14 @@ export interface DocStart extends DocRequest {
  * The form of an invoice, a bill or a credit: blank, a copy of or a credit
  * against `from`, or filled in from a file (`start`, whose page posts it).
  */
-export default function DocForm({ mod, kind, companyID, from, start, list, onAnother, onPost }: {
+export default function DocForm({ mod, kind, companyID, from, start, party = '', list, onAnother, onPost }: {
   mod: Mod;
   kind: DocFormKind;
   companyID: string;
   from?: Doc | null;
   start?: DocStart;
+  /** The customer or vendor a blank form starts with. */
+  party?: string;
   /** Where Cancel leads. */
   list: string;
   /** Posting and starting another; without it there is no such button. */
@@ -139,17 +142,49 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
     setLines(fn);
   }
   const update = (id: number, p: Partial<DraftLine>) => change((ls) => ls.map((l) => (l.id === id ? { ...l, ...p } : l)));
-  const newLine = () => mkLine(mod, customer?.default_tax_code ?? '');
+  /** The account a party's lines start with: its own, where this side can use it. */
+  const accountOf = (p?: Party) => {
+    const a = p?.default_account;
+    const own = a && postableAccounts(chart.accounts, { types: mod === 'ar' ? ['income'] : ['expense', 'asset'], bank: false }).some((x) => x.code === a);
+    return own ? a : DEFAULT_ACCOUNT[mod];
+  };
+  const newLine = () => mkLine(mod, customer?.default_tax_code ?? '', accountOf(customer));
   const addLine = () => change((ls) => [...ls, newLine()]);
 
-  /** Pick the customer; untaxed lines take its default tax code. */
+  /** Take the customer: untaxed lines get its default tax code, blank ones its account. */
+  function takeCustomer(id: string) {
+    setContact(id);
+    // What was read from a file already says what is taxed, and where it goes.
+    if (start) return;
+    const p = customers.find((x) => x.id === id);
+    const [was, account, tax] = [accountOf(customer), accountOf(p), p?.default_tax_code];
+    setLines((ls) => ls.map((l) => ({ ...l, tax: l.tax || tax || '', account: isBlank(l) && l.account === was ? account : l.account })));
+  }
   function pickCustomer(id: string) {
     setTouched(true);
-    setContact(id);
-    // What was read from a file already says what is taxed.
-    const tax = start ? '' : customers.find((p) => p.id === id)?.default_tax_code;
-    if (tax) setLines((ls) => ls.map((l) => (l.tax ? l : { ...l, tax })));
+    takeCustomer(id);
   }
+  // Opened from a customer's page.
+  const begun = useRef(false);
+  useEffect(() => {
+    if (!ready || begun.current) return;
+    begun.current = true;
+    if (party && !contact && customers.some((p) => p.id === party)) takeCustomer(party);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+
+  // A customer with a credit limit: what it owes already.
+  const limited = mod === 'ar' && !credit && customer?.credit_limit != null && currency === customer.currency ? customer.id : '';
+  const [owes, setOwes] = useState<{ id: string; balance: string } | null>(null);
+  useEffect(() => {
+    if (!limited) return;
+    let live = true;
+    // Without an answer there is no warning; posting does not depend on it.
+    partySummary(companyID, mod, limited).then((s) => live && setOwes({ id: limited, balance: s.balance })).catch(() => {});
+    return () => { live = false; };
+  }, [companyID, mod, limited]);
+  const limit = toUnits(customer?.credit_limit);
+  const after = owes && owes.id === limited && toUnits(gross) > 0n ? toUnits(owes.balance) + toUnits(gross) : 0n;
 
   /** Add the vendor printed on the file and take it. */
   async function addParty() {
@@ -379,6 +414,11 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
           overrides={mod === 'ap' ? overrides : undefined} onOverrides={mod === 'ap' ? (o) => { setOverrides(o); setTouched(true); } : undefined} />
       </div>
 
+      {after > limit && limited && (
+        <p className="je-warn" role="status">
+          {t('party.overLimit').replace('{limit}', fmtUnits(limit)).replace('{balance}', fmtUnits(toUnits(owes?.balance))).replace('{after}', `${fmtUnits(after)} ${currency}`)}
+        </p>
+      )}
       <LoadProblem of={needs} />
       <ActionError text={error} />
       <div className="entry-actions ar-actions">

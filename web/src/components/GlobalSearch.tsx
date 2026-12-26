@@ -265,7 +265,7 @@ export default function GlobalSearch({ companyID, pages }: { companyID?: string;
           group: 'parties', id: p.id,
           title: p.name,
           subtitle: [kind, p.email, p.phone].filter(Boolean).join(' · '),
-          to: `/c/${cid}/${page}?q=${encodeURIComponent(p.name)}`,
+          to: `/c/${cid}/${page}/${p.id}`,
           fields: [p.name, p.email, p.phone, p.tax_reg_no, p.notes],
         });
       }

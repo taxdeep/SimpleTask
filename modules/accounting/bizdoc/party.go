@@ -3,6 +3,7 @@ package bizdoc
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -32,7 +33,7 @@ type PartySpec struct {
 }
 
 // PartyRow is one row of the party list with balances. Amounts are in the
-// party's currency: documents in other currencies are not included.
+// party's currency; what it has in other currencies is in Others.
 type PartyRow struct {
 	ID               string  `json:"id"`
 	Type             string  `json:"type"`
@@ -49,6 +50,8 @@ type PartyRow struct {
 	Balance     string `json:"balance"`
 	Overdue     string `json:"overdue"`
 	Unallocated string `json:"unallocated"`
+	// Others: the balances in currencies other than the party's.
+	Others json.RawMessage `json:"others"`
 }
 
 func (s PartySpec) typeList() string {
@@ -59,28 +62,38 @@ func (s PartySpec) typeList() string {
 	return "(" + strings.Join(q, ",") + ")"
 }
 
-// balanceJoin computes, per party p, its open, overdue and unallocated
-// amounts as of the SQL date expression asOf.
+// balanceJoin computes, per party p, as of the SQL date expression asOf, its
+// balance, overdue and unallocated amounts in its own currency, and what it
+// has in any other currency (others, a JSON array of PartyTotal). Balance =
+// open documents − unallocated payments − unused credit notes.
 func (s PartySpec) balanceJoin(asOf string) string {
 	return fmt.Sprintf(`
 		LEFT JOIN LATERAL (
-			SELECT COALESCE(sum(d.total - d.amount_paid), 0) AS open,
-			       COALESCE(sum(d.total - d.amount_paid) FILTER (WHERE d.due_date < %[1]s), 0) AS overdue
-			FROM %[2]s d
-			WHERE d.company_id = p.company_id AND d.%[3]s = p.id AND d.status <> 'void'
-			  AND d.currency = p.currency AND d.%[4]s <= %[1]s) b ON true
-		LEFT JOIN LATERAL (
-			SELECT COALESCE(sum(x.amount - COALESCE(al.amt, 0)), 0) AS unallocated
-			FROM %[5]s x
-			LEFT JOIN LATERAL (SELECT sum(a.amount) AS amt FROM %[6]s a WHERE a.payment_id = x.id) al ON true
-			WHERE x.company_id = p.company_id AND x.%[7]s = p.id AND x.status <> 'void'
-			  AND x.currency = p.currency AND x.payment_date <= %[1]s) u ON true
-		LEFT JOIN LATERAL (
-			SELECT COALESCE(sum(x.total - COALESCE(al.amt, 0)), 0) AS unused
-			FROM %[8]s x
-			LEFT JOIN LATERAL (SELECT sum(a.amount) AS amt FROM %[9]s a WHERE a.credit_id = x.id) al ON true
-			WHERE x.company_id = p.company_id AND x.%[10]s = p.id AND x.status <> 'void'
-			  AND x.currency = p.currency AND x.issue_date <= %[1]s) c ON true`,
+			SELECT COALESCE(sum(c.balance) FILTER (WHERE c.currency = p.currency), 0) AS balance,
+			       COALESCE(sum(c.overdue) FILTER (WHERE c.currency = p.currency), 0) AS overdue,
+			       COALESCE(sum(c.unallocated) FILTER (WHERE c.currency = p.currency), 0) AS unallocated,
+			       COALESCE(json_agg(json_build_object('currency', c.currency, 'balance', c.balance::text, 'overdue', c.overdue::text)
+			                ORDER BY c.currency) FILTER (WHERE c.currency <> p.currency AND (c.balance <> 0 OR c.overdue <> 0)), '[]') AS others,
+			       COALESCE(bool_or(c.balance <> 0), false) AS has_balance,
+			       COALESCE(bool_or(c.overdue > 0), false) AS has_overdue
+			FROM (
+				SELECT m.currency, sum(m.open - m.unused) AS balance, sum(m.overdue) AS overdue, sum(m.unused) AS unallocated
+				FROM (
+					SELECT d.currency, d.total - d.amount_paid AS open,
+					       CASE WHEN d.due_date < %[1]s THEN d.total - d.amount_paid ELSE 0 END AS overdue, 0 AS unused
+					FROM %[2]s d
+					WHERE d.company_id = p.company_id AND d.%[3]s = p.id AND d.status <> 'void' AND d.%[4]s <= %[1]s
+					UNION ALL
+					SELECT x.currency, 0, 0, x.amount - COALESCE((SELECT sum(a.amount) FROM %[6]s a WHERE a.payment_id = x.id), 0)
+					FROM %[5]s x
+					WHERE x.company_id = p.company_id AND x.%[7]s = p.id AND x.status <> 'void' AND x.payment_date <= %[1]s
+					UNION ALL
+					SELECT x.currency, 0, 0, x.total - COALESCE((SELECT sum(a.amount) FROM %[9]s a WHERE a.credit_id = x.id), 0)
+					FROM %[8]s x
+					WHERE x.company_id = p.company_id AND x.%[10]s = p.id AND x.status <> 'void' AND x.issue_date <= %[1]s
+				) m GROUP BY m.currency
+			) c
+		) b ON true`,
 		asOf, s.Docs, s.DocParty, s.DocDate, s.Payments, s.Allocs, s.PayParty,
 		s.Credits, s.CreditAllocs, s.CreditParty)
 }
@@ -88,21 +101,17 @@ func (s PartySpec) balanceJoin(asOf string) string {
 var partyStatus = map[string]string{
 	"active":      "p.is_active",
 	"inactive":    "NOT p.is_active",
-	"has_balance": "p.is_active AND (b.open - (u.unallocated + c.unused)) <> 0",
-	"overdue":     "p.is_active AND b.overdue > 0",
+	"has_balance": "p.is_active AND b.has_balance",
+	"overdue":     "p.is_active AND b.has_overdue",
 }
 
 var partySorts = map[string]string{
 	"party":   "lower(p.name)",
 	"name":    "lower(p.name)",
-	"balance": "(b.open - (u.unallocated + c.unused))",
+	"balance": "b.balance",
 	"overdue": "b.overdue",
 }
 
-// ListParties lists the line's parties with balances (BL-01 §2.8). Status
-// values: active (the default when none is given), inactive, has_balance,
-// overdue (the last two only count active parties). status_counts.all is
-// the number of active parties.
 // PartyTotal is one per-currency sum over the filtered parties.
 type PartyTotal struct {
 	Currency string `json:"currency"`
@@ -119,6 +128,10 @@ type PartyPage struct {
 	StatusCounts map[string]int `json:"status_counts"`
 }
 
+// ListParties lists the line's parties with balances (BL-01 §2.8). Status
+// values: active (the default when none is given), inactive, has_balance,
+// overdue (the last two only count active parties, and any currency).
+// status_counts.all is the number of active parties.
 func ListParties(ctx context.Context, tx platform.Tx, s PartySpec, companyID platform.CompanyID, v url.Values) (PartyPage, error) {
 	q, err := ParseQuery(v)
 	if err != nil {
@@ -146,10 +159,11 @@ func ListParties(ctx context.Context, tx platform.Tx, s PartySpec, companyID pla
 	base.conds = append(base.conds, "p.party_type IN "+s.typeList())
 	if q.Q != "" {
 		pat := "%" + escapeLike(q.Q) + "%"
-		base.add("(p.name ILIKE ? OR p.email ILIKE ? OR p.phone ILIKE ? OR p.contact_name ILIKE ?)", pat, pat, pat, pat)
+		base.add("concat_ws(E'\\n', p.name, p.contact_name, p.email, p.phone, p.tax_reg_no, p.address, p.shipping_address, p.notes) ILIKE ?", pat)
 	}
 	if q.Currency != "" {
-		base.add("p.currency = ?", q.Currency)
+		// Its own currency, or one it has a balance in.
+		base.add("? IN (SELECT p.currency UNION ALL SELECT o->>'currency' FROM json_array_elements(b.others) o)", q.Currency)
 	}
 	w := base.clone()
 	var ors []string
@@ -168,7 +182,7 @@ func ListParties(ctx context.Context, tx platform.Tx, s PartySpec, companyID pla
 	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
 		SELECT p.id::text, p.party_type, p.name, p.contact_name, p.email, p.phone, p.currency, p.is_active,
 		       p.payment_terms_days, p.credit_limit::text,
-		       (b.open - (u.unallocated + c.unused))::text, b.overdue::text, (u.unallocated + c.unused)::text
+		       b.balance::text, b.overdue::text, b.unallocated::text, b.others
 		FROM %s WHERE %s ORDER BY %s%s LIMIT $%d OFFSET $%d`,
 		from, w.sql(), sortExpr, dir, len(w.args)+1, len(w.args)+2), args...)
 	if err != nil {
@@ -178,8 +192,9 @@ func ListParties(ctx context.Context, tx platform.Tx, s PartySpec, companyID pla
 		var r PartyRow
 		var terms sql.NullInt64
 		var limit sql.NullString
+		var others []byte
 		if err := rows.Scan(&r.ID, &r.Type, &r.Name, &r.ContactName, &r.Email, &r.Phone, &r.Currency, &r.IsActive,
-			&terms, &limit, &r.Balance, &r.Overdue, &r.Unallocated); err != nil {
+			&terms, &limit, &r.Balance, &r.Overdue, &r.Unallocated, &others); err != nil {
 			rows.Close()
 			return PartyPage{}, err
 		}
@@ -190,6 +205,7 @@ func ListParties(ctx context.Context, tx platform.Tx, s PartySpec, companyID pla
 		if limit.Valid {
 			r.CreditLimit = &limit.String
 		}
+		r.Others = others
 		page.Items = append(page.Items, r)
 	}
 	rows.Close()
@@ -203,8 +219,14 @@ func ListParties(ctx context.Context, tx platform.Tx, s PartySpec, companyID pla
 	}
 
 	rows, err = tx.QueryContext(ctx, fmt.Sprintf(`
-		SELECT p.currency, count(*), COALESCE(sum(b.open - (u.unallocated + c.unused)), 0)::text, COALESCE(sum(b.overdue), 0)::text
-		FROM %s WHERE %s GROUP BY 1 ORDER BY 1`, from, w.sql()), w.args...)
+		SELECT x.currency, count(*) FILTER (WHERE x.own), sum(x.balance)::text, sum(x.overdue)::text
+		FROM %s CROSS JOIN LATERAL (
+			SELECT p.currency, b.balance, b.overdue, true AS own
+			UNION ALL
+			SELECT o.currency, o.balance, o.overdue, false
+			FROM json_to_recordset(b.others) AS o(currency text, balance numeric, overdue numeric)
+		) x
+		WHERE %s GROUP BY 1 ORDER BY 1`, from, w.sql()), w.args...)
 	if err != nil {
 		return PartyPage{}, fmt.Errorf("bizdoc: party totals: %w", err)
 	}
@@ -260,6 +282,8 @@ type Summary struct {
 	YTDSales        string    `json:"ytd_sales"`
 	LastPaymentDate *string   `json:"last_payment_date"`
 	OpenDocs        []OpenDoc `json:"open_docs"`
+	// Others: the balances in currencies other than the party's.
+	Others json.RawMessage `json:"others"`
 }
 
 // ErrPartyNotFound is returned when the party does not exist or is not of a
@@ -280,21 +304,23 @@ func PartySummary(ctx context.Context, tx platform.Tx, s PartySpec, partyID, asO
 	}
 	var out Summary
 	var limit, avail, lastPay sql.NullString
+	var others []byte
 	err := tx.QueryRowContext(ctx, fmt.Sprintf(`
 		WITH a AS (SELECT COALESCE(NULLIF($2,'')::date, current_date) AS d)
 		SELECT p.id::text, p.currency, (SELECT d FROM a)::text,
-		       (b.open - (u.unallocated + c.unused))::text, b.overdue::text, (u.unallocated + c.unused)::text,
-		       p.credit_limit::text, (p.credit_limit - (b.open - (u.unallocated + c.unused)))::text
+		       b.balance::text, b.overdue::text, b.unallocated::text,
+		       p.credit_limit::text, (p.credit_limit - b.balance)::text, b.others
 		FROM parties.parties p %s
 		WHERE p.id = $1::uuid AND p.company_id = $3::uuid AND p.party_type IN %s`,
 		s.balanceJoin("(SELECT d FROM a)"), s.typeList()), partyID, asOf, string(tx.CompanyID())).
-		Scan(&out.PartyID, &out.Currency, &out.AsOf, &out.Balance, &out.Overdue, &out.Unallocated, &limit, &avail)
+		Scan(&out.PartyID, &out.Currency, &out.AsOf, &out.Balance, &out.Overdue, &out.Unallocated, &limit, &avail, &others)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Summary{}, ErrPartyNotFound
 	}
 	if err != nil {
 		return Summary{}, fmt.Errorf("bizdoc: party summary: %w", err)
 	}
+	out.Others = others
 	if limit.Valid {
 		out.CreditLimit = &limit.String
 		out.AvailableCredit = &avail.String

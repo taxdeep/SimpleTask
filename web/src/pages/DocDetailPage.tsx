@@ -10,6 +10,7 @@ import { useLatest } from '../lib/latest';
 import { useLang, type TKey } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
+import { partyPath } from '../lib/parties';
 import { useCompany } from '../lib/useCompany';
 import { printPath } from '../lib/cheques';
 import { useRefreshOnFocus } from '../lib/refresh';
@@ -167,7 +168,7 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
                 </h1>
                 <p className="je-memo">
                   {d.party_id
-                    ? <Link to={`${base}?${new URLSearchParams({ ...(inv ? {} : { tab: COLL[mod][kind] }), party: d.party_id })}`}>{d.party_name}</Link>
+                    ? <Link to={partyPath(companyID, mod, d.party_id)}>{d.party_name}</Link>
                     : <span className="muted">{m('noParty')}</span>}
                 </p>
               </div>

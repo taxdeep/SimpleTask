@@ -464,6 +464,24 @@ Tabs 在其阶段之前**不渲染**（不是 Disabled）：BL-1 时只有「交
 12. 与 P-AP-VENDOR 截图叠加：除替换表内容外完全重合。
 13. `PartiesPage.tsx` 已删除；`/c/:id/customers?q=x` 重定向到 `/c/:id/ar/customers?q=x`。
 
+## 20. 实际实现（v0.43）
+
+本页已实现，与 P-AP-VENDOR 共用一套组件。**与上文不一致处以本节为准。**
+
+源文件：`pages/PartyListPage.tsx`、`pages/PartyNewPage.tsx`、`pages/PartyPage.tsx`；`components/party/` 下的 `PartyForm`、`PartyActivity`、`PartyOpen`、`Amounts`；`lib/parties.ts`、`lib/partyActivity.ts`。`PartiesPage.tsx` 已删除。
+
+| 项目 | 设计 | 实现 | 原因 |
+|---|---|---|---|
+| 路由 | `/ar/customers…`、`/ap/vendors…` | 保留 `/customers…`、`/vendors…`；`/customers?new=party` 转到 `/customers/new` | 现有链接与收藏不失效；全站改路由应一次完成 |
+| 「交易」Tab 排序 | 日期升序，滚动到最后一行（DD-BL-180） | 日期降序，最新在最上面，每行仍显示当时的余额 | 不用滚动就能看到最近的交易；第一行余额 = 余额卡 |
+| 外币余额 | 只按往来单位币种 | 其他币种的余额和逾期另起一行显示；列表合计、「有余额」「有逾期」「币种」筛选都包括它们 | 否则本币客户的美元发票会显示为余额 0 |
+| 只看逾期 | `?tab=open&overdue=1` | `?tab=open&late=1` | — |
+| 信用额度 | 显示在 360 | 另外在开票时提醒超额，不阻止过账 | — |
+| 默认科目、税码 | 保存在资料里 | 新单据的空白行自动带出；供应商页只列费用和资产科目，客户页只列收入科目 | — |
+| 交易条数 | — | 每种单据最多读最近 500 张；还有更早的时不显示逐行余额，并给出完整列表的链接 | 缺少更早的单据时，逐行余额会是错的 |
+
+没有做：导出、对账单、「报价与订单」Tab、「催收记录」Tab、`Alt+N`。这些依赖 BL-3、BL-4，或需要另行安排。
+
 ## 本页登记
 
 | 编号 | 类型 | 内容 |
