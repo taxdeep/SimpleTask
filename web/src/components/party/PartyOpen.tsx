@@ -1,14 +1,15 @@
+import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { COLL, useDocText, type Mod } from '../../lib/docs';
 import { todayStr } from '../../lib/fiscalYear';
 import { useLang } from '../../lib/i18n';
-import type { PartyDoc } from '../../lib/partyActivity';
+import { daysLate, type PartyDoc } from '../../lib/partyActivity';
 import { fmtUnits, toUnits } from '../../lib/money';
 import { Checkbox } from '../../ui';
 import EmptyRow from '../EmptyRow';
 
 /** What is not settled: open invoices or bills, the first due first, then payments and credits not applied yet. */
-export default function PartyOpen({ companyID, mod, party, rows, late, onLate, base, canPost }: {
+export default function PartyOpen({ companyID, mod, party, rows, late, onLate, base, canPost, tools }: {
   companyID: string;
   mod: Mod;
   party: string;
@@ -19,13 +20,14 @@ export default function PartyOpen({ companyID, mod, party, rows, late, onLate, b
   onLate: (on: boolean) => void;
   base: string;
   canPost: boolean;
+  /** Buttons at the right. */
+  tools: ReactNode;
 }) {
   const { t } = useLang();
   const m = useDocText(mod);
   const navigate = useNavigate();
   const today = todayStr();
-  const overdue = (r: PartyDoc) => r.kind === 'docs' && !!r.due_date && r.due_date < today;
-  const shown = (rows ?? []).filter((r) => !late || overdue(r));
+  const shown = (rows ?? []).filter((r) => !late || daysLate(r, today) > 0);
   const signed = (r: PartyDoc, v: string) => (r.kind === 'docs' ? toUnits(v) : -toUnits(v));
   const money = (u: bigint, c: string) => `${fmtUnits(u)}${c !== base ? ` ${c}` : ''}`;
   const sums: Record<string, bigint> = {};
@@ -37,6 +39,7 @@ export default function PartyOpen({ companyID, mod, party, rows, late, onLate, b
         <Checkbox checked={late} onChange={onLate} label={t('party.lateOnly')} />
         <span className="grow" />
         {canPost && <Link className="ghost act" to={`${pay}?party=${party}`}>{m('new.payments')}</Link>}
+        {tools}
       </div>
       <table className="report journal">
         <thead>
@@ -49,7 +52,7 @@ export default function PartyOpen({ companyID, mod, party, rows, late, onLate, b
           {shown.length === 0 && <EmptyRow cols={8} loading={!rows} onClear={late ? () => onLate(false) : undefined} title={t(late ? 'party.noLate' : 'party.noOpen')} />}
           {shown.map((r) => {
             const to = `/c/${companyID}/${mod}/${COLL[mod][r.kind]}/${r.id}`;
-            const days = overdue(r) ? Math.round((Date.parse(today) - Date.parse(r.due_date)) / 86400000) : 0;
+            const days = daysLate(r, today);
             return (
               <tr key={r.id} className="clickable" onClick={() => navigate(to)}>
                 <td className="nowrap">{m(`one.${r.kind}`)}</td>

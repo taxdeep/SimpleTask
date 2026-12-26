@@ -3,12 +3,16 @@ import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } 
 import { Plus } from 'lucide-react';
 import ActionError from '../components/ActionError';
 import EmptyRow from '../components/EmptyRow';
+import ReportActions, { type ReportFile } from '../components/ReportActions';
 import SortHead from '../components/SortHead';
 import Amounts from '../components/party/Amounts';
-import type { Mod } from '../lib/docs';
+import { useDocText, type Mod } from '../lib/docs';
+import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
 import { usePageTitle } from '../lib/pageTitle';
 import { PARTY_KIND, pageParties, partyPath, type PartyPage } from '../lib/parties';
+import { partyListTable } from '../lib/partyExport';
+import { readAll } from '../lib/readAll';
 import { useRefreshOnFocus } from '../lib/refresh';
 import { useCompany } from '../lib/useCompany';
 import { useUrlText } from '../lib/useUrlText';
@@ -21,6 +25,7 @@ const STATUSES = ['', 'has_balance', 'overdue', 'inactive'] as const;
 export default function PartyListPage({ mod }: { mod: Mod }) {
   const { companyID = '' } = useParams();
   const { t } = useLang();
+  const m = useDocText(mod);
   const navigate = useNavigate();
   const { search } = useLocation();
   const { company } = useCompany(companyID);
@@ -48,6 +53,7 @@ export default function PartyListPage({ mod }: { mod: Mod }) {
   const [page, setPage] = useState<PartyPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [exportError, setExportError] = useState('');
   const query = { limit: PAGE, q: q.trim(), status, currency, sort };
   const key = JSON.stringify([companyID, mod, query]);
   const failed = (e: unknown) => setError(e instanceof Error ? e.message : t('common.loadFailed'));
@@ -98,6 +104,15 @@ export default function PartyListPage({ mod }: { mod: Mod }) {
     }
   }
 
+  /** Every party of this list, not only the rows read so far. */
+  async function build(all: boolean): Promise<ReportFile> {
+    const parties = await readAll((cursor) => pageParties(companyID, mod, { ...query, limit: 500, cursor }));
+    const name = company?.Name ?? 'Citus';
+    const today = todayStr();
+    const about = [t('report.asOfText').replace('{d}', today), status && t(`party.st.${status}`), currency, query.q && `“${query.q}”`];
+    return { name: `${name}-${title}-${today}`, sheet: { heading: [name, title, about.filter(Boolean).join(' · ')], ...partyListTable(parties, all, { mod, t, m }) } };
+  }
+
   // Old links: the form was on this page.
   const create = `${partyPath(companyID, mod, 'new')}?new=party`;
   if (params.get('new') === 'party') return <Navigate to={create} replace />;
@@ -120,6 +135,7 @@ export default function PartyListPage({ mod }: { mod: Mod }) {
         <header className="page-head">
           <h1>{title}</h1>
           <div className="grow" />
+          <ReportActions disabled={!company || !rows.length} build={build} onError={setExportError} />
           {canPost && <Link className="btn-primary-link" to={create}><Plus size={16} /> {t(`party.new.${kind}`)}</Link>}
         </header>
 
@@ -131,7 +147,7 @@ export default function PartyListPage({ mod }: { mod: Mod }) {
           ))}
         </div>
 
-        <ActionError text={error} />
+        <ActionError text={error || exportError} />
 
         <section className="card ar-list">
           <div className="pty-tools">

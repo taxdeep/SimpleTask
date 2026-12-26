@@ -34,7 +34,7 @@
 | 路由（前缀 `/c/:id`） | 现有源文件 | Page ID | 模板 | 文档 |
 |---|---|---|---|---|
 | `/ar` | `ArPage.tsx`（被取代） | P-AR-HUB | T-HUB | [P-AR-HUB.md](P-AR-HUB.md) |
-| `/customers…`（设计为 `/ar/customers…`） | `PartyListPage` `PartyPage` `PartyNewPage`（v0.43） | P-AR-CUSTOMER | T-DOCLIST + T-PARTY360 | [P-AR-CUSTOMER.md](P-AR-CUSTOMER.md) |
+| `/customers…`（设计为 `/ar/customers…`） | `PartyListPage` `PartyPage` `PartyNewPage`（v0.43，v0.45 加导出） | P-AR-CUSTOMER | T-DOCLIST + T-PARTY360 | [P-AR-CUSTOMER.md](P-AR-CUSTOMER.md) |
 | `/ar/quotes…` | —（新） | P-AR-QUOTE | T-DOCLIST + T-DOC | [P-AR-QUOTE.md](P-AR-QUOTE.md) |
 | `/ar/orders…` | —（新） | P-AR-ORDER | T-DOCLIST + T-DOC | [P-AR-ORDER.md](P-AR-ORDER.md) |
 | `/ar/invoices…` | `ArPage.tsx` | P-AR-INVOICE | T-DOCLIST + T-DOC | [P-AR-INVOICE.md](P-AR-INVOICE.md) |

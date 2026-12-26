@@ -1926,6 +1926,7 @@ const dict = {
   'party.tab.open': { zh: '未结', en: 'Open items' },
   'party.tab.profile': { zh: '资料', en: 'Profile' },
   'party.docNo': { zh: '单号', en: 'Number' },
+  'party.reference': { zh: '参考号', en: 'Reference' },
   'party.refMemo': { zh: '参考号 / 备注', en: 'Reference / memo' },
   'party.activityPh': { zh: '单号、参考号、备注、日期或金额', en: 'Number, reference, memo, date or amount' },
   'party.noActivity': { zh: '还没有交易', en: 'No transactions yet' },

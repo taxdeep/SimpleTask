@@ -190,9 +190,10 @@ const cellText = (c: Cell): string => {
   if (typeof c === 'string') return c.replace(/\s+/g, ' ');
   if ('money' in c) return fmtUnits(c.money);
   if ('pct' in c) return `${c.pct.toFixed(1)}%`;
+  if ('int' in c) return String(c.int);
   return c.date;
 };
-const isNumber = (c: Cell | undefined) => typeof c === 'object' && ('money' in c || 'pct' in c);
+const isNumber = (c: Cell | undefined) => typeof c === 'object' && ('money' in c || 'pct' in c || 'int' in c);
 
 const MARGIN = 40;
 const GAP = 12; // between columns

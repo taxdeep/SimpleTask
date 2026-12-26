@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { FileOutput, FileSpreadsheet, FileText, Printer, Table } from 'lucide-react';
 import { exportSheet, type ExportFormat, type Sheet } from '../lib/exportSheet';
 import { useLang, type TKey } from '../lib/i18n';
@@ -18,23 +18,44 @@ const SCALINGS = ['smart', 'one'] as const;
  * downloads a file at once.
  *
  * build(all) makes the report: with every line (workbook and CSV), or as it is
- * on screen, collapsed sections staying collapsed (print and PDF).
+ * on screen, collapsed sections staying collapsed (print and PDF). It may have
+ * to read more first; if that fails, onError gets the reason, and '' once it
+ * works.
  */
-export default function ReportActions({ disabled, build }: { disabled: boolean; build: (all: boolean) => ReportFile | null }) {
+export default function ReportActions({ disabled, build, onError }: {
+  disabled: boolean;
+  build: (all: boolean) => ReportFile | null | Promise<ReportFile | null>;
+  onError?: (text: string) => void;
+}) {
   const { t } = useLang();
   const [printing, setPrinting] = useState<ReportFile | null>(null);
-  const save = (format: ExportFormat) => {
-    const f = build(format !== 'pdf');
-    if (f) exportSheet(f.sheet, f.name, format);
-  };
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  /** Make the report, then use it. One at a time. */
+  async function run(all: boolean, use: (f: ReportFile) => void) {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      const f = await build(all);
+      if (f) use(f);
+      onError?.('');
+    } catch (e) {
+      onError?.(e instanceof Error ? e.message : t('common.loadFailed'));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+  const save = (format: ExportFormat) => run(format !== 'pdf', (f) => exportSheet(f.sheet, f.name, format));
   const item = (id: ExportFormat, icon: typeof FileText, name: string) =>
     ({ id, icon, label: `${t('report.exportAs')} ${name}`, onSelect: () => save(id) });
   return (
     <>
-      <IconButton icon={Printer} label={t('report.print')} disabled={disabled} onClick={() => setPrinting(build(false))} />
+      <IconButton icon={Printer} label={t('report.print')} disabled={disabled} onClick={() => run(false, setPrinting)} />
       <Menu
         align="end"
-        trigger={<IconButton icon={FileOutput} label={t('report.exportAs')} disabled={disabled} />}
+        trigger={<IconButton icon={FileOutput} label={t('report.exportAs')} disabled={disabled} loading={busy} />}
         items={[item('xlsx', FileSpreadsheet, 'Excel'), item('pdf', FileText, 'PDF'), item('csv', Table, 'CSV')]}
       />
       {printing && <PrintDialog file={printing} onClose={() => setPrinting(null)} />}

@@ -45,6 +45,10 @@ type PartyRow struct {
 	IsActive         bool    `json:"is_active"`
 	PaymentTermsDays *int    `json:"payment_terms_days"`
 	CreditLimit      *string `json:"credit_limit"`
+	Address          string  `json:"address"`
+	ShippingAddress  string  `json:"shipping_address"`
+	TaxRegNo         string  `json:"tax_reg_no"`
+	Notes            string  `json:"notes"`
 	// Balance = open documents − unallocated payments − unused credit notes
 	// (negative = prepaid).
 	Balance     string `json:"balance"`
@@ -181,7 +185,7 @@ func ListParties(ctx context.Context, tx platform.Tx, s PartySpec, companyID pla
 	args := append(append([]any(nil), w.args...), q.Limit+1, q.Offset)
 	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
 		SELECT p.id::text, p.party_type, p.name, p.contact_name, p.email, p.phone, p.currency, p.is_active,
-		       p.payment_terms_days, p.credit_limit::text,
+		       p.payment_terms_days, p.credit_limit::text, p.address, p.shipping_address, p.tax_reg_no, p.notes,
 		       b.balance::text, b.overdue::text, b.unallocated::text, b.others
 		FROM %s WHERE %s ORDER BY %s%s LIMIT $%d OFFSET $%d`,
 		from, w.sql(), sortExpr, dir, len(w.args)+1, len(w.args)+2), args...)
@@ -194,7 +198,7 @@ func ListParties(ctx context.Context, tx platform.Tx, s PartySpec, companyID pla
 		var limit sql.NullString
 		var others []byte
 		if err := rows.Scan(&r.ID, &r.Type, &r.Name, &r.ContactName, &r.Email, &r.Phone, &r.Currency, &r.IsActive,
-			&terms, &limit, &r.Balance, &r.Overdue, &r.Unallocated, &others); err != nil {
+			&terms, &limit, &r.Address, &r.ShippingAddress, &r.TaxRegNo, &r.Notes, &r.Balance, &r.Overdue, &r.Unallocated, &others); err != nil {
 			rows.Close()
 			return PartyPage{}, err
 		}

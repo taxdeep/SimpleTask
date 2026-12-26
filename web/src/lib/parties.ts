@@ -38,6 +38,10 @@ export interface PartyRow extends Standing {
   phone: string;
   is_active: boolean;
   payment_terms_days: number | null;
+  address: string;
+  shipping_address: string;
+  tax_reg_no: string;
+  notes: string;
 }
 
 export interface PartyPage {

@@ -1,8 +1,8 @@
-import { plainUnits } from './money';
-import { toPdf, type PdfOptions } from './pdf';
+import { plainUnits } from './money.ts';
+import { toPdf, type PdfOptions } from './pdf.ts';
 
-/** A cell: text, a base-currency amount, a percentage (12.5 = 12.5%) or a day. */
-export type Cell = string | { money: bigint } | { pct: number } | { date: string };
+/** A cell: text, an amount, a percentage (12.5 = 12.5%), a whole number or a day. */
+export type Cell = string | { money: bigint } | { pct: number } | { int: number } | { date: string };
 
 export interface SheetRow {
   cells: Cell[];
@@ -56,15 +56,22 @@ const text = (c: Cell): string => {
   if (typeof c === 'string') return c;
   if ('money' in c) return plainUnits(c.money);
   if ('pct' in c) return `${c.pct.toFixed(1)}%`;
+  if ('int' in c) return String(c.int);
   return c.date;
 };
+
+/**
+ * Text that a spreadsheet would run as a formula gets an apostrophe in front:
+ * names and memos may come from outside. Phone numbers (+1 416 …) stay.
+ */
+const inert = (s: string) => (/^[=@\t\r]|^[+-](?![\d\s().-]*$)/.test(s) ? `'${s}` : s);
 
 /** CSV that Excel opens correctly: a UTF-8 BOM, plain amounts, names indented with spaces. */
 export function toCsv(sheet: Sheet): string {
   const esc = (s: string) => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
   const lines = [
     sheet.columns,
-    ...sheet.rows.map((r) => r.cells.map((c, i) => (i === 0 ? '  '.repeat(r.indent ?? 0) : '') + text(c))),
+    ...sheet.rows.map((r) => r.cells.map((c, i) => (i === 0 ? '  '.repeat(r.indent ?? 0) : '') + (typeof c === 'string' ? inert(c) : text(c)))),
   ];
   return '\ufeff' + lines.map((l) => l.map(esc).join(',')).join('\r\n') + '\r\n';
 }
@@ -123,6 +130,7 @@ export function toXlsx(sheet: Sheet): Uint8Array<ArrayBuffer> {
       if (typeof c === 'string') return str(i, c, style('text', { ...o, indent: i === 0 ? r.indent : 0 }));
       if ('money' in c) return num(i, plainUnits(c.money), style('money', o));
       if ('pct' in c) return num(i, (c.pct / 100).toFixed(4), style('pct', o));
+      if ('int' in c) return num(i, String(c.int), style('text', o));
       return /^\d{4}-\d{2}-\d{2}$/.test(c.date) ? num(i, String(serial(c.date)), style('date', o)) : str(i, c.date, style('text', o));
     }));
   }

@@ -6,13 +6,17 @@ import Amounts from '../components/party/Amounts';
 import PartyActivity from '../components/party/PartyActivity';
 import PartyForm from '../components/party/PartyForm';
 import PartyOpen from '../components/party/PartyOpen';
+import ReportActions, { type ReportFile } from '../components/ReportActions';
 import { KINDS, newPath, openDocs, pageDocs, useDocText, type DocKind, type Mod } from '../lib/docs';
+import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
 import { useLatest } from '../lib/latest';
 import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
 import { sortActivity, type PartyDoc } from '../lib/partyActivity';
 import { getParty, PARTY_KIND, partyPath, partySummary, type PartySummary } from '../lib/parties';
+import { activityTable, openTable } from '../lib/partyExport';
+import { readAll } from '../lib/readAll';
 import { useRefreshOnFocus } from '../lib/refresh';
 import type { Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
@@ -46,6 +50,7 @@ function Page({ mod, partyID }: { mod: Mod; partyID: string }) {
   const [activity, setActivity] = useState<{ rows: PartyDoc[]; more: boolean } | null>(null);
   const [open, setOpen] = useState<PartyDoc[] | null>(null);
   const [error, setError] = useState('');
+  const [exportError, setExportError] = useState('');
 
   const latest = useLatest();
   const load = useCallback(async () => {
@@ -91,6 +96,30 @@ function Page({ mod, partyID }: { mod: Mod; partyID: string }) {
     setParams(next, { replace: true, state: location.state });
   }
 
+  /** The tab as it is filtered, to print or export; transactions with the older ones the page does not list. */
+  async function build(all: boolean): Promise<ReportFile> {
+    const text = { mod, t, m };
+    const today = todayStr();
+    const name = company?.Name ?? 'Citus';
+    const what = `${party?.name ?? ''} · ${t(tab === 'open' ? 'party.tab.open' : 'party.tab.activity')}`;
+    let table;
+    let filters: string[];
+    if (tab === 'open') {
+      table = openTable(open ?? [], late, today, all, text);
+      filters = late ? [t('party.lateOnly')] : [];
+    } else {
+      const docs = activity?.more
+        ? sortActivity((await Promise.all(KINDS.map(async (k) => (await readAll((cursor) => pageDocs(companyID, mod, k, { limit: 500, party: partyID, sort: '-date', cursor })))
+          .map((r) => ({ ...r, kind: k }))))).flat())
+        : activity?.rows ?? [];
+      const q = box.text.trim();
+      table = activityTable(docs, kind, q, all, text);
+      filters = [kind && m(`tab.${kind}`), q && `“${q}”`].filter(Boolean);
+    }
+    return { name: `${name}-${what.replace(' · ', '-')}-${today}`, sheet: { heading: [name, what, [t('report.asOfText').replace('{d}', today), ...filters].join(' · ')], ...table } };
+  }
+  const tools = (rows: PartyDoc[] | null | undefined) => <ReportActions disabled={!company || !rows?.length} build={build} onError={setExportError} />;
+
   const list = partyPath(companyID, mod);
   const back = (location.state as { back?: string } | null)?.back ?? '';
   const base = company?.BaseCurrency ?? '';
@@ -131,7 +160,7 @@ function Page({ mod, partyID }: { mod: Mod; partyID: string }) {
           )}
         </header>
 
-        <ActionError text={error} />
+        <ActionError text={error || exportError} />
         {!party && !error && <p className="muted">{t('common.loading')}</p>}
         {party && sum && (
           <>
@@ -157,11 +186,11 @@ function Page({ mod, partyID }: { mod: Mod; partyID: string }) {
             <div id={`ui-tabpanel-${tab}`} role="tabpanel" aria-labelledby={`ui-tab-${tab}`} className="pty-panel">
               {tab === 'activity' && (
                 <PartyActivity companyID={companyID} mod={mod} party={partyID} rows={activity?.rows ?? null} more={!!activity?.more} box={box}
-                  kind={kind} onKind={(k) => show('activity', { type: k, q: box.text })} base={base} canPost={canAdd} />
+                  kind={kind} onKind={(k) => show('activity', { type: k, q: box.text })} base={base} canPost={canAdd} tools={tools(activity?.rows)} />
               )}
               {tab === 'open' && (
                 <PartyOpen companyID={companyID} mod={mod} party={partyID} rows={open} base={base} canPost={canAdd}
-                  late={late} onLate={(on) => show('open', { late: on ? '1' : '' })} />
+                  late={late} onLate={(on) => show('open', { late: on ? '1' : '' })} tools={tools(open)} />
               )}
               {tab === 'profile' && (
                 <PartyForm companyID={companyID} mod={mod} party={party} readOnly={!canPost}

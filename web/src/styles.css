@@ -1114,6 +1114,7 @@ input.w-180, select.w-180 { width: 190px; }
 /* ── Customers and vendors ──────────────────────────────────────────────── */
 .pty-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
 .pty-tools .ui-searchbox { width: 340px; max-width: 100%; }
+.pty-tools .ui-select { width: auto; }
 .pty-tools .grow { flex: 1; }
 .pty-tools a.act { color: var(--accent); text-decoration: none; }
 .pty-tools a.act:hover { text-decoration: underline; }

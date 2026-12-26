@@ -35,7 +35,7 @@
 | # | 路由（前缀 `/c/:id`） | 取代 / 来源 | Page ID | 模板 | 设计文档 | 任务 | 阶段 |
 |---|---|---|---|---|---|---|---|
 | B1 | `/ar` | `ArPage.tsx` | P-AR-HUB | T-HUB | [pages/P-AR-HUB.md](pages/P-AR-HUB.md) | TASK-105、145 | BL-1 / BL-4 |
-| B2 | `/customers…`（设计为 `/ar/customers…`） | `PartyListPage` `PartyPage` `PartyNewPage`（v0.43 已实现） | P-AR-CUSTOMER | T-DOCLIST + T-PARTY360 | [pages/P-AR-CUSTOMER.md](pages/P-AR-CUSTOMER.md) | TASK-104、143 | BL-1 |
+| B2 | `/customers…`（设计为 `/ar/customers…`） | `PartyListPage` `PartyPage` `PartyNewPage`（v0.43 已实现，v0.45 加导出） | P-AR-CUSTOMER | T-DOCLIST + T-PARTY360 | [pages/P-AR-CUSTOMER.md](pages/P-AR-CUSTOMER.md) | TASK-104、143 | BL-1 |
 | B3 | `/ar/quotes…` | 新 | P-AR-QUOTE | T-DOCLIST + T-DOC | [pages/P-AR-QUOTE.md](pages/P-AR-QUOTE.md) | TASK-131 | BL-3 |
 | B4 | `/ar/orders…` | 新 | P-AR-ORDER | T-DOCLIST + T-DOC | [pages/P-AR-ORDER.md](pages/P-AR-ORDER.md) | TASK-132 | BL-3 |
 | B5 | `/ar/invoices…` | `ArPage.tsx` 发票 + 列表 | P-AR-INVOICE | T-DOCLIST + T-DOC | [pages/P-AR-INVOICE.md](pages/P-AR-INVOICE.md) | TASK-102 | BL-1 |

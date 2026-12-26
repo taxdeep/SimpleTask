@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
+import { allocState, docState } from '../lib/docState';
 import { useLang } from '../lib/i18n';
-import { toUnits } from '../lib/money';
 
 export type BadgeTone = 'success' | 'warning' | 'error' | 'info' | 'neutral';
 
@@ -24,28 +24,15 @@ export function Badge({ tone, title, className, onClick, children }: BadgeProps)
 /** Invoice / bill status: open, partly settled, settled, void. */
 export function DocStatusBadge({ status }: { status: string }) {
   const { t } = useLang();
-  switch (status) {
-    case 'paid':
-      return <Badge tone="success">{t('status.doc.paid')}</Badge>;
-    case 'partial':
-      return <Badge tone="warning">{t('status.doc.partial')}</Badge>;
-    case 'posted':
-      return <Badge tone="info">{t('status.doc.posted')}</Badge>;
-    case 'void':
-      return <Badge tone="neutral">{t('status.void')}</Badge>;
-    default:
-      return <Badge tone="neutral">{status}</Badge>;
-  }
+  const { tone, key } = docState(status);
+  return <Badge tone={tone}>{key ? t(key) : status}</Badge>;
 }
 
 /** Receipt / payment: how much of it is allocated to documents. */
 export function AllocStatusBadge({ status, amount, unallocated }: { status: string; amount: string; unallocated: string }) {
   const { t } = useLang();
-  if (status === 'void') return <Badge tone="neutral">{t('status.void')}</Badge>;
-  const left = toUnits(unallocated);
-  if (left <= 0n) return <Badge tone="success">{t('status.alloc.full')}</Badge>;
-  if (left < toUnits(amount)) return <Badge tone="warning">{t('status.alloc.partial')}</Badge>;
-  return <Badge tone="info">{t('status.alloc.none')}</Badge>;
+  const { tone, key } = allocState(status, amount, unallocated);
+  return <Badge tone={tone}>{key ? t(key) : status}</Badge>;
 }
 
 /** Accounting period — UI-ACC-040. */

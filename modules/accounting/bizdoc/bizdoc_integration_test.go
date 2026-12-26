@@ -795,10 +795,16 @@ func TestPartyBalances(t *testing.T) {
 		t.Fatalf("inactive customers: %v", items)
 	}
 	// q also finds a tax number, an address or a note.
-	taxed := e.party("customer", "Taxed Co", map[string]any{"tax_reg_no": "77123RT", "address": "9 Pier Rd", "notes": "pays late"})
+	taxed := e.party("customer", "Taxed Co", map[string]any{"tax_reg_no": "77123RT", "address": "9 Pier Rd", "shipping_address": "Dock 4", "notes": "pays late"})
 	for _, q := range []string{"77123", "pier+rd", "PAYS"} {
 		if items, _ = e.list("/ar/customers?limit=10&q=" + q); len(items) != 1 {
 			t.Fatalf("q %s: %v", q, items)
+		}
+	}
+	// The export needs what the list does not show.
+	for k, want := range map[string]string{"tax_reg_no": "77123RT", "address": "9 Pier Rd", "shipping_address": "Dock 4", "notes": "pays late"} {
+		if got := items[0].(map[string]any)[k]; got != want {
+			t.Fatalf("%s: %v, want %s", k, got, want)
 		}
 	}
 	e.ok(200, "DELETE", "/parties/"+taxed, nil)

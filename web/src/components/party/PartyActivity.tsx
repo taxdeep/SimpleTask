@@ -1,15 +1,15 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { COLL, KINDS, newPath, useDocText, type DocKind, type DocRow, type Mod } from '../../lib/docs';
+import { COLL, KINDS, newPath, useDocText, type DocKind, type Mod } from '../../lib/docs';
 import { useLang } from '../../lib/i18n';
-import { runningBalance, type PartyDoc } from '../../lib/partyActivity';
+import { matches, runningBalance, type PartyDoc } from '../../lib/partyActivity';
 import { fmtUnits, toUnits } from '../../lib/money';
 import type { UrlText } from '../../lib/useUrlText';
 import { AllocStatusBadge, DocStatusBadge, SearchBox, Segmented } from '../../ui';
 import EmptyRow from '../EmptyRow';
 
 /** Every document, payment and credit of a party, the latest first, with the balance after each. */
-export default function PartyActivity({ companyID, mod, party, rows, more, kind, onKind, box, base, canPost }: {
+export default function PartyActivity({ companyID, mod, party, rows, more, kind, onKind, box, base, canPost, tools }: {
   companyID: string;
   mod: Mod;
   party: string;
@@ -23,15 +23,15 @@ export default function PartyActivity({ companyID, mod, party, rows, more, kind,
   box: UrlText;
   base: string;
   canPost: boolean;
+  /** Buttons at the right. */
+  tools: ReactNode;
 }) {
   const { t } = useLang();
   const m = useDocText(mod);
   const navigate = useNavigate();
   const after = useMemo(() => runningBalance(rows ?? []), [rows]);
-  const q = box.text.trim().toLowerCase();
-  const plain = q.replace(/,/g, '');
-  const hit = (r: DocRow) => [r.no, r.reference, r.memo, r.date].some((x) => x.toLowerCase().includes(q)) || (!!plain && fmtUnits(toUnits(r.total)).replace(/,/g, '').includes(plain));
-  const shown = (rows ?? []).filter((r) => (!kind || r.kind === kind) && (!q || hit(r)));
+  const q = box.text.trim();
+  const shown = (rows ?? []).filter((r) => (!kind || r.kind === kind) && matches(r, q));
   // Older ones missing: what the balance was is not known.
   const running = !kind && !q && !more;
   const money = (u: bigint, c: string) => `${fmtUnits(u)}${c !== base ? ` ${c}` : ''}`;
@@ -42,6 +42,8 @@ export default function PartyActivity({ companyID, mod, party, rows, more, kind,
         <Segmented value={kind} onChange={(v) => onKind(v as DocKind | '')} ariaLabel={t('party.type')}
           options={[{ value: '', label: t('party.st.all') }, ...KINDS.map((k) => ({ value: k, label: m(`tab.${k}`) }))]} />
         <SearchBox box={box} placeholder={t('party.activityPh')} shown={shown.length} total={rows?.length} />
+        <span className="grow" />
+        {tools}
       </div>
       <table className="report journal">
         <thead>
