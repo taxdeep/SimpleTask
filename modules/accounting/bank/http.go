@@ -95,6 +95,8 @@ func writeBankErr(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": re.Code, "message": re.Message})
 	case errors.As(err, &ie) && strings.HasSuffix(ie.Code, "not_found"):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": ie.Code, "message": err.Error()})
+	case errors.As(err, &ie) && strings.HasSuffix(ie.Code, "version_conflict"):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": ie.Code, "message": err.Error()})
 	case errors.As(err, &ie):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": ie.Code, "message": err.Error()})
 	case errors.As(err, &te):
@@ -110,6 +112,7 @@ func (s *Server) updateAccount(w http.ResponseWriter, req *http.Request) {
 		AccountNumber string `json:"account_number"`
 		CreditLimit   string `json:"credit_limit"`
 		StatementDay  int    `json:"statement_day"`
+		Version       int64  `json:"version"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "bad_request", "message": err.Error()})
@@ -123,7 +126,7 @@ func (s *Server) updateAccount(w http.ResponseWriter, req *http.Request) {
 	s.recTx(w, req, http.StatusOK, func(tx platform.Tx) (any, error) {
 		return s.svc.UpdateAccount(req.Context(), tx, chi.URLParam(req, "accountID"),
 			AccountUpdate{Name: body.Name, AccountNumber: body.AccountNumber,
-				CreditLimit: limit, StatementDay: body.StatementDay})
+				CreditLimit: limit, StatementDay: body.StatementDay, Version: body.Version})
 	})
 }
 

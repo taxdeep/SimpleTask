@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { listJournal, type JournalEntry } from '../lib/api';
@@ -9,6 +9,7 @@ import { entryNo, entrySource, linkedNo, sourceNo } from '../lib/journal';
 import { fmtUnits, toUnits } from '../lib/money';
 import { PRESETS, presetRange, type Preset } from '../lib/reportPeriods';
 import { useCompany } from '../lib/useCompany';
+import { useRefreshOnFocus } from '../lib/refresh';
 import { Combobox, DatePicker, Select } from '../ui';
 
 const PAGE = 50;
@@ -77,6 +78,21 @@ export default function JournalPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterKey, pages, loaded]);
+
+  // Back after a while: the same rows again, as they are by now.
+  const shown = useRef(items);
+  shown.current = items;
+  useRefreshOnFocus(async () => {
+    if (loading) return;
+    try {
+      const r = await listJournal(companyID, { q: q.trim(), account, type, source, from: range.from, to: range.to, limit: Math.min(500, pages * PAGE), offset: 0 });
+      if (shown.current !== items) return; // read again meanwhile
+      setItems([...r.items, ...items.slice(500)]);
+      setTotal(r.total);
+    } catch {
+      // What is there stays.
+    }
+  });
 
   const accountOpts = useMemo(
     () => [{ value: '', label: t('journal.allAccounts') }, ...accounts.map((a) => ({ value: a.code, label: `${a.code} · ${a.name}` }))],

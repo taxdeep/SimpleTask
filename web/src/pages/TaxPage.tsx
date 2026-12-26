@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
-  createTaxCode, fileTaxReturn, listTaxCodes, listTaxReturns, payTaxReturn,
-  previewTaxReturn, unfileTaxReturn, updateTaxCode,
+  createTaxCode, fileTaxReturn, isConflict, listTaxCodes, listTaxReturns, payTaxReturn,
+  previewTaxReturn, RequestError, unfileTaxReturn, updateTaxCode,
 } from '../lib/api';
 import type { TaxCode, TaxCodeInput, TaxReturn, TaxReturnSpec } from '../lib/api';
 import type { ChartAccount } from '../lib/types';
@@ -14,6 +14,7 @@ import { entryNo } from '../lib/journal';
 import { todayStr } from '../lib/fiscalYear';
 import { fmtUnits, toUnits } from '../lib/money';
 import Combobox, { type ComboOption } from '../components/Combobox';
+import EditConflict from '../components/EditConflict';
 import LoadProblem from '../components/LoadProblem';
 import { confirm } from '../ui';
 import { useUrlTab } from '../lib/urlTab';
@@ -160,8 +161,26 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
   });
 
   const doFile = () => run(async () => {
-    if (!(await confirm({ title: t('tax.file'), body: t('tax.fileConfirm'), confirmLabel: t('tax.file') }))) return;
-    const r = await fileTaxReturn(companyID, spec);
+    if (!preview) return;
+    if (!(await confirm({
+      title: t('tax.file'), body: t('tax.fileConfirm'), confirmLabel: t('tax.file'),
+      facts: [
+        [t('tax.period'), `${spec.period_start} – ${spec.period_end}`],
+        [t('tax.output'), fmt(preview.output_tax)],
+        ...(spec.form === 'PST' ? [] : [[t('tax.input'), fmt(preview.input_tax)] as [string, string]]),
+        [t(toUnits(preview.net_tax) < 0n ? 'tax.refund' : 'tax.net'), fmt(preview.net_tax)],
+      ],
+    }))) return;
+    let r: TaxReturn;
+    try {
+      r = await fileTaxReturn(companyID, { ...spec, expected: {
+        sales: preview.sales, output_tax: preview.output_tax, input_tax: preview.input_tax, lines: preview.lines?.length ?? 0,
+      } });
+    } catch (e) {
+      // Not the figures that were looked at: show the new ones.
+      if (e instanceof RequestError && e.code === 'tax.changed') setPreview(await previewTaxReturn(companyID, spec));
+      throw e;
+    }
     setPreview(r);
     setOk(t('tax.filed'));
     await reload();
@@ -175,6 +194,12 @@ function Returns({ companyID, accounts }: { companyID: string; accounts: ChartAc
   });
 
   const doPay = (r: TaxReturn) => run(async () => {
+    const net = toUnits(r.net_tax), refund = net < 0n;
+    const acct = bankOpts.find((o) => o.value === payAccount)?.label ?? payAccount;
+    if (!(await confirm({
+      title: `${t(refund ? 'tax.recordRefund' : 'tax.pay')} · ${fmtUnits(refund ? -net : net)} ${cur.base}`,
+      body: t(refund ? 'tax.refundAsk' : 'tax.payAsk').replace('{acct}', () => acct).replace('{date}', payDate), confirmLabel: t('tax.postPayment'),
+    }))) return;
     await payTaxReturn(companyID, r.id!, { date: payDate, account_code: payAccount });
     setPayFor('');
     setOk(t('tax.paidOk'));
@@ -326,6 +351,8 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
+  /** Somebody else saved the code being edited. */
+  const [conflict, setConflict] = useState(false);
 
   const opts = (type: string) => accounts
     .filter((a) => a.type === type && a.is_postable && a.is_active && !a.control_module && (!cur.ready || a.currency === cur.base))
@@ -335,9 +362,11 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
   const singleOpts = useMemo<ComboOption[]>(() => codes.filter((c) => !c.is_group && c.is_active)
     .map((c) => ({ value: c.code, label: `${c.code} · ${c.name}`, hint: pct(c.rate) })), [codes]);
 
-  async function reload() {
+  async function reload(): Promise<TaxCode[] | undefined> {
     try {
-      setCodes((await listTaxCodes(companyID, true)) ?? []);
+      const list = (await listTaxCodes(companyID, true)) ?? [];
+      setCodes(list);
+      return list;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -345,7 +374,7 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
   useEffect(() => { reload(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [companyID]);
 
   function open(f: CodeForm) {
-    setError(''); setOk('');
+    setError(''); setOk(''); setConflict(false);
     setForm(f);
     setClean(f);
   }
@@ -355,7 +384,7 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
       tax_type: c.tax_type, jurisdiction: c.jurisdiction, rate: c.rate, recoverable_pct: c.recoverable_pct,
       sales_account: c.sales_account ?? '', purchase_account: c.purchase_account ?? '',
       effective_from: c.effective_from ?? '', effective_to: c.effective_to ?? '', is_active: c.is_active !== false,
-      parts: (c.parts ?? []).map((p) => p.code),
+      parts: (c.parts ?? []).map((p) => p.code), version: c.version,
     });
   }
 
@@ -378,7 +407,8 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
       await reload();
     } catch (e) {
       await reload();
-      setError(e instanceof Error ? e.message : String(e));
+      if (isConflict(e)) setConflict(true);
+      else setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -401,6 +431,10 @@ function Codes({ companyID, accounts }: { companyID: string; accounts: ChartAcco
       {form && (
         <div className="card tax-code-form">
           <h3>{form.editing ? `${t('tax.editCode')} ${form.editing}` : t(form.group ? 'tax.newGroup' : 'tax.newCode')}</h3>
+          {conflict && <EditConflict onLoad={async () => {
+            const c = (await reload())?.find((x) => x.code === form.editing);
+            if (c) edit(c);
+          }} />}
           {fixed && <p className="muted small">{t('tax.inUseHint')}</p>}
           <div className="form-row">
             <label>{t('tax.code')}<input value={form.code} disabled={!!form.editing} onChange={(e) => set({ code: e.target.value.toUpperCase() })} placeholder="GST5" className="w-120" /></label>

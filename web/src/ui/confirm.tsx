@@ -16,6 +16,8 @@ import { popShortcutScope, pushShortcutScope } from './shortcuts';
 export interface ConfirmOptions {
   title: string;
   body?: string;
+  /** Figures to check before going on, one per row under the body. */
+  facts?: [string, string][];
   confirmLabel: string;
   danger?: boolean;
 }
@@ -75,6 +77,7 @@ export function ConfirmHost({ onKeyDown }: ConfirmHostProps) {
   const { t } = useLang();
   const titleId = useId();
   const bodyId = useId();
+  const factsId = useId();
   const boxRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const [rendered, setRendered] = useState<ConfirmRequest | null>(req);
@@ -154,12 +157,17 @@ export function ConfirmHost({ onKeyDown }: ConfirmHostProps) {
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={rendered.body ? bodyId : undefined}
+        aria-describedby={[rendered.body && bodyId, rendered.facts && factsId].filter(Boolean).join(' ') || undefined}
         onKeyDown={handleKeyDown}
       >
         <div className="ui-confirm-body">
           <h2 id={titleId} className="ui-confirm-title">{rendered.title}</h2>
           {rendered.body && <p id={bodyId} className="ui-confirm-text">{rendered.body}</p>}
+          {rendered.facts && (
+            <dl id={factsId} className="ui-confirm-facts">
+              {rendered.facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+            </dl>
+          )}
         </div>
         <div className="ui-dialog-footer ui-confirm-footer">
           <div className="ui-dialog-footer-right">

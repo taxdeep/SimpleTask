@@ -22,6 +22,7 @@ import ChequeTag from '../components/ChequeTag';
 import { todayStr } from '../lib/fiscalYear';
 import type { ComboOption } from '../components/Combobox';
 import type { BankAccount, ChartAccount, RecLine, RecReport, Reconciliation } from '../lib/types';
+import { useRefreshOnFocus } from '../lib/refresh';
 import { confirm } from '../ui';
 
 /** Last day of the month before `iso` (a typical statement date). */
@@ -223,6 +224,12 @@ export default function ReconcilePage() {
     if (accountID && accounts.length > 0) run(() => reload());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, accountID, accounts]);
+
+  // Back after a while: what others posted or ticked. What was typed stays.
+  useRefreshOnFocus(() => {
+    if (busy || loading || !accountID || (!report && begun)) return;
+    (report ? reload(report.id, statementChanged).catch(() => reload()) : reload()).catch(() => {});
+  });
 
   function input() {
     return {

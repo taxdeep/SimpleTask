@@ -106,7 +106,7 @@
 | 编号 | 级别 | 规则 |
 |---|---|---|
 | UI-LAYOUT-020 | MUST | 高 `--topbar-h`，背景 `--color-surface`，下边框 `--border-width` `--color-border`，左右内边距 `--space-3`。三段 flex：左（上下文）、中（搜索，`flex: 1` 内居中）、右（工具）。 |
-| UI-LAYOUT-021 | MUST | 右侧工具自左向右：语言切换（两段式 SegmentedControl「中 / EN」，行为保持现状：切换后调用 `setCompanyLanguage`）、用户菜单（IconButton `CircleUser` + `ChevronDown`）。用户菜单项依次：显示密度·紧凑、显示密度·舒适（单选）、分隔线、退出登录（`LogOut`）。 |
+| UI-LAYOUT-021 | MUST | 右侧工具自左向右：语言切换（两段式 SegmentedControl「中 / EN」，只改当前浏览器，不写入公司；公司默认语言在公司资料里设置，WEB-104）、当前用户邮箱（v0.40 起显示；做用户菜单后移入菜单首行）、用户菜单（IconButton `CircleUser` + `ChevronDown`）。用户菜单项依次：显示密度·紧凑、显示密度·舒适（单选）、分隔线、退出登录（`LogOut`）。 |
 | UI-LAYOUT-022 | MUST | 左侧上下文：在账套内显示账套名称（`--text-md`，最大宽 280px，省略号）；不在账套内显示 `nav.companies` 文案。现有工具栏里的「成员」「系统管理」文字链接删除（它们已在 Rail 中）。 |
 | UI-LAYOUT-023 | MUST | GlobalSearch 输入框宽 360px（视口宽 < 1280px 时 240px），高 `--control-h`。行为保持现状（`Ctrl+K` 或 `/` 聚焦、分组结果、↑↓ Enter Esc），只按 C-SEARCHBOX 重做外观。 |
 | UI-LAYOUT-024 | MUST NOT | TopBar 不放页面级操作按钮、不放面包屑、不放通知铃铛（无此功能）。 |

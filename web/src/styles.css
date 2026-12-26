@@ -291,6 +291,8 @@ td.nowrap { white-space: nowrap; }
   .shell-toolbar .gsearch-kbd { display: none; }
   .shell-toolbar .shell-search .gsearch input { padding-right: 12px; }
 }
+.shell-user { max-width: 180px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13px; }
+@media screen and (max-width: 1100px) { .shell-user { display: none; } }
 .toolbar-link {
   color: var(--muted);
   text-decoration: none;
@@ -466,6 +468,8 @@ input.w-120, select.w-120 { width: 128px; }
 input.w-220, select.w-220 { width: 240px; }
 .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .chk input { width: auto; }
+/* A message bar between the parts of a form. */
+.notice-gap { margin: 4px 0 12px; }
 
 /* ── Reports ────────────────────────────────────────────────────────────── */
 .report-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }

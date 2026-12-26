@@ -65,15 +65,12 @@ func requiredRank(method, sub string) int {
 		// A pure computation (the tax a draft line would carry) that writes
 		// nothing: anyone who may see documents may preview it.
 		return rankViewer
-	case sub == "language":
-		// The UI language is a display preference stored on the company;
-		// any member may switch it.
-		return rankViewer
 	case hasSegPrefix(sub, "cheques/books"), // the next cheque number of an account
 		method == http.MethodDelete && hasSegPrefix(sub, "cheques"): // giving a void number free again
 		return rankAdmin
 	case sub == "fiscal-year-start",
 		sub == "profile",
+		sub == "language", // where browsers start; everybody's own choice stays in theirs
 		sub == "numbering", // prefixes and next numbers of documents
 		sub == "ar/settings", sub == "ap/settings",
 		sub == "ai", // turning it on sends data to an outside service

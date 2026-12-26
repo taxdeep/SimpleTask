@@ -121,12 +121,12 @@ func (e *env) transfer(from, to, date string) obj {
 func (e *env) run(date string) string {
 	e.t.Helper()
 	return e.ok("POST", "/payroll/runs", obj{"pay_frequency": 26, "period_start": "2026-01-01",
-		"period_end": "2026-01-14", "pay_date": date})["id"].(string)
+		"period_end": "2026-01-14", "pay_date": date, "allow_overlap": true})["id"].(string)
 }
 
 func (e *env) finalize(run string) string {
 	e.t.Helper()
-	return e.ok("POST", "/payroll/runs/"+run+"/finalize", nil)["run_no"].(string)
+	return e.ok("POST", "/payroll/runs/"+run+"/finalize?allow_overlap=true", nil)["run_no"].(string)
 }
 
 // check is the numbering check as text, a line per series.

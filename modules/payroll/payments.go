@@ -33,6 +33,9 @@ func (s *Service) SetPayments(ctx context.Context, tx platform.Tx, runID string,
 	if err != nil {
 		return Run{}, err
 	}
+	if err := edited(ctx, tx, runID); err != nil {
+		return Run{}, err
+	}
 	before := r
 	if chequeAccount != nil && strings.TrimSpace(*chequeAccount) != r.ChequeAccount {
 		r.ChequeAccount = strings.TrimSpace(*chequeAccount)

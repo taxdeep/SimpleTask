@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { nextEntryNo } from '../lib/api';
+import { isConflict, nextEntryNo } from '../lib/api';
+import EditConflict from '../components/EditConflict';
 import { todayStr } from '../lib/fiscalYear';
 import { entryNo } from '../lib/journal';
 import { useLeaveGuard } from '../lib/leaveGuard';
@@ -24,6 +25,8 @@ export default function NumberingPage() {
   const [journal, setJournal] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /** Somebody else changed the numbering. */
+  const [conflict, setConflict] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -47,6 +50,7 @@ export default function NumberingPage() {
     return {
       ...r,
       key: keyOf(saved),
+      was: { prefix: saved.prefix, yearly: saved.yearly, digits: saved.digits },
       text: e.prefix ?? saved.prefix,
       next,
       valid,
@@ -66,6 +70,16 @@ export default function NumberingPage() {
     setEdits((prev) => ({ ...prev, [key]: { ...prev[key], ...e } }));
   }
 
+  async function loadLatest() {
+    try {
+      setData(await getNumbering(companyID));
+      setEdits({});
+      setConflict(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('common.loadFailed'));
+    }
+  }
+
   async function save() {
     const bad = changed.find((r) => !r.valid);
     if (bad) {
@@ -76,12 +90,13 @@ export default function NumberingPage() {
     setError('');
     try {
       setData(await putNumbering(companyID, changed.map((r) => ({
-        module: r.module, type: r.type, prefix: r.prefix, yearly: r.yearly, digits: r.digits, next: r.newNext,
+        module: r.module, type: r.type, prefix: r.prefix, yearly: r.yearly, digits: r.digits, next: r.newNext, was: r.was,
       }))));
       setEdits({});
       toast.success(t('numbering.saved'));
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('admin.saveFailed'));
+      if (isConflict(e)) setConflict(true);
+      else setError(e instanceof Error ? e.message : t('admin.saveFailed'));
     } finally {
       setBusy(false);
     }
@@ -95,6 +110,7 @@ export default function NumberingPage() {
           <Link className="pill" to={`/c/${companyID}/numbering/check`}>{t('numcheck.title')}</Link>
         </div>
         {error && <div className="error" role="alert">{error}</div>}
+        {conflict && <EditConflict onLoad={loadLatest} />}
         {!data && !error && <p className="muted">{t('common.loading')}</p>}
         {data && (
           <section className="card list-card">

@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useParams } from 'react-router-dom';
-import { me, myCompanies, needsSetup, RequestError, setCompanyLanguage } from './lib/api';
+import { me, myCompanies, needsSetup, RequestError } from './lib/api';
 import { LanguageProvider, useLang } from './lib/i18n';
 import { LeaveGuardHost } from './lib/leaveGuard';
+import { announceSession, UserEmail } from './lib/session';
 import { ErrorState, Loading, ToastHost, ConfirmHost } from './ui';
 import type { Company } from './lib/types';
 import AppShell from './components/AppShell';
@@ -49,11 +50,6 @@ const UiShowcasePage = IS_DEV
   ? lazy(() => import('./pages/UiShowcasePage'))
   : null;
 
-/**
- * CompanyRoute wraps each company page in the AppShell and loads the company's
- * language so the "账户为多语言" setting drives the UI. The language is stored
- * on the company row (not per user); switching persists to the backend.
- */
 /** A company's pages. Another company starts them afresh, so nothing of the last one stays on screen. */
 function CompanyRoute(props: { isSysadmin: boolean; children: React.ReactNode }) {
   const { companyID } = useParams();
@@ -69,7 +65,7 @@ function CompanyShell({
 }) {
   const [company, setCompany] = useState<Company | null>(null);
   const [failed, setFailed] = useState('');
-  const { t, setLang } = useLang();
+  const { t, offerLang } = useLang();
 
   function load() {
     setFailed('');
@@ -80,7 +76,7 @@ function CompanyShell({
         const c = (r.companies ?? []).find((x) => x.ID === id);
         if (c) {
           setCompany(c);
-          if (c.Language) setLang(c.Language);
+          offerLang(c.Language);
         }
       })
       .catch((e) => setFailed(e instanceof Error ? e.message : String(e)));
@@ -88,24 +84,8 @@ function CompanyShell({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(load, []);
 
-  async function handleLanguageChange(l: 'zh' | 'en') {
-    if (!company) return;
-    try {
-      const updated = await setCompanyLanguage(company.ID, l);
-      // The language endpoint returns the company without the caller's role;
-      // keep it, or role-gated UI (payroll, "＋ New") would disappear.
-      setCompany({ ...updated, Role: updated.Role || company.Role });
-    } catch {
-      // Keep the local switch even if the backend write fails (still usable).
-    }
-  }
-
   return (
-    <AppShell
-      company={company ?? undefined}
-      isSysadmin={isSysadmin}
-      onLanguageChange={handleLanguageChange}
-    >
+    <AppShell company={company ?? undefined} isSysadmin={isSysadmin}>
       {failed && (
         <div className="error load-problem" role="alert">
           {t('app.companyDown')} {failed} <button type="button" className="ghost" onClick={load}>{t('ui.action.retry')}</button>
@@ -347,7 +327,7 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         path="/c/:companyID/customers"
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
-            <PartiesPage kind="customer" />
+            <PartiesPage key="customer" kind="customer" />
           </CompanyRoute>
         }
       />
@@ -355,7 +335,7 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
         path="/c/:companyID/vendors"
         element={
           <CompanyRoute isSysadmin={isSysadmin}>
-            <PartiesPage kind="vendor" />
+            <PartiesPage key="vendor" kind="vendor" />
           </CompanyRoute>
         }
       />
@@ -490,6 +470,7 @@ function AppRoutes({ userId, isSysadmin }: { userId: string; isSysadmin: boolean
 
 export default function App() {
   const [userId, setUserId] = useState<string | null>(null);
+  const [email, setEmail] = useState('');
   const [isSysadmin, setIsSysadmin] = useState(false);
   const [needsFirstRun, setNeedsFirstRun] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -503,8 +484,10 @@ export default function App() {
         if (e instanceof RequestError && e.status === 401) return null;
         throw e;
       });
+      announceSession(u?.user_id ?? '');
       if (u) {
         setUserId(u.user_id);
+        setEmail(u.email);
         setIsSysadmin(!!u.is_sysadmin);
       } else {
         setNeedsFirstRun((await needsSetup()).needs_setup);
@@ -520,7 +503,9 @@ export default function App() {
 
   async function handleLogin() {
     const u = await me();
+    announceSession(u.user_id);
     setUserId(u.user_id);
+    setEmail(u.email);
     setIsSysadmin(!!u.is_sysadmin);
     setNeedsFirstRun(false);
   }
@@ -576,7 +561,9 @@ export default function App() {
 
   return (
     <LanguageProvider>
-      <AppRoutes userId={userId} isSysadmin={isSysadmin} />
+      <UserEmail.Provider value={email}>
+        <AppRoutes userId={userId} isSysadmin={isSysadmin} />
+      </UserEmail.Provider>
       <LeaveGuardHost />
       <ReloginHost userId={userId} />
       <ToastHost />

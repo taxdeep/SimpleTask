@@ -42,6 +42,17 @@ type ReturnSpec struct {
 	Jurisdiction string `json:"jurisdiction"`
 	From         string `json:"period_start"`
 	To           string `json:"period_end"`
+	// Expected is what the user saw in the preview; filing is refused when the
+	// books have changed since. Omitted does not check.
+	Expected *ReturnFigures `json:"expected,omitempty"`
+}
+
+// ReturnFigures are the figures of a return a user has looked at.
+type ReturnFigures struct {
+	Sales     platform.Money `json:"sales"`
+	OutputTax platform.Money `json:"output_tax"`
+	InputTax  platform.Money `json:"input_tax"`
+	Lines     int            `json:"lines"`
 }
 
 // ReturnLine is one tax journal line of a return.
@@ -305,6 +316,10 @@ func (s *Service) File(ctx context.Context, tx platform.Tx, sp ReturnSpec) (Retu
 	r, err := s.Preview(ctx, tx, sp)
 	if err != nil {
 		return Return{}, err
+	}
+	if x := sp.Expected; x != nil && (!x.Sales.Equal(r.Sales) || !x.OutputTax.Equal(r.OutputTax) ||
+		!x.InputTax.Equal(r.InputTax) || x.Lines != len(r.Lines)) {
+		return Return{}, Refuse("tax.changed", "tax: the books have changed since the preview; the net tax is now %s", r.NetTax)
 	}
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO tax.returns (company_id, form, jurisdiction, period_start, period_end, status,

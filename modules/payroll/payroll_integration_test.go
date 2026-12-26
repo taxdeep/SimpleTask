@@ -112,7 +112,7 @@ func (f *fixture) run(payDate string) (payroll.Run, error) {
 	err := f.tx(func(ctx context.Context, tx platform.Tx) error {
 		var err error
 		r, err = f.svc.CreateRun(ctx, tx, payroll.RunInput{PayFrequency: 26,
-			PeriodStart: "2026-01-01", PeriodEnd: "2026-01-14", PayDate: payDate})
+			PeriodStart: "2026-01-01", PeriodEnd: "2026-01-14", PayDate: payDate, AllowOverlap: true})
 		return err
 	})
 	return r, err
@@ -122,7 +122,7 @@ func (f *fixture) finalize(id string) (payroll.Run, error) {
 	var r payroll.Run
 	err := f.tx(func(ctx context.Context, tx platform.Tx) error {
 		var err error
-		r, err = f.svc.FinalizeRun(ctx, tx, id)
+		r, err = f.svc.FinalizeRun(ctx, tx, id, payroll.FinalizeOptions{AllowOverlap: true})
 		return err
 	})
 	return r, err

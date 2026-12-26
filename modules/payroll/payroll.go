@@ -82,6 +82,8 @@ func NewService(eng engineapi.Engine, auditSvc *audit.Service, cipher *fieldcryp
 type Error struct {
 	Code    string
 	Message string
+	// Ref is the record the error is about, for the page to open; often "".
+	Ref string
 }
 
 func (e *Error) Error() string { return e.Message }

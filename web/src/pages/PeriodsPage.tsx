@@ -6,6 +6,7 @@ import { useLang } from '../lib/i18n';
 import { entryNo } from '../lib/journal';
 import { revaluationDue } from '../lib/revaluation';
 import type { PeriodInfo } from '../lib/types';
+import { useRefreshOnFocus } from '../lib/refresh';
 import { confirm } from '../ui';
 
 const statusLabel: Record<PeriodInfo['status'], string> = {
@@ -54,6 +55,10 @@ export default function PeriodsPage() {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
+
+  useRefreshOnFocus(() => {
+    if (!busy) listPeriods(companyID).then((list) => setPeriods(list ?? [])).catch(() => {});
+  });
 
   async function handleAdvance(p: PeriodInfo) {
     const next = p.status === 'open' ? 'locked' as const : 'closed' as const;

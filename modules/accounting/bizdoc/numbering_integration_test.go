@@ -117,6 +117,12 @@ func TestNumberingPage(t *testing.T) {
 	put(item("invoice", "", false, 4, 1001)) // no prefix at all
 	next("1001", "2026-06-01")
 
+	// The page showed the settings of before somebody else's change.
+	stale := item("invoice", "N-", false, 4, nil)
+	stale["was"] = map[string]any{"prefix": "S/", "yearly": false, "digits": 4}
+	refused(409, "version_conflict", stale)
+	next("1001", "2026-06-01")
+
 	refused(422, "bad_prefix", item("invoice", "INV 1", false, 4, nil))
 	refused(422, "bad_prefix", item("invoice", "INV1", false, 4, nil))
 	refused(422, "bad_prefix", item("invoice", "ABCDEFGHIJKLMNOPQRSTU", false, 4, nil))

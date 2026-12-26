@@ -18,6 +18,8 @@ export interface Company {
   Role?: string;
   /** UI language of the account: zh (default) or en. */
   Language?: 'zh' | 'en';
+  /** Changes with every edit of the profile; sent back with one. */
+  Version?: number;
   /** First day of the accounting year, e.g. "2026-01-01". */
   FiscalYearStart?: string;
   /** Company legal mailing address. */
@@ -110,6 +112,8 @@ export interface CreateEntryRequest {
 export interface ApiError {
   code: string;
   message: string;
+  /** The record the error is about, for the page to open. */
+  ref?: string;
 }
 
 // ── AR / AP ──────────────────────────────────────────────────────────────────
@@ -270,6 +274,7 @@ export interface Party {
   payment_terms_days?: number | null;
   /** Tax code new document lines start with ("" = none). */
   default_tax_code?: string;
+  version: number;
 }
 
 /** Wire input for creating/editing a party. */
@@ -283,6 +288,8 @@ export interface PartyInput {
   currency: string;
   notes: string;
   default_tax_code?: string;
+  /** The version the edit started from. */
+  version?: number;
 }
 
 // ── Bank ──────────────────────────────────────────────────────────────────────
@@ -304,6 +311,7 @@ export interface BankAccount {
   credit_limit: string;
   /** Day of the month the card statement is cut; 0 = not set. */
   statement_day: number;
+  version: number;
 }
 
 /** A bank reconciliation (银行对账) with its running totals. */
@@ -470,6 +478,7 @@ export interface ChartAccount {
   report_group: ReportGroup;
   /** The parent's code for a sub-account, "" otherwise. */
   parent_code: string;
+  version: number;
 }
 
 /** Report groups, per account type, in statement order. */
@@ -565,6 +574,8 @@ export interface ChartInput {
   report_group?: ReportGroup | '';
   /** "" for a top-level account. */
   parent_code?: string;
+  /** The version the edit started from. */
+  version?: number;
 }
 
 // ── Accounting periods ─────────────────────────────────────────────────────────

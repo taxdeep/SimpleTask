@@ -2,7 +2,12 @@ import { createContext, useContext, useEffect, useState, ReactNode } from 'react
 
 export type Language = 'zh' | 'en';
 
+/** The language this browser's user chose; missing until they do. */
 const STORAGE_KEY = 'workbuddy.lang';
+const chosen = (): Language | null => {
+  const saved = localStorage.getItem(STORAGE_KEY);
+  return saved === 'en' || saved === 'zh' ? saved : null;
+};
 
 // ── Dictionary ───────────────────────────────────────────────────────────────
 // Every UI string lives here so switching language re-renders the whole app.
@@ -795,6 +800,28 @@ const dict = {
   'journal.allTypes': { zh: '全部类型', en: 'All types' },
   'journal.allSources': { zh: '全部来源', en: 'All sources' },
   'journal.src.close': { zh: '结账', en: 'Period close' },
+  'conflict.changed': { zh: '已被他人修改，这次没有保存。', en: 'Changed by someone else, so this was not saved.' },
+  'conflict.kept': { zh: '你填写的内容还在；载入最新会换成现在的内容。', en: 'What you entered is still here; loading the latest replaces it.' },
+  'conflict.load': { zh: '载入最新', en: 'Load the latest' },
+  'session.outTitle': { zh: '已在另一个标签页退出', en: 'Logged out in another tab' },
+  'session.otherTitle': { zh: '已换成另一位用户', en: 'Someone else is logged in now' },
+  'session.otherBody': { zh: '另一个标签页登录了别的用户，在这里做的事会记在那位用户名下。请用自己的账号重新登录，或打开首页改用新用户。', en: 'Another tab logged in as a different user, and what is done here would be recorded under their name. Log in as yourself again, or open the home page as the new user.' },
+  'session.home': { zh: '打开首页', en: 'Open the home page' },
+  'session.resumed': { zh: '已在另一个标签页重新登录', en: 'You are logged in again in another tab' },
+  'top.user': { zh: '当前登录的用户', en: 'Logged in as' },
+  'party.alsoVendor': { zh: '同时是供应商', en: 'Also a vendor' },
+  'party.alsoCustomer': { zh: '同时是客户', en: 'Also a customer' },
+  'profile.language': { zh: '默认界面语言', en: 'Default language' },
+  'profile.languageHint': { zh: '给还没有选过语言的人；每个人在右上角选的语言只影响自己的浏览器', en: 'For people who have not chosen one; the choice at the top right is each person’s own' },
+  'tax.payAsk': { zh: '从 {acct} 付款，日期 {date}。', en: 'Paid from {acct} on {date}.' },
+  'tax.refundAsk': { zh: '退款存入 {acct}，日期 {date}。', en: 'Refund to {acct} on {date}.' },
+  'payroll.existsTitle': { zh: '这个工资期已经有一张工资单', en: 'There is already a pay run for this period' },
+  'payroll.existsBody': { zh: '{no}{period}，发薪日 {pay}，{status}。再建一张并都定稿，同一批人会领两次工资。', en: '{no}{period}, paid {pay}, {status}. With a second one finalized too, the same people are paid twice.' },
+  'payroll.openExisting': { zh: '打开已有的', en: 'Open it' },
+  'payroll.createAnyway': { zh: '仍然新建一张', en: 'Create another one' },
+  'payroll.twiceTitle': { zh: '有员工会被重复发薪', en: 'Some people would be paid twice' },
+  'payroll.twiceBody': { zh: '以下员工在这个工资期已经有定稿的工资。继续定稿，他们会再领一次。', en: 'These people already have finalized pay for days of this period. If you go on, they are paid again.' },
+  'payroll.finalizeAnyway': { zh: '仍然定稿', en: 'Finalize anyway' },
   'session.title': { zh: '登录已失效', en: 'Your session has ended' },
   'session.body': { zh: '请重新登录。已经录入的内容还在，登录后可以继续。', en: 'Please log in again. What you entered is still here, and you can go on afterwards.' },
   'session.back': { zh: '已重新登录。刚才没有保存的，请再点一次', en: 'You are logged in again. If you were saving something, press the button once more' },
@@ -2671,27 +2698,29 @@ export const hasKey = (k: string): k is TKey => k in dict;
 // ── Context ─────────────────────────────────────────────────────────────────
 interface LanguageContextValue {
   lang: Language;
+  /** The user's own choice, remembered in this browser. */
   setLang: (l: Language) => void;
+  /** The company's default, for a user who has chosen none. */
+  offerLang: (l?: Language) => void;
   t: (key: TKey) => string;
 }
 
 const LanguageContext = createContext<LanguageContextValue>({
   lang: 'zh',
   setLang: () => {},
+  offerLang: () => {},
   t: (k) => dict[k]?.zh ?? k,
 });
 
 export function LanguageProvider({ children, initial = 'zh' }: { children: ReactNode; initial?: Language }) {
-  const [lang, setLangState] = useState<Language>(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return saved === 'en' || saved === 'zh' ? saved : initial;
-  });
+  const [lang, setLangState] = useState<Language>(() => chosen() ?? initial);
 
   function setLang(l: Language) {
     setLangState(l);
     localStorage.setItem(STORAGE_KEY, l);
     document.documentElement.lang = l;
   }
+  const offerLang = (l?: Language) => { if (l && !chosen()) setLangState(l); };
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -2700,7 +2729,7 @@ export function LanguageProvider({ children, initial = 'zh' }: { children: React
   // A name a module made up (ai.purpose.…) may have no text yet.
   const t = (key: TKey) => dict[key]?.[lang] ?? key;
 
-  return <LanguageContext.Provider value={{ lang, setLang, t }}>{children}</LanguageContext.Provider>;
+  return <LanguageContext.Provider value={{ lang, setLang, offerLang, t }}>{children}</LanguageContext.Provider>;
 }
 
 export function useLang(): LanguageContextValue {

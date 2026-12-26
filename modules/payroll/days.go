@@ -31,7 +31,7 @@ var hourTypes = []string{"regular", "overtime", "doubletime"}
 // recalculates it. The first time, they take the place of the line's regular
 // and overtime earnings.
 func (s *Service) SetDays(ctx context.Context, tx platform.Tx, runID string, in []LineDays) (Run, error) {
-	r, err := s.draft(ctx, tx, runID)
+	r, err := s.edit(ctx, tx, runID)
 	if err != nil {
 		return Run{}, err
 	}

@@ -69,6 +69,17 @@ type NumberingChange struct {
 	Yearly bool   `json:"yearly"`
 	Digits int    `json:"digits"`
 	Next   *int64 `json:"next"`
+	// Was is what the page showed before the change; it is refused when
+	// somebody else changed the settings since. Omitted does not check.
+	Was *NumberingWas `json:"was"`
+}
+
+// NumberingWas is a type's settings as a page showed them. The next number is
+// not part of it: every document moves it on.
+type NumberingWas struct {
+	Prefix string `json:"prefix"`
+	Yearly bool   `json:"yearly"`
+	Digits int    `json:"digits"`
 }
 
 type numberingBody struct {
@@ -198,6 +209,9 @@ func (s *NumberingServer) change(ctx context.Context, tx platform.Tx, c Numberin
 	old, t, err := seq.load(ctx, tx, c.Type, year, true)
 	if err != nil {
 		return err
+	}
+	if w := c.Was; w != nil && *w != (NumberingWas{Prefix: old.prefix, Yearly: old.yearly, Digits: old.digits}) {
+		return &ConflictError{Code: "numbering.version_conflict", Msg: name + ": the numbering was changed by someone else; reload it"}
 	}
 	now := seqRow{prefix: c.Prefix, digits: c.Digits, yearly: c.Yearly, year: year}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`

@@ -25,7 +25,7 @@ var _ tax.Store = (*Store)(nil)
 
 const codeCols = `id::text, code, name, tax_type, jurisdiction, rate::text, recoverable_pct::text,
 	creditable_mechanism, reporting_form, sales_account, purchase_account,
-	COALESCE(effective_from::text, ''), COALESCE(effective_to::text, ''), is_active, is_group`
+	COALESCE(effective_from::text, ''), COALESCE(effective_to::text, ''), is_active, is_group, version`
 
 // useCol says whether journal lines carry the code (for maintenance only:
 // the calculator does not need it).
@@ -36,7 +36,7 @@ func scanCode(row interface{ Scan(...any) error }, withUse bool) (tax.TaxCode, e
 	var rate, pct string
 	dest := []any{&c.ID, &c.Code, &c.Name, &c.TaxType, &c.Jurisdiction, &rate, &pct,
 		&c.CreditableMechanism, &c.ReportingForm, &c.SalesAccount, &c.PurchaseAccount,
-		&c.EffectiveFrom, &c.EffectiveTo, &c.IsActive, &c.IsGroup}
+		&c.EffectiveFrom, &c.EffectiveTo, &c.IsActive, &c.IsGroup, &c.Version}
 	if withUse {
 		dest = append(dest, &c.InUse)
 	}
@@ -333,12 +333,20 @@ func (s *Store) Create(ctx context.Context, tx platform.Tx, in tax.CodeInput) (t
 // code; afterwards, end the code (effective_to) and create a new one, as
 // for a rate change. A code that is part of an active group stays active.
 func (s *Store) Update(ctx context.Context, tx platform.Tx, code string, in tax.CodeInput) (tax.TaxCode, error) {
+	// Two edits of a code take turns; the second reads what the first saved.
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM tax.codes WHERE company_id = $1 AND code = $2 FOR UPDATE`,
+		string(tx.CompanyID()), code); err != nil {
+		return tax.TaxCode{}, err
+	}
 	cur, err := s.load(ctx, tx, code, true)
 	if errors.Is(err, tax.ErrTaxCodeNotFound) {
 		return cur, tax.Refuse("tax.code_not_found", "tax: no tax code %s", code)
 	}
 	if err != nil {
 		return cur, err
+	}
+	if in.Version != 0 && in.Version != cur.Version {
+		return cur, tax.Refuse("tax.version_conflict", "tax: %s was changed by someone else; reload it", code)
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {

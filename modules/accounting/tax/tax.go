@@ -107,6 +107,8 @@ type TaxCode struct {
 	Parts []TaxCode `json:"parts,omitempty"`
 	// InUse says journal lines carry the code (its rate and parts are fixed).
 	InUse bool `json:"in_use"`
+	// Version changes with every edit; send it back with one (CodeInput).
+	Version int64 `json:"version"`
 }
 
 // CodeInput creates or updates a code. A group names its Parts (codes);
@@ -125,6 +127,8 @@ type CodeInput struct {
 	EffectiveTo     string   `json:"effective_to"`
 	IsActive        *bool    `json:"is_active"`
 	Parts           []string `json:"parts"`
+	// Version is the one an edit started from; 0 does not check.
+	Version int64 `json:"version"`
 }
 
 // CodeAdmin maintains the tax codes (tax_store.Store implements it).

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { listParties } from '../lib/api';
@@ -7,6 +7,8 @@ import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
 import { fmtUnits, toUnits } from '../lib/money';
 import { NO_AUTOFILL } from '../lib/noAutofill';
+import { useLatest } from '../lib/latest';
+import { useRefreshOnFocus } from '../lib/refresh';
 import { usePageTitle } from '../lib/pageTitle';
 import { partyOptions } from '../lib/partyLabel';
 import { PRESETS, presetRange, type Preset } from '../lib/reportPeriods';
@@ -74,22 +76,26 @@ export default function DocListPage({ mod }: { mod: Mod }) {
   const [counts, setCounts] = useState<Partial<Record<DocKind, number>>>({});
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    let live = true;
-    const fail = (e: unknown) => live && setError(e instanceof Error ? e.message : t('common.loadFailed'));
-    setSummary(null);
-    setCounts({});
-    listParties(companyID, mod === 'ar' ? 'customer' : 'vendor').then((x) => live && setCustomers(x ?? [])).catch(fail);
-    Promise.all([
+  const latest = useLatest();
+  async function readSummary() {
+    const live = latest();
+    const [people, open, overdue, unapplied, credits] = await Promise.all([
+      listParties(companyID, mod === 'ar' ? 'customer' : 'vendor'),
       pageDocs(companyID, mod, 'docs', { limit: 1, status: 'posted,partial' }),
       pageDocs(companyID, mod, 'docs', { limit: 1, status: 'overdue' }),
       pageDocs(companyID, mod, 'payments', { limit: 1, status: 'unallocated' }),
       pageDocs(companyID, mod, 'credits', { limit: 1 }),
-    ]).then(([open, overdue, unapplied, credits]) => {
-      if (!live) return;
-      setSummary({ open, overdue, unapplied });
-      setCounts({ docs: open.status_counts.all, payments: unapplied.status_counts.all, credits: credits.status_counts.all });
-    }).catch(fail);
+    ]);
+    if (!live()) return;
+    setCustomers(people ?? []);
+    setSummary({ open, overdue, unapplied });
+    setCounts({ docs: open.status_counts.all, payments: unapplied.status_counts.all, credits: credits.status_counts.all });
+  }
+  useEffect(() => {
+    let live = true;
+    setSummary(null);
+    setCounts({});
+    readSummary().catch((e) => live && setError(e instanceof Error ? e.message : t('common.loadFailed')));
     return () => {
       live = false;
     };
@@ -125,6 +131,20 @@ export default function DocListPage({ mod }: { mod: Mod }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, loaded]);
+
+  // Back after a while: the same rows again, as they are by now.
+  const shownKey = useRef(key);
+  shownKey.current = key;
+  useRefreshOnFocus(async () => {
+    if (!data || loading) return;
+    readSummary().catch(() => {});
+    try {
+      const page = await pageDocs(companyID, mod, tab, { ...query, limit: Math.min(500, Math.max(PAGE, data.rows.length)) });
+      setData((d) => (d === data && shownKey.current === key ? { tab, rows: page.items, page } : d));
+    } catch {
+      // What is there stays.
+    }
+  });
 
   async function more() {
     const cursor = data?.page.next_cursor;

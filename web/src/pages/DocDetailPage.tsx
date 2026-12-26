@@ -12,6 +12,7 @@ import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
 import { useCompany } from '../lib/useCompany';
 import { printPath } from '../lib/cheques';
+import { useRefreshOnFocus } from '../lib/refresh';
 import AllocationPanel, { type OpenDoc } from '../components/AllocationPanel';
 import DocEntries from '../components/DocEntries';
 import { AllocStatusBadge, DocStatusBadge } from '../components/StatusBadge';
@@ -61,6 +62,9 @@ export default function DocDetailPage({ mod, kind }: { mod: Mod; kind: DocKind }
     setD(null);
     load();
   }, [load]);
+
+  // Back after a while: somebody may have paid or voided it.
+  useRefreshOnFocus(() => { if (d && !busy && !voiding) load(); });
 
   const no = d?.no ?? '';
   const one = m(`one.${kind}`);

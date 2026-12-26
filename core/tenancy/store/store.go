@@ -24,7 +24,7 @@ var _ tenancy.Store = (*Store)(nil)
 // below must stay in the same order.
 const companyCols = `id::text, name, base_currency, locale, language, require_approval,
 	                    to_char(fiscal_year_start, 'YYYY-MM-DD'), address, tax_id, allowed_currencies,
-	                    COALESCE(to_char(incorporation_date, 'YYYY-MM-DD'), '')`
+	                    COALESCE(to_char(incorporation_date, 'YYYY-MM-DD'), ''), version`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -37,7 +37,7 @@ func scanCompany(s scanner, c *tenancy.Company, role *string) error {
 	var allowed string
 	dest := []any{
 		&c.ID, &c.Name, &c.BaseCurrency, &c.Locale, &c.Language, &c.RequireApproval,
-		&c.FiscalYearStart, &c.Address, &c.TaxID, &allowed, &c.IncorporationDate,
+		&c.FiscalYearStart, &c.Address, &c.TaxID, &allowed, &c.IncorporationDate, &c.Version,
 	}
 	if role != nil {
 		dest = append(dest, role)
@@ -69,7 +69,7 @@ func (s *Store) CompaniesForUser(ctx context.Context, tx platform.Tx, userID pla
 	rows, err := tx.QueryContext(ctx, `
 		SELECT c.id::text, c.name, c.base_currency, c.locale, c.language, c.require_approval,
 		       to_char(c.fiscal_year_start, 'YYYY-MM-DD'), c.address, c.tax_id, c.allowed_currencies,
-		       COALESCE(to_char(c.incorporation_date, 'YYYY-MM-DD'), ''), cm.role
+		       COALESCE(to_char(c.incorporation_date, 'YYYY-MM-DD'), ''), c.version, cm.role
 		FROM tenancy.companies c
 		JOIN tenancy.company_members cm ON cm.company_id = c.id
 		WHERE cm.user_id = $1 AND c.status = 'active'
@@ -325,7 +325,7 @@ func rowsAffected(r sql.Result) (int64, error) {
 func (s *Store) SetLanguage(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, language string) (tenancy.Company, error) {
 	var out tenancy.Company
 	err := scanCompany(tx.QueryRowContext(ctx, `
-		UPDATE tenancy.companies SET language = $2
+		UPDATE tenancy.companies SET language = $2, version = version + 1
 		WHERE id = $1
 		RETURNING `+companyCols,
 		string(companyID), language), &out, nil)
@@ -344,7 +344,7 @@ func (s *Store) SetLanguage(ctx context.Context, tx platform.Tx, companyID platf
 func (s *Store) SetFiscalYearStart(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, start string) (tenancy.Company, error) {
 	var out tenancy.Company
 	err := scanCompany(tx.QueryRowContext(ctx, `
-		UPDATE tenancy.companies SET fiscal_year_start = $2::date
+		UPDATE tenancy.companies SET fiscal_year_start = $2::date, version = version + 1
 		WHERE id = $1
 		RETURNING `+companyCols,
 		string(companyID), start), &out, nil)
@@ -365,11 +365,11 @@ func (s *Store) UpdateProfile(ctx context.Context, tx platform.Tx, companyID pla
 		UPDATE tenancy.companies
 		SET name = $2, address = $3, tax_id = $4, base_currency = $5,
 		    fiscal_year_start = $6::date, allowed_currencies = $7,
-		    incorporation_date = NULLIF($8, '')::date
+		    incorporation_date = NULLIF($8, '')::date, language = COALESCE(NULLIF($9, ''), language), version = version + 1
 		WHERE id = $1
 		RETURNING `+companyCols,
 		string(companyID), in.Name, in.Address, in.TaxID, in.BaseCurrency,
-		in.FiscalYearStart, joinCurrencies(in.AllowedCurrencies), in.IncorporationDate), &out, nil)
+		in.FiscalYearStart, joinCurrencies(in.AllowedCurrencies), in.IncorporationDate, in.Language), &out, nil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return tenancy.Company{}, tenancy.ErrCompanyNotFound
 	}

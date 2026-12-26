@@ -25,7 +25,11 @@ export interface NumberingRow {
 export interface Numbering { year: number; items: NumberingRow[] }
 
 /** next is left out unless it was changed, so an old page never turns a counter back. */
-export type NumberingChange = Pick<NumberingRow, 'module' | 'type' | 'prefix' | 'yearly' | 'digits'> & { next?: number };
+export type NumberingChange = Pick<NumberingRow, 'module' | 'type' | 'prefix' | 'yearly' | 'digits'> & {
+  next?: number;
+  /** What the page showed before the change. */
+  was: Pick<NumberingRow, 'prefix' | 'yearly' | 'digits'>;
+};
 
 export const getNumbering = (companyID: string): Promise<Numbering> => request(`/c/${companyID}/numbering`);
 export const putNumbering = (companyID: string, items: NumberingChange[]): Promise<Numbering> =>

@@ -16,6 +16,7 @@ import { NO_AUTOFILL } from '../lib/noAutofill';
 import { partyOptions, taxOptions } from '../lib/partyLabel';
 import { addDays } from '../lib/reportPeriods';
 import type { Party, PartyInput } from '../lib/types';
+import { useRefreshOnFocus } from '../lib/refresh';
 import Combobox from './Combobox';
 import { DocNumberField } from './DocNumberField';
 import DocTax, { badTax, lineAmount, type TaxOverrides } from './DocTax';
@@ -84,6 +85,9 @@ export default function DocForm({ mod, kind, companyID, from, start, list, onAno
   const { data: customers } = people;
   const needs = [chart, cur, taxes, people];
   const ready = allReady(needs);
+
+  // Back after a while: accounts, taxes and contacts added elsewhere can be picked.
+  useRefreshOnFocus(() => needs.forEach((n) => n.reload()));
 
   const [number, setNumber] = useState({ no: '', goOn: false });
   const [contact, setContact] = useState(start?.party_id ?? from?.party_id ?? '');

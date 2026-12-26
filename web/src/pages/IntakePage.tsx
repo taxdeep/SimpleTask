@@ -14,6 +14,7 @@ import { fmtUnits, toUnits } from '../lib/money';
 import { usePageTitle } from '../lib/pageTitle';
 import type { BankAccount } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
+import { useRefreshOnFocus } from '../lib/refresh';
 import { confirm, MessageBar, Segmented } from '../ui';
 
 const ACCEPT: Record<DocKind, string> = {
@@ -65,6 +66,12 @@ export default function IntakePage() {
     const id = setInterval(load, 2000);
     return () => clearInterval(id);
   }, [reading, load]);
+
+  useRefreshOnFocus(() => {
+    if (uploading) return;
+    const live = latest();
+    listIntake(companyID).then((d) => { if (live()) setDocs(d ?? []); }).catch(() => {});
+  });
 
   async function upload(files: File[]) {
     if (files.length === 0 || uploading) return;

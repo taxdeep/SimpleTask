@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 
 	"citus/core/platform"
@@ -110,6 +111,28 @@ func RegisterReverseGuard(name string, fn ReverseGuard) {
 	guardMu.Lock()
 	defer guardMu.Unlock()
 	reverseGuards[name] = fn
+}
+
+// LockEntries makes the transactions that decide something about the same
+// journal entries take turns until they end: a reversal, and a module that is
+// about to rely on an entry not being reversed (a bank deposit of receipts, a
+// reconciliation being completed). Whoever comes second must read again after
+// it. Take it after the module's own row locks and before any number is given.
+func LockEntries(ctx context.Context, tx platform.Tx, ids ...string) error {
+	keys := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			keys = append(keys, "gl.entry:"+strings.ToLower(id))
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	sort.Strings(keys) // always the same order, so two of them never wait for each other
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(k, 0)) FROM unnest($1::text[]) AS k`, keys); err != nil {
+		return fmt.Errorf("gl: lock entries: %w", err)
+	}
+	return nil
 }
 
 // CheckReverse asks every registered guard whether entryID may be reversed.

@@ -9,6 +9,8 @@ import { presetRange } from '../lib/reportPeriods';
 import { amountOf, nodeOf } from '../lib/statement';
 import type { Statement } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
+import { useRefreshOnFocus } from '../lib/refresh';
+import { useLatest } from '../lib/latest';
 import { Button } from '../ui';
 
 /** One report of the page: nothing yet, its figures, or why there are none. */
@@ -35,23 +37,26 @@ export default function DashboardPage() {
   const today = todayStr();
   const ytd = presetRange('this_year_to_date', today, company?.FiscalYearStart);
 
+  const latest = useLatest();
+  /** quiet: what is there stays when it cannot be read again. */
+  function read(quiet = false) {
+    const live = latest();
+    const into = (req: Promise<Statement>, set: (l: Load) => void) => req
+      .then((s) => live() && set({ s }))
+      .catch((e) => live() && !quiet && set({ error: e instanceof Error ? e.message : t('common.loadFailed') }));
+    into(profitLoss(companyID, [ytd], false), setPl);
+    into(balanceSheetAsOf(companyID, [today], false), setBs);
+    into(trialBalanceAsOf(companyID, today, false), setTb);
+    return () => { latest(); };
+  }
   useEffect(() => {
     setPl({});
     setBs({});
     setTb({});
-    if (!loaded) return;
-    let live = true;
-    const into = (req: Promise<Statement>, set: (l: Load) => void) => req
-      .then((s) => live && set({ s }))
-      .catch((e) => live && set({ error: e instanceof Error ? e.message : t('common.loadFailed') }));
-    into(profitLoss(companyID, [ytd], false), setPl);
-    into(balanceSheetAsOf(companyID, [today], false), setBs);
-    into(trialBalanceAsOf(companyID, today, false), setTb);
-    return () => {
-      live = false;
-    };
+    if (loaded) return read();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, loaded, tick]);
+  useRefreshOnFocus(() => { if (loaded) read(true); });
 
   const cur = company?.BaseCurrency ?? '';
   const error = pl.error || bs.error || tb.error || '';

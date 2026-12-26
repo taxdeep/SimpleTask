@@ -31,6 +31,8 @@ type ChartAccount struct {
 	Balance platform.Money `json:"balance"`
 	// Roles are the system roles the account plays (see roles.go).
 	Roles []string `json:"roles,omitempty"`
+	// Version changes with every edit; send it back with one (ChartInput).
+	Version int64 `json:"version"`
 }
 
 // RoleAssignment is a system role and the account playing it.
@@ -55,6 +57,9 @@ type ChartInput struct {
 	ReportGroup ReportGroup `json:"report_group"`
 	// ParentCode: "" for a top-level account.
 	ParentCode string `json:"parent_code"`
+	// Version is the one the edit started from; the edit is refused when
+	// somebody else saved since. 0 does not check.
+	Version int64 `json:"version"`
 }
 
 // Chart is the read/write chart-of-accounts surface. Only the gl store

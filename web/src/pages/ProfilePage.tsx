@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { myCompanies, updateCompanyProfile, type CompanyProfileInput } from '../lib/api';
+import { isConflict, myCompanies, updateCompanyProfile, type CompanyProfileInput } from '../lib/api';
+import EditConflict from '../components/EditConflict';
 import { currencyOptions, normCurrency } from '../lib/currencies';
 import { differs, useLeaveGuard } from '../lib/leaveGuard';
-import { useLang } from '../lib/i18n';
+import { useLang, type Language } from '../lib/i18n';
 import { todayStr } from '../lib/fiscalYear';
 import type { Company } from '../lib/types';
 import { DatePicker } from '../ui';
@@ -43,7 +44,7 @@ function daysInMonth(month: string): number {
  */
 export default function ProfilePage() {
   const { companyID = '' } = useParams();
-  const { t, lang } = useLang();
+  const { t, lang, offerLang } = useLang();
 
   const [company, setCompany] = useState<Company | null>(null);
   const [name, setName] = useState('');
@@ -55,6 +56,9 @@ export default function ProfilePage() {
   const [baseCurrency, setBaseCurrency] = useState('CAD');
   const [allowed, setAllowed] = useState<string[]>([]);
   const [extraCurrency, setExtraCurrency] = useState('');
+  const [language, setLanguage] = useState<Language>('zh');
+  /** Somebody else saved the profile. */
+  const [conflict, setConflict] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -62,7 +66,23 @@ export default function ProfilePage() {
   const [ok, setOk] = useState('');
   const [canEdit, setCanEdit] = useState(true);
 
-  useEffect(() => {
+  /** Shows the profile as saved. */
+  function show(c: Company) {
+    setCompany(c);
+    setName(c.Name ?? '');
+    setAddress(c.Address ?? '');
+    setTaxID(c.TaxID ?? '');
+    setIncorporated(c.IncorporationDate ?? '');
+    const [fm, fd] = splitFiscalStart(c.FiscalYearStart);
+    setFiscalMonth(fm);
+    setFiscalDay(fd);
+    setBaseCurrency(c.BaseCurrency ?? 'CAD');
+    setAllowed(c.AllowedCurrencies ?? []);
+    setLanguage(c.Language ?? 'zh');
+    setConflict(false);
+  }
+
+  function load() {
     setLoading(true);
     setError('');
     myCompanies()
@@ -72,28 +92,20 @@ export default function ProfilePage() {
           setError(t('profile.loadFail'));
           return;
         }
-        setCompany(c);
-        setName(c.Name ?? '');
-        setAddress(c.Address ?? '');
-        setTaxID(c.TaxID ?? '');
-        setIncorporated(c.IncorporationDate ?? '');
-        const [fm, fd] = splitFiscalStart(c.FiscalYearStart);
-        setFiscalMonth(fm);
-        setFiscalDay(fd);
-        setBaseCurrency(c.BaseCurrency ?? 'CAD');
-        setAllowed(c.AllowedCurrencies ?? []);
+        show(c);
         const role = (c.Role ?? '').toLowerCase();
         setCanEdit(role === 'owner' || role === 'admin' || role === 'sysadmin' || role === '');
       })
       .catch(() => setError(t('profile.loadFail')))
       .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyID]);
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(load, [companyID]);
 
   useLeaveGuard(!!company && canEdit && differs(
-    [name, address, taxID, incorporated, fiscalStartValue(fiscalMonth, fiscalDay), baseCurrency, allowed],
+    [name, address, taxID, incorporated, fiscalStartValue(fiscalMonth, fiscalDay), baseCurrency, allowed, language],
     [company.Name ?? '', company.Address ?? '', company.TaxID ?? '', company.IncorporationDate ?? '',
-      fiscalStartValue(...splitFiscalStart(company.FiscalYearStart)), company.BaseCurrency ?? 'CAD', company.AllowedCurrencies ?? []],
+      fiscalStartValue(...splitFiscalStart(company.FiscalYearStart)), company.BaseCurrency ?? 'CAD', company.AllowedCurrencies ?? [], company.Language ?? 'zh'],
   ));
 
   // Currencies that can still be added: not the base, not already selected,
@@ -134,21 +146,19 @@ export default function ProfilePage() {
       fiscal_year_start: fiscalStartValue(fiscalMonth, fiscalDay),
       allowed_currencies: allowed,
       incorporation_date: incorporated,
+      language,
+      version: company?.Version,
     };
     try {
       const updated = await updateCompanyProfile(companyID, input);
-      setCompany(updated);
-      setName(updated.Name);
-      setAddress(updated.Address ?? '');
-      setTaxID(updated.TaxID ?? '');
-      setIncorporated(updated.IncorporationDate ?? '');
-      const [fm, fd] = splitFiscalStart(updated.FiscalYearStart);
-      setFiscalMonth(fm);
-      setFiscalDay(fd);
-      setBaseCurrency(updated.BaseCurrency);
-      setAllowed(updated.AllowedCurrencies ?? []);
+      show(updated);
+      offerLang(updated.Language);
       setOk(t('profile.saved'));
     } catch (e) {
+      if (isConflict(e)) {
+        setConflict(true);
+        return;
+      }
       const msg = e instanceof Error ? e.message : t('profile.loadFail');
       setError(/role|admin|owner|权限/i.test(msg) ? t('profile.forbidden') : msg);
     } finally {
@@ -208,6 +218,16 @@ export default function ProfilePage() {
                 style={{ width: '100%', padding: '5px 8px', border: '1px solid var(--border)', borderRadius: 6, fontFamily: 'inherit', fontSize: 13, background: '#fff', color: 'var(--text)' }}
               />
             </label>
+          </div>
+          <div className="form-row">
+            <label>
+              {t('profile.language')}
+              <select value={language} onChange={(e) => setLanguage(e.target.value as Language)} disabled={!canEdit}>
+                <option value="zh">中文</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+            <span className="muted">{t('profile.languageHint')}</span>
           </div>
         </section>
 
@@ -281,6 +301,7 @@ export default function ProfilePage() {
           </div>
         </section>
 
+        {conflict && <EditConflict onLoad={load} />}
         <div className="form-row">
           <button className="primary" onClick={handleSave} disabled={!canEdit || busy || loading}>
             {busy ? t('profile.saving') : t('profile.save')}

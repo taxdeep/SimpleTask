@@ -50,7 +50,8 @@ func (s *Store) List(ctx context.Context, tx platform.Tx) ([]glapi.ChartAccount,
 		       COALESCE(t.debit, 0)::text,
 		       COALESCE(t.credit, 0)::text,
 		       COALESCE((SELECT string_agg(r.role, ',' ORDER BY r.role) FROM gl.account_roles r
-		                 WHERE r.company_id = a.company_id AND r.account_id = a.id), '')
+		                 WHERE r.company_id = a.company_id AND r.account_id = a.id), ''),
+		       a.version
 		FROM gl.accounts a
 		LEFT JOIN t ON t.account_id = a.id
 		LEFT JOIN gl.accounts p ON p.id = a.parent_id
@@ -66,7 +67,7 @@ func (s *Store) List(ctx context.Context, tx platform.Tx) ([]glapi.ChartAccount,
 		var typ, group, debit, credit, roles string
 		if err := rows.Scan(&a.ID, &a.Code, &a.Name, &typ, &a.Currency,
 			&a.IsPostable, &a.ControlModule, &a.IsActive, &group, &a.ParentCode,
-			&debit, &credit, &roles); err != nil {
+			&debit, &credit, &roles, &a.Version); err != nil {
 			return nil, err
 		}
 		a.Type, a.ReportGroup = glapi.AccountType(typ), glapi.ReportGroup(group)
@@ -132,13 +133,13 @@ func (s *Store) chartAccount(ctx context.Context, tx platform.Tx, code string) (
 	var typ, group string
 	err := tx.QueryRowContext(ctx, `
 		SELECT a.id::text, a.code, a.name, a.type::text, a.currency, a.is_postable,
-		       a.control_module, a.is_active, a.report_group, COALESCE(p.code, '')
+		       a.control_module, a.is_active, a.report_group, COALESCE(p.code, ''), a.version
 		FROM gl.accounts a
 		LEFT JOIN gl.accounts p ON p.id = a.parent_id
 		WHERE a.company_id = $1 AND a.code = $2`,
 		string(tx.CompanyID()), code).
 		Scan(&a.ID, &a.Code, &a.Name, &typ, &a.Currency, &a.IsPostable,
-			&a.ControlModule, &a.IsActive, &group, &a.ParentCode)
+			&a.ControlModule, &a.IsActive, &group, &a.ParentCode, &a.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -217,6 +218,7 @@ type accountState struct {
 	ReportGroup                       string
 	ParentID                          string
 	ActiveChildren, Children          int
+	Version                           int64
 }
 
 // accountState loads an account and its use, locking the row so a posting
@@ -234,12 +236,12 @@ func (s *Store) accountState(ctx context.Context, tx platform.Tx, code string) (
 		       (SELECT count(*) FILTER (WHERE c.is_active) FROM gl.accounts c
 		        WHERE c.company_id = a.company_id AND c.parent_id = a.id),
 		       (SELECT count(*) FROM gl.accounts c
-		        WHERE c.company_id = a.company_id AND c.parent_id = a.id)
+		        WHERE c.company_id = a.company_id AND c.parent_id = a.id), a.version
 		FROM gl.accounts a
 		WHERE a.company_id = $1 AND a.code = $2
 		FOR UPDATE OF a`, string(tx.CompanyID()), code).
 		Scan(&st.ID, &st.Type, &st.Currency, &st.ControlModule, &st.IsPostable, &st.IsActive, &st.Used, &net,
-			&st.ReportGroup, &st.ParentID, &st.ActiveChildren, &st.Children)
+			&st.ReportGroup, &st.ParentID, &st.ActiveChildren, &st.Children, &st.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, ErrNotFound
 	}
@@ -328,6 +330,9 @@ func (s *Store) Update(ctx context.Context, tx platform.Tx, code string, in glap
 	cur, err := s.accountState(ctx, tx, code)
 	if err != nil {
 		return glapi.ChartAccount{}, err
+	}
+	if in.Version != 0 && in.Version != cur.Version {
+		return glapi.ChartAccount{}, gl_domain.Refuse("gl.version_conflict", "gl: %s was changed by someone else; reload it", code)
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {

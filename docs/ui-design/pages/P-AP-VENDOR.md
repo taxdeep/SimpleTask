@@ -113,7 +113,7 @@ KPI 条 5 格（每格最小 180，等分）：
 | `party.defaultTax` 默认税码 | 交易默认值 | 10 | C-TAX（`emptyLabel = t('doc.noTax')`） | lg | 左 | `''` / `party.default_tax_code` | 否 | 是 | 10 | 选项本身约束 |
 | `party.notes` 备注 | 备注 | 11 | C-INPUT 多行（`rows=2`，`maxLength=500`；DD-050） | fill | 左 | `''` / `party.notes` | 否 | 是 | 11 | 无 |
 
-没有信用额度、送货地址（BL-00 §8）。请求体：`{ type: 'vendor', name, contact_name, email, phone, address, tax_reg_no, currency, payment_terms_days, default_account, default_tax_code, notes }`（空值规则同 P-AR-CUSTOMER §8.2；**不**发送 `credit_limit` 与 `shipping_address`）。`both` 类型提示用 `party.bothWarnVendor`（OQ-41）。
+没有信用额度、送货地址（BL-00 §8）。请求体：`{ type: 'vendor', name, contact_name, email, phone, address, tax_reg_no, currency, payment_terms_days, default_account, default_tax_code, notes }`（空值规则同 P-AR-CUSTOMER §8.2；**不**发送 `credit_limit` 与 `shipping_address`）。`both` 类型保留原值，用勾选框“同时是客户”设置（OQ-41，2026-12-26 改写）。
 
 ### 8.3 Tab 筛选字段
 

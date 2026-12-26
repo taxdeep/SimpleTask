@@ -17,7 +17,7 @@ func hourly(no, rate, hours string) payroll.Employee {
 
 func (f *fixture) newRun(in payroll.RunInput) payroll.Run {
 	f.t.Helper()
-	in.PayFrequency = 26
+	in.PayFrequency, in.AllowOverlap = 26, true
 	var r payroll.Run
 	f.must(f.tx(func(ctx context.Context, tx platform.Tx) error {
 		var err error

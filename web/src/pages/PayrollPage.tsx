@@ -6,7 +6,7 @@ import RemittancesTab from '../components/payroll/RemittancesTab';
 import ROETab from '../components/payroll/ROETab';
 import T4Tab from '../components/payroll/T4Tab';
 import RunWizard, { type Step } from '../components/payroll/RunWizard';
-import { createPayRun, getPayrollSettings, listPayRuns, updatePayrollSettings } from '../lib/api';
+import { createPayRun, getPayrollSettings, listPayRuns, RequestError, updatePayrollSettings } from '../lib/api';
 import { todayStr } from '../lib/fiscalYear';
 import { useLang, type TKey } from '../lib/i18n';
 import { differs, newTab, useLeaveGuard } from '../lib/leaveGuard';
@@ -14,6 +14,7 @@ import { fmtUnits, toUnits } from '../lib/money';
 import { FREQUENCIES, nextPeriod } from '../lib/payroll';
 import type { DeductionType, EarningType, PayRun, PayrollSettings } from '../lib/types';
 import { useUrlTab } from '../lib/urlTab';
+import { MessageBar } from '../ui';
 
 const fmt = (s: string | undefined) => fmtUnits(toUnits(s));
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -95,6 +96,9 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
   const [end, setEnd] = useState('');
   const [payDate, setPayDate] = useState(todayStr());
   const [memo, setMemo] = useState('');
+  /** The run that already covers the period asked for. */
+  const [taken, setTaken] = useState<PayRun | null>(null);
+  useEffect(() => setTaken(null), [type, freq, start, end]);
 
   /** Offer the period after the last run of this frequency. */
   function suggest(list: PayRun[], f: number) {
@@ -102,11 +106,12 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
     const n = nextPeriod(list, f);
     if (n) { setStart(n.start); setEnd(n.end); setPayDate(n.pay); }
   }
-  async function refresh(first = false) {
+  async function refresh(first = false): Promise<PayRun[] | undefined> {
     try {
       const list = await listPayRuns(companyID);
       setRuns(list);
       if (first) suggest(list, list[0]?.pay_frequency ?? 26);
+      return list;
     } catch (e) {
       say.error(e);
     }
@@ -127,17 +132,22 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
     }, { replace });
   }
 
-  async function handleCreate(e: FormEvent) {
-    e.preventDefault();
+  async function create(overlap = false) {
     setBusy(true);
+    setTaken(null);
     try {
-      const r = await createPayRun(companyID, { run_type: type, pay_frequency: freq, period_start: start, period_end: end, pay_date: payDate, memo });
+      const r = await createPayRun(companyID, { run_type: type, pay_frequency: freq, period_start: start, period_end: end, pay_date: payDate, memo, allow_overlap: overlap });
       setMemo('');
       say.ok('');
       show(r.id, 'entry');
       await refresh();
     } catch (err) {
-      say.error(err);
+      const other = err instanceof RequestError && err.code === 'payroll.run.period_exists'
+        ? (await refresh())?.find((r) => r.id === err.ref) : undefined;
+      if (other) {
+        say.ok('');
+        setTaken(other);
+      } else say.error(err);
     } finally {
       setBusy(false);
     }
@@ -156,7 +166,7 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
     <>
       <section className="card" data-create="pay_run">
         <h2>{t('payroll.newRun')}</h2>
-        <form onSubmit={handleCreate}>
+        <form onSubmit={(e: FormEvent) => { e.preventDefault(); create(); }}>
           <div className="form-row">
             <label>
               {t('payroll.runType')}
@@ -189,7 +199,16 @@ function RunsTab({ companyID, say }: { companyID: string; say: Say }) {
             </label>
           </div>
           {type === 'off_cycle' && <p className="muted small">{t('payroll.offCycleHint')}</p>}
-          <button className="primary" type="submit" disabled={busy || !freq}>{t('payroll.create')}</button>
+          {taken && (
+            <div className="notice-gap"><MessageBar tone="warning" action={{ label: t('payroll.openExisting'), onClick: () => show(taken.id, '') }}>
+              <b>{t('payroll.existsTitle')}</b><br />
+              {t('payroll.existsBody').replace('{no}', taken.run_no && `${taken.run_no} · `).replace('{period}', `${taken.period_start} – ${taken.period_end}`)
+                .replace('{pay}', taken.pay_date).replace('{status}', t(`payroll.status.${taken.status}` as TKey))}
+            </MessageBar></div>
+          )}
+          {taken
+            ? <button className="ghost danger" type="button" disabled={busy} onClick={() => create(true)}>{t('payroll.createAnyway')}</button>
+            : <button className="primary" type="submit" disabled={busy || !freq}>{t('payroll.create')}</button>}
         </form>
       </section>
 

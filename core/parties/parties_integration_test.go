@@ -177,3 +177,35 @@ func TestNameTaken(t *testing.T) {
 		t.Errorf("renamed to a name in use: %v", err)
 	}
 }
+
+// TestPartyVersion (WEB-039, WEB-040): the later of two edits is refused; an
+// edit that names no type keeps the one the party has.
+func TestPartyVersion(t *testing.T) {
+	pdb, svc := setup(t)
+	ctx := context.Background()
+	var p parties.Party
+	if err := pdb.InTx(ctx, companyID, func(tx platform.Tx) (e error) {
+		p, e = svc.Create(ctx, tx, companyID, parties.PartyInput{Type: "both", Name: "Acme", Currency: "CAD"})
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	update := func(in parties.PartyInput) (out parties.Party, err error) {
+		in.Currency = "CAD"
+		err = pdb.InTx(ctx, companyID, func(tx platform.Tx) (e error) {
+			out, e = svc.Update(ctx, tx, companyID, p.ID, in)
+			return e
+		})
+		return out, err
+	}
+	mine, err := update(parties.PartyInput{Name: "Acme Ltd", Version: p.Version})
+	if err != nil || mine.Type != "both" || mine.Version == p.Version {
+		t.Fatalf("first edit: %+v, %v; want type both and a new version", mine, err)
+	}
+	if _, err := update(parties.PartyInput{Name: "Acme Inc", Version: p.Version}); err != parties.ErrVersionConflict {
+		t.Errorf("second edit: %v, want ErrVersionConflict", err)
+	}
+	if out, err := update(parties.PartyInput{Name: "Acme Co", Type: "vendor"}); err != nil || out.Type != "vendor" {
+		t.Errorf("edit without a version: %+v, %v", out, err)
+	}
+}

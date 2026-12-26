@@ -170,7 +170,7 @@ func (s *Service) saveRecurring(ctx context.Context, tx platform.Tx, employeeID 
 // SetDeductions replaces the deductions of the given lines of a draft run and
 // recalculates it.
 func (s *Service) SetDeductions(ctx context.Context, tx platform.Tx, runID string, in []LineDeductions) (Run, error) {
-	if _, err := s.draft(ctx, tx, runID); err != nil {
+	if _, err := s.edit(ctx, tx, runID); err != nil {
 		return Run{}, err
 	}
 	for _, ld := range in {

@@ -92,7 +92,9 @@ const accountSelect = `
 		             AND l.account_id = a.gl_account_id
 		             AND e.status = 'posted'
 		       ), 0)::text,
-		       a.kind, a.credit_limit::text, COALESCE(a.statement_day, 0)
+		       a.kind, a.credit_limit::text, COALESCE(a.statement_day, 0),
+		       -- Both only ever go up, so the sum changes when either does.
+		       a.version + COALESCE((SELECT g.version FROM gl.accounts g WHERE g.id = a.gl_account_id), 0)
 		FROM bank.accounts a`
 
 func scanAccount(row interface{ Scan(...any) error }) (Account, error) {
@@ -100,7 +102,7 @@ func scanAccount(row interface{ Scan(...any) error }) (Account, error) {
 	var opening, balance, limit string
 	if err := row.Scan(&a.ID, &a.Name, &a.AccountNumber, &a.Currency,
 		&a.IsActive, &opening, &a.GLEntryID, &a.GLCode, &balance,
-		&a.Kind, &limit, &a.StatementDay); err != nil {
+		&a.Kind, &limit, &a.StatementDay, &a.Version); err != nil {
 		return Account{}, err
 	}
 	a.CreditLimit, _ = platform.NewMoneyFromString(limit)
@@ -129,6 +131,8 @@ type AccountUpdate struct {
 	AccountNumber string
 	CreditLimit   platform.Money
 	StatementDay  int
+	// Version is the one the edit started from; 0 does not check.
+	Version int64
 }
 
 // UpdateAccount renames a bank account (its GL account takes the same name)
@@ -145,6 +149,9 @@ func (s *Service) UpdateAccount(ctx context.Context, tx platform.Tx, id string, 
 	cur, err := s.AccountByID(ctx, tx, id)
 	if err != nil {
 		return Account{}, err
+	}
+	if in.Version != 0 && in.Version != cur.Version {
+		return Account{}, refuse("version_conflict", "%s was changed by someone else; reload it", cur.Name)
 	}
 	if err := checkCardFields(cur.Kind, in.CreditLimit, in.StatementDay); err != nil {
 		return Account{}, err

@@ -1,10 +1,14 @@
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { login, me, onSessionEnd } from '../lib/api';
+import { login, me, onSessionEnd, sessionLost } from '../lib/api';
 import { useLang } from '../lib/i18n';
 import { dropLeaveGuards } from '../lib/leaveGuard';
+import { announceSession, onSessionChange } from '../lib/session';
 import { toast } from '../ui';
 import { popShortcutScope, pushShortcutScope } from '../ui/shortcuts';
+
+/** Why it asks: the session ran out, or another tab logged out or logged somebody else in. */
+type Why = 'ended' | 'out' | 'other';
 
 /**
  * Asks for a login when the session has ended, over the page as it is: what
@@ -14,6 +18,7 @@ import { popShortcutScope, pushShortcutScope } from '../ui/shortcuts';
 export default function ReloginHost({ userId }: { userId: string }) {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
+  const [why, setWhy] = useState<Why>('ended');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -25,6 +30,27 @@ export default function ReloginHost({ userId }: { userId: string }) {
     done.current = resolve;
     setOpen(true);
   })), []);
+
+  function close(message: string) {
+    setPassword('');
+    setError('');
+    setOpen(false);
+    setWhy('ended');
+    done.current();
+    toast.success(message);
+  }
+
+  // All tabs share one session. Back as this user in another tab: nothing to ask here.
+  const other = useRef<(id: string) => void>(() => {});
+  other.current = (id) => {
+    if (id === userId) {
+      if (open) close(t('session.resumed'));
+      return;
+    }
+    setWhy(id ? 'other' : 'out');
+    sessionLost();
+  };
+  useEffect(() => onSessionChange((id) => other.current(id)), []);
 
   useEffect(() => {
     if (!open) return;
@@ -49,14 +75,12 @@ export default function ReloginHost({ userId }: { userId: string }) {
     try {
       await login(email, password);
       const u = await me();
+      announceSession(u.user_id);
       if (u.user_id !== userId) {
         leave();
         return;
       }
-      setPassword('');
-      setOpen(false);
-      done.current();
-      toast.success(t('session.back'));
+      close(t('session.back'));
     } catch (err) {
       setError(err instanceof Error ? err.message : t('login.failed'));
     }
@@ -82,8 +106,8 @@ export default function ReloginHost({ userId }: { userId: string }) {
     <div className="ui-dialog-overlay is-open relogin">
       <form ref={box} className="ui-dialog ui-dialog--sm" role="dialog" aria-modal="true" aria-labelledby="relogin-title" onSubmit={submit} onKeyDown={onKeyDown}>
         <div className="ui-confirm-body">
-          <h2 id="relogin-title" className="ui-confirm-title">{t('session.title')}</h2>
-          <p className="ui-confirm-text">{t('session.body')}</p>
+          <h2 id="relogin-title" className="ui-confirm-title">{t(why === 'other' ? 'session.otherTitle' : why === 'out' ? 'session.outTitle' : 'session.title')}</h2>
+          <p className="ui-confirm-text">{t(why === 'other' ? 'session.otherBody' : 'session.body')}</p>
           <label>{t('login.email')}
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
           </label>
@@ -94,7 +118,7 @@ export default function ReloginHost({ userId }: { userId: string }) {
         </div>
         <div className="ui-dialog-footer ui-confirm-footer">
           <div className="ui-dialog-footer-right">
-            <button type="button" className="ghost" title={t('session.leaveHint')} onClick={leave}>{t('session.leave')}</button>
+            <button type="button" className="ghost" title={t('session.leaveHint')} onClick={leave}>{t(why === 'other' ? 'session.home' : 'session.leave')}</button>
             <button type="submit" className="primary" disabled={busy}>{t(busy ? 'login.signingIn' : 'login.submit')}</button>
           </div>
         </div>

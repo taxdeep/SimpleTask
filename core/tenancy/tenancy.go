@@ -88,6 +88,8 @@ type Company struct {
 	Role string
 	// IncorporationDate is "YYYY-MM-DD", or blank when not recorded.
 	IncorporationDate string
+	// Version changes with every edit of the profile; send it back with one.
+	Version int64
 }
 
 // CreateCompanyInput describes a new company.
@@ -114,6 +116,8 @@ type UpdateProfileInput struct {
 	AllowedCurrencies []string
 	// IncorporationDate is "YYYY-MM-DD", or blank when not recorded.
 	IncorporationDate string
+	// Language is the one a browser starts in when its user has chosen none.
+	Language string
 }
 
 // ErrInvalidProfile / ErrInvalidCurrency are returned when profile input fails
@@ -386,6 +390,9 @@ func normaliseProfile(in UpdateProfileInput) (UpdateProfileInput, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
 		return UpdateProfileInput{}, ErrInvalidProfile
+	}
+	if in.Language != "" && !IsValidLanguage(in.Language) {
+		return UpdateProfileInput{}, ErrInvalidLanguage
 	}
 	in.Address = strings.TrimSpace(in.Address)
 	in.TaxID = strings.TrimSpace(in.TaxID)

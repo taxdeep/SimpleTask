@@ -408,6 +408,11 @@ func (s *Service) Reverse(ctx context.Context, tx platform.Tx, req glapi.Reverse
 	if err := notAI(ctx); err != nil {
 		return glapi.PostedEntry{}, err
 	}
+	// Everything below is read after whoever else decides about this entry.
+	if err := glapi.LockEntries(ctx, tx, req.EntryID); err != nil {
+		return glapi.PostedEntry{}, err
+	}
+
 	// A replayed reversal (same key, same entry, same date) returns the
 	// original reversal; anything else under a used key is refused.
 	if req.IdempotencyKey != "" {

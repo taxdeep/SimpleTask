@@ -206,6 +206,9 @@ func (s *Server) Register(r chi.Router) {
 			return nil, s.svc.DeleteRun(q.Context(), tx, chi.URLParam(q, "id"))
 		}))
 		r.Post("/runs/{id}/lines", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			if err := s.seen(q, tx); err != nil {
+				return nil, err
+			}
 			var in struct {
 				EmployeeID string `json:"employee_id"`
 			}
@@ -215,6 +218,9 @@ func (s *Server) Register(r chi.Router) {
 			return s.svc.AddEmployee(q.Context(), tx, chi.URLParam(q, "id"), in.EmployeeID)
 		}))
 		r.Put("/runs/{id}/earnings", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			if err := s.seen(q, tx); err != nil {
+				return nil, err
+			}
 			var in struct {
 				Lines []LineEarnings `json:"lines"`
 			}
@@ -224,6 +230,9 @@ func (s *Server) Register(r chi.Router) {
 			return s.svc.SetEarnings(q.Context(), tx, chi.URLParam(q, "id"), in.Lines)
 		}))
 		r.Put("/runs/{id}/deductions", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			if err := s.seen(q, tx); err != nil {
+				return nil, err
+			}
 			var in struct {
 				Lines []LineDeductions `json:"lines"`
 			}
@@ -233,6 +242,9 @@ func (s *Server) Register(r chi.Router) {
 			return s.svc.SetDeductions(q.Context(), tx, chi.URLParam(q, "id"), in.Lines)
 		}))
 		r.Put("/runs/{id}/days", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			if err := s.seen(q, tx); err != nil {
+				return nil, err
+			}
 			var in struct {
 				Lines []LineDays `json:"lines"`
 			}
@@ -242,6 +254,9 @@ func (s *Server) Register(r chi.Router) {
 			return s.svc.SetDays(q.Context(), tx, chi.URLParam(q, "id"), in.Lines)
 		}))
 		r.Put("/runs/{id}/payments", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			if err := s.seen(q, tx); err != nil {
+				return nil, err
+			}
 			var in struct {
 				ChequeAccount *string   `json:"cheque_account"`
 				Payments      []Payment `json:"payments"`
@@ -255,18 +270,38 @@ func (s *Server) Register(r chi.Router) {
 			return s.svc.PayStubs(q.Context(), tx, chi.URLParam(q, "id"))
 		}))
 		r.Delete("/runs/{id}/lines/{lineID}", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			if err := s.seen(q, tx); err != nil {
+				return nil, err
+			}
 			return s.svc.RemoveLine(q.Context(), tx, chi.URLParam(q, "id"), chi.URLParam(q, "lineID"))
 		}))
 		r.Post("/runs/{id}/calculate", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
+			if err := s.seen(q, tx); err != nil {
+				return nil, err
+			}
 			return s.svc.Recalculate(q.Context(), tx, chi.URLParam(q, "id"))
 		}))
 		r.Post("/runs/{id}/finalize", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
-			return s.svc.FinalizeRun(q.Context(), tx, chi.URLParam(q, "id"))
+			return s.svc.FinalizeRun(q.Context(), tx, chi.URLParam(q, "id"), FinalizeOptions{
+				Version: version(q), AllowOverlap: q.URL.Query().Get("allow_overlap") == "true"})
 		}))
 		r.Post("/runs/{id}/reopen", s.handle(http.StatusOK, func(q *http.Request, tx platform.Tx) (any, error) {
 			return s.svc.ReopenRun(q.Context(), tx, chi.URLParam(q, "id"))
 		}))
 	})
+}
+
+// version is the ?version= of a pay run the page was showing; 0 when it did
+// not say.
+func version(q *http.Request) int64 {
+	v, _ := strconv.ParseInt(q.URL.Query().Get("version"), 10, 64)
+	return v
+}
+
+// seen refuses a change to a pay run that somebody else changed since the page
+// loaded it.
+func (s *Server) seen(q *http.Request, tx platform.Tx) error {
+	return s.svc.CheckVersion(q.Context(), tx, chi.URLParam(q, "id"), version(q))
 }
 
 // badRequest marks a body that is not valid JSON for the expected shape.
@@ -304,10 +339,14 @@ func (s *Server) handle(okStatus int, fn func(q *http.Request, tx platform.Tx) (
 			switch {
 			case strings.HasSuffix(pe.Code, "not_found"):
 				status = http.StatusNotFound
-			case strings.HasSuffix(pe.Code, "version_conflict"), strings.HasSuffix(pe.Code, "duplicate_number"):
+			case strings.HasSuffix(pe.Code, "version_conflict"), pe.Code == "payroll.run.period_exists", strings.HasSuffix(pe.Code, "duplicate_number"):
 				status = http.StatusConflict
 			}
-			writeJSON(w, status, map[string]string{"code": pe.Code, "message": pe.Message})
+			body := map[string]string{"code": pe.Code, "message": pe.Message}
+			if pe.Ref != "" {
+				body["ref"] = pe.Ref
+			}
+			writeJSON(w, status, body)
 			return
 		default:
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "payroll.failed", "message": err.Error()})

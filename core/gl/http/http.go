@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -297,6 +298,8 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) {
 func writeGLErr(w http.ResponseWriter, err error, fallback string) {
 	var in *gl_domain.InputError
 	switch {
+	case errors.As(err, &in) && strings.HasSuffix(in.Code, "version_conflict"):
+		writeErr(w, http.StatusConflict, in.Code, in.Msg)
 	case errors.As(err, &in):
 		writeErr(w, http.StatusUnprocessableEntity, in.Code, in.Msg)
 	case errors.Is(err, glapi.ErrEntryNotFound):

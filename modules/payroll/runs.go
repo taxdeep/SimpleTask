@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -160,6 +161,9 @@ type RunInput struct {
 	PeriodEnd    string `json:"period_end"`
 	PayDate      string `json:"pay_date"`
 	Memo         string `json:"memo"`
+	// AllowOverlap creates the run although another regular one covers part of
+	// the same period: the user was told and wants it (pay in two batches).
+	AllowOverlap bool `json:"allow_overlap"`
 }
 
 const runCols = `id::text, run_type, pay_frequency, period_start::text, period_end::text, pay_date::text,
@@ -366,6 +370,16 @@ func (s *Service) CreateRun(ctx context.Context, tx platform.Tx, in RunInput) (R
 		return Run{}, err
 	}
 
+	// Two people creating the same period take turns: the second sees the first's.
+	if err := serialize(ctx, tx); err != nil {
+		return Run{}, err
+	}
+	if in.Type == runRegular && !in.AllowOverlap {
+		if err := periodTaken(ctx, tx, in); err != nil {
+			return Run{}, err
+		}
+	}
+
 	var id string
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO payroll.runs (company_id, pay_frequency, period_start, period_end, pay_date, memo, created_by, run_type, cheque_account)
@@ -396,6 +410,64 @@ func (s *Service) CreateRun(ctx context.Context, tx platform.Tx, in RunInput) (R
 		return Run{}, err
 	}
 	return s.GetRun(ctx, tx, id)
+}
+
+// periodTaken refuses a regular run whose period another one of the same
+// frequency already covers, even partly: finalizing both would pay and post
+// the same work twice.
+func periodTaken(ctx context.Context, tx platform.Tx, in RunInput) error {
+	var id, no, start, end, pay string
+	err := tx.QueryRowContext(ctx, `
+		SELECT id::text, run_no, period_start::text, period_end::text, pay_date::text FROM payroll.runs
+		WHERE company_id = $1 AND run_type = 'regular' AND status <> 'void' AND pay_frequency = $2
+		  AND period_start <= $4::date AND period_end >= $3::date
+		ORDER BY pay_date DESC, created_at DESC LIMIT 1`,
+		string(tx.CompanyID()), in.PayFrequency, in.PeriodStart, in.PeriodEnd).Scan(&id, &no, &start, &end, &pay)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("payroll: runs of the period: %w", err)
+	}
+	what := "a draft pay run"
+	if no != "" {
+		what = "pay run " + no
+	}
+	return &Error{Code: "payroll.run.period_exists", Ref: id,
+		Message: fmt.Sprintf("%s already covers %s – %s, paid %s", what, start, end, pay)}
+}
+
+// paidTwice refuses a regular run with somebody who already has a finalized
+// regular pay for days of the same period.
+func paidTwice(ctx context.Context, tx platform.Tx, r Run) error {
+	if r.Type != runRegular {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT e.first_name || ' ' || e.last_name || ' (' || o.run_no || ')'
+		FROM payroll.run_lines l
+		JOIN payroll.employees e ON e.id = l.employee_id
+		JOIN payroll.run_lines ol ON ol.employee_id = l.employee_id AND ol.run_id <> l.run_id AND ol.gross > 0
+		JOIN payroll.runs o ON o.id = ol.run_id AND o.status = 'finalized' AND o.run_type = 'regular'
+		WHERE l.company_id = $1 AND l.run_id = $2 AND l.gross > 0
+		  AND o.period_start <= $4::date AND o.period_end >= $3::date
+		ORDER BY 1`, string(tx.CompanyID()), r.ID, r.PeriodStart, r.PeriodEnd)
+	if err != nil {
+		return fmt.Errorf("payroll: pays of the period: %w", err)
+	}
+	defer rows.Close()
+	var who []string
+	for rows.Next() {
+		var x string
+		if err := rows.Scan(&x); err != nil {
+			return err
+		}
+		who = append(who, x)
+	}
+	if err := rows.Err(); err != nil || len(who) == 0 {
+		return err
+	}
+	return fail("run.paid_twice", "already paid for days of this period: %s", strings.Join(who, ", "))
 }
 
 const (
@@ -444,10 +516,46 @@ func (s *Service) draft(ctx context.Context, tx platform.Tx, id string) (Run, er
 	return r, nil
 }
 
+// CheckVersion refuses to go on from an older version of a run than the
+// stored one: somebody else changed it. 0 does not check. The run stays locked
+// for the rest of the transaction.
+func (s *Service) CheckVersion(ctx context.Context, tx platform.Tx, runID string, version int64) error {
+	if version == 0 {
+		return nil
+	}
+	r, err := s.loadRun(ctx, tx, runID, true)
+	if err != nil {
+		return err
+	}
+	if r.Version != version {
+		return fail("run.version_conflict", "the pay run was changed by someone else; reload it")
+	}
+	return nil
+}
+
+// edited moves a run's version on, so that whoever still has the former one
+// open is told.
+func edited(ctx context.Context, tx platform.Tx, runID string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE payroll.runs SET version = version + 1
+		WHERE company_id = $1 AND id = $2`, string(tx.CompanyID()), runID); err != nil {
+		return fmt.Errorf("payroll: run version: %w", err)
+	}
+	return nil
+}
+
+// edit is draft for a call that changes the run.
+func (s *Service) edit(ctx context.Context, tx platform.Tx, id string) (Run, error) {
+	r, err := s.draft(ctx, tx, id)
+	if err != nil {
+		return Run{}, err
+	}
+	return r, edited(ctx, tx, id)
+}
+
 // AddEmployee adds an employee to a draft run: at their default pay in a
 // regular run, with nothing yet in an off-cycle one.
 func (s *Service) AddEmployee(ctx context.Context, tx platform.Tx, runID, employeeID string) (Run, error) {
-	r, err := s.draft(ctx, tx, runID)
+	r, err := s.edit(ctx, tx, runID)
 	if err != nil {
 		return Run{}, err
 	}
@@ -470,7 +578,7 @@ func (s *Service) AddEmployee(ctx context.Context, tx platform.Tx, runID, employ
 
 // RemoveLine takes an employee out of a draft run.
 func (s *Service) RemoveLine(ctx context.Context, tx platform.Tx, runID, lineID string) (Run, error) {
-	if _, err := s.draft(ctx, tx, runID); err != nil {
+	if _, err := s.edit(ctx, tx, runID); err != nil {
 		return Run{}, err
 	}
 	if !isUUID(lineID) {
@@ -490,7 +598,7 @@ func (s *Service) RemoveLine(ctx context.Context, tx platform.Tx, runID, lineID 
 // Recalculate recomputes every line of a draft run (e.g. after an employee's
 // TD1 claim or an earlier run changed).
 func (s *Service) Recalculate(ctx context.Context, tx platform.Tx, runID string) (Run, error) {
-	if _, err := s.draft(ctx, tx, runID); err != nil {
+	if _, err := s.edit(ctx, tx, runID); err != nil {
 		return Run{}, err
 	}
 	if err := s.calculate(ctx, tx, runID); err != nil {
@@ -714,6 +822,28 @@ func serialize(ctx context.Context, tx platform.Tx) error {
 	return err
 }
 
+// FinalizeOptions is what the user has seen and accepted.
+type FinalizeOptions struct {
+	// Version is the one of the run the user reviewed; 0 does not check.
+	Version int64
+	// AllowOverlap finalizes although somebody in the run already has a regular
+	// pay for days of the same period.
+	AllowOverlap bool
+}
+
+// sameFigures: the line pays, withholds and posts the same amounts.
+func sameFigures(a, b Line) bool {
+	x, y := a.figures(), b.figures()
+	return a.EmployeeID == b.EmployeeID && slices.EqualFunc(x, y, decimal.Decimal.Equal)
+}
+
+func (l Line) figures() []decimal.Decimal {
+	return []decimal.Decimal{l.Hours, l.Gross, l.Bonus, l.Tips, l.TipsPaid, l.NonTaxable,
+		l.CPP, l.CPP2, l.EI, l.FederalTax, l.ProvincialTax, l.Net,
+		l.EmployerCPP, l.EmployerCPP2, l.EmployerEI, l.OtherDeductions, l.withheld,
+		l.VacationAccrued, l.VacationUsed, l.VacationBalance}
+}
+
 // FinalizeRun recalculates a draft run and posts it to the GL:
 //
 //	Dr wages expense              gross less tips and vacation pay already accrued
@@ -733,7 +863,12 @@ func serialize(ctx context.Context, tx platform.Tx) error {
 //
 // Runs are finalized in pay-date order, so each one's year-to-date amounts
 // (CPP / EI maximums) include every earlier pay.
-func (s *Service) FinalizeRun(ctx context.Context, tx platform.Tx, runID string) (Run, error) {
+//
+// With a version, what is posted is exactly what the user reviewed: a run
+// somebody changed since, or whose figures come out differently now (an
+// employee's TD1, an earlier run), is refused with run.changed. Recalculate
+// brings the new figures.
+func (s *Service) FinalizeRun(ctx context.Context, tx platform.Tx, runID string, opt FinalizeOptions) (Run, error) {
 	if err := serialize(ctx, tx); err != nil {
 		return Run{}, err
 	}
@@ -750,12 +885,24 @@ func (s *Service) FinalizeRun(ctx context.Context, tx platform.Tx, runID string)
 	if later {
 		return Run{}, fail("run.out_of_order", "a pay run with a later pay date is already finalized; reopen it first")
 	}
+	seen, err := s.lines(ctx, tx, runID)
+	if err != nil {
+		return Run{}, err
+	}
 	if err := s.calculate(ctx, tx, runID); err != nil {
 		return Run{}, err
 	}
 	lines, err := s.lines(ctx, tx, runID)
 	if err != nil {
 		return Run{}, err
+	}
+	if opt.Version != 0 && (opt.Version != r.Version || !slices.EqualFunc(seen, lines, sameFigures)) {
+		return Run{}, fail("run.changed", "the pay run has changed since it was reviewed")
+	}
+	if !opt.AllowOverlap {
+		if err := paidTwice(ctx, tx, r); err != nil {
+			return Run{}, err
+		}
 	}
 	t := totals(lines)
 	if len(lines) == 0 || !t.Gross.Add(t.NonTaxable).IsPositive() {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type Keyboar
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Check, Plus, Printer, X } from 'lucide-react';
 import {
-  addPayRunEmployee, deletePayRun, getPayRun, listEmployees, payRunAction, removePayLine, setPayDays, setPayDeductions, setPayEarnings, setPayments,
+  addPayRunEmployee, deletePayRun, finalizePayRun, getPayRun, isConflict, listEmployees, payRunAction, removePayLine, setPayDays, setPayDeductions, setPayEarnings, setPayments,
   RequestError,
 } from '../../lib/api';
 import { centsText, evalAmount, roundCents, toCents } from '../../lib/calc';
@@ -13,6 +13,7 @@ import { fmtUnits, toUnits } from '../../lib/money';
 import { chequeNumbers, isBad, isEmployee } from '../../lib/payroll';
 import type { DeductionType, Earning, EarningType, Employee, PayLine, PaymentMethod, PayRun } from '../../lib/types';
 import { confirm } from '../../ui';
+import EditConflict from '../EditConflict';
 import PayStubs from './PayStubs';
 import { DaysGrid, DeductionsGrid, type DayRow, type DeductionRow } from './RunExtras';
 
@@ -78,6 +79,11 @@ export default function RunWizard(p: Props) {
   const [chequePick, setChequePick] = useState<string | null>(null);
   const { books, reload: reloadBooks } = useChequeBooks(companyID);
   const [busy, setBusy] = useState(false);
+  /** Somebody else changed the run while something was typed here. */
+  const [conflict, setConflict] = useState(false);
+  /** The run as the server last gave it: every change says which version it started from. */
+  const now = useRef<PayRun | null>(null);
+  const version = () => now.current?.version ?? 0;
 
   const linesDirty = dirty.earnings.size + dirty.days.size + dirty.deductions.size > 0;
   const touch = (what: View, ids: string[]) => setDirty((d) => ({ ...d, [what]: new Set([...d[what], ...ids]) }));
@@ -88,6 +94,8 @@ export default function RunWizard(p: Props) {
   });
 
   function load(r: PayRun) {
+    now.current = r;
+    setConflict(false);
     setRun(r);
     setRows(Object.fromEntries((r.lines ?? []).map((l) => [l.id, toRows(l.earnings)])));
     setDays(Object.fromEntries((r.lines ?? []).map((l) => [l.id, Object.fromEntries((l.days ?? []).map((d) => [d.date, String(Number(d.hours))]))])));
@@ -142,7 +150,7 @@ export default function RunWizard(p: Props) {
     try {
       let r: PayRun | null = null;
       if (dirty.earnings.size > 0) {
-        r = await setPayEarnings(companyID, runID, [...dirty.earnings].map((id) => ({
+        r = now.current = await setPayEarnings(companyID, runID, version(), [...dirty.earnings].map((id) => ({
           line_id: id,
           // A row left blank is dropped; blank regular pay stays, ready for its
           // hours. Computed rows come back from the server.
@@ -154,13 +162,13 @@ export default function RunWizard(p: Props) {
         })));
       }
       if (dirty.days.size > 0) {
-        r = await setPayDays(companyID, runID, [...dirty.days].map((id) => ({
+        r = now.current = await setPayDays(companyID, runID, version(), [...dirty.days].map((id) => ({
           line_id: id,
           days: Object.entries(days[id] ?? {}).map(([date, h]) => ({ date, hours: String(Number((evalAmount(h) ?? 0).toFixed(2))) })).filter((d) => d.hours !== '0'),
         })));
       }
       if (dirty.deductions.size > 0) {
-        r = await setPayDeductions(companyID, runID, [...dirty.deductions].map((id) => ({
+        r = now.current = await setPayDeductions(companyID, runID, version(), [...dirty.deductions].map((id) => ({
           line_id: id,
           deductions: (deds[id] ?? []).filter((x) => x.auto || toCents(x.amount) > 0).map((x) => {
             const amount = centsText(toCents(x.amount)) || '0';
@@ -169,14 +177,15 @@ export default function RunWizard(p: Props) {
         })));
       }
       if (paysDirty) {
-        r = await setPayments(companyID, runID, chequeAccount, Object.entries(pays).map(([line_id, x]) => ({ line_id, method: x.method, ref: x.ref.trim() })));
+        r = now.current = await setPayments(companyID, runID, version(), chequeAccount, Object.entries(pays).map(([line_id, x]) => ({ line_id, method: x.method, ref: x.ref.trim() })));
       }
       if (r) load(r);
       if (paysDirty) reloadBooks();
       p.onChanged();
       return true;
     } catch (e) {
-      onError(e);
+      if (isConflict(e)) setConflict(true);
+      else onError(e);
       return false;
     }
   }
@@ -216,18 +225,61 @@ export default function RunWizard(p: Props) {
   }
   /** Pay out everything owed to an employee. The balance follows from what was typed, so save first. */
   const payVacation = (id: string) => act(async () => {
-    const r = await getPayRun(companyID, runID);
+    const r = now.current!;
     const l = r.lines!.find((x) => x.id === id)!;
     const typed = (l.earnings ?? []).filter((e) => !e.source);
     const had = typed.filter((e) => e.type === 'vacation_pay').reduce((a, e) => a + toCents(e.amount), 0);
     const owed = toCents(l.vacation_balance) + had;
     if (owed <= 0) return r;
-    return setPayEarnings(companyID, runID, [{ line_id: id, earnings: [
+    return setPayEarnings(companyID, runID, r.version, [{ line_id: id, earnings: [
       ...typed.filter((e) => e.type !== 'vacation_pay'),
       { type: 'vacation_pay', hours: '0', rate: '0', amount: centsText(owed), memo: '', source: '' },
     ] }]);
   });
   const go = async (s: Step) => { if (await act()) setStep(s); };
+
+  /** Posts exactly the figures the user has seen; when they are not the run's any more, shows the new ones instead. */
+  async function finalize() {
+    if (!(await act())) return; // the totals include what was just typed
+    const seen = now.current!;
+    if (!(await confirm({
+      title: t('payroll.finalize'), body: t('payroll.finalizeConfirm'), confirmLabel: t('payroll.finalize'),
+      facts: [
+        [t('payroll.employees'), String(seen.totals.employees)], [t('payroll.gross'), fmt(seen.totals.gross)],
+        [t('payroll.net'), fmt(seen.totals.net)], [t('payroll.remittance'), fmt(seen.totals.remittance)],
+      ],
+    }))) return;
+    setBusy(true);
+    try {
+      let r: PayRun;
+      try {
+        r = await finalizePayRun(companyID, runID, seen.version, false);
+      } catch (e) {
+        if (!(e instanceof RequestError) || e.code !== 'payroll.run.paid_twice') throw e;
+        // "Ann Lee (PR-2026-001), Bo Chan (PR-2026-001)"
+        const who = [...e.message.matchAll(/([^,:：]+) \(([^()]+)\)(?=,|$)/g)].map((x): [string, string] => [x[1].trim(), x[2]]);
+        if (!(await confirm({ title: t('payroll.twiceTitle'), body: t('payroll.twiceBody'), facts: who, confirmLabel: t('payroll.finalizeAnyway'), danger: true }))) return;
+        r = await finalizePayRun(companyID, runID, seen.version, true);
+      }
+      load(r);
+      p.onChanged();
+      setStep('done');
+    } catch (e) {
+      if (e instanceof RequestError && e.code === 'payroll.run.changed') {
+        await showNew(seen.version).catch(() => {});
+        setStep('review');
+      } else await look();
+      onError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  /** The run somebody else changed, or this one worked out again when what it is based on has changed. */
+  async function showNew(seen: number) {
+    const r = await getPayRun(companyID, runID);
+    load(r.version === seen ? await payRunAction(companyID, runID, 'calculate') : r);
+    p.onChanged();
+  }
 
   async function remove() {
     if (!(await confirm({ ...(run?.run_no ? { title: t('payroll.voidConfirm').replace('{no}', run.run_no), body: t('payroll.voidNote'), confirmLabel: t('payroll.voidRun') }
@@ -275,6 +327,8 @@ export default function RunWizard(p: Props) {
         ))}
       </ol>
 
+      {conflict && <EditConflict onLoad={look} />}
+
       {step === 'entry' && views.length > 1 && (
         <div className="pr-views" role="tablist">
           {views.map((v) => (
@@ -293,7 +347,7 @@ export default function RunWizard(p: Props) {
         <DeductionsGrid run={run} types={deductionTypes} rows={deds} busy={busy}
           newRow={(type) => ({ key: nextKey++, type, amount: '', wanted: '0', memo: '', recurring_id: '', auto: false })}
           setRows={(id, rs) => { setDeds((m) => ({ ...m, [id]: rs })); touch('deductions', [id]); }}
-          onReset={(ids) => act(() => setPayDeductions(companyID, runID, ids.map((id) => ({ line_id: id, reset: true }))))} />
+          onReset={(ids) => act(() => setPayDeductions(companyID, runID, version(), ids.map((id) => ({ line_id: id, reset: true }))))} />
       )}
       {step === 'entry' && view === 'earnings' && (
         <Entry
@@ -304,11 +358,10 @@ export default function RunWizard(p: Props) {
             touch('earnings', [id]);
           }}
           addEmployees={(ids) => act(async () => {
-            let r = run;
-            for (const id of ids) r = await addPayRunEmployee(companyID, runID, id);
-            return r;
+            for (const id of ids) now.current = await addPayRunEmployee(companyID, runID, version(), id);
+            return now.current!;
           })}
-          removeLine={(id) => act(() => removePayLine(companyID, runID, id))}
+          removeLine={(id) => act(() => removePayLine(companyID, runID, version(), id))}
         />
       )}
       {step === 'review' && <Review run={run} />}
@@ -331,11 +384,7 @@ export default function RunWizard(p: Props) {
         {(linesDirty || paysDirty) && <span className="muted small">{t('payroll.unsaved')}</span>}
         {(linesDirty || paysDirty) && <button className="ghost primary" type="button" disabled={busy} onClick={() => act()}>{t('common.save')}</button>}
         {step === 'pay' && draft && (
-          <button className="primary" type="button" disabled={busy}
-            onClick={async () => {
-              if (await confirm({ title: t('payroll.finalize'), body: t('payroll.finalizeConfirm'), confirmLabel: t('payroll.finalize') })
-                && await act(() => payRunAction(companyID, runID, 'finalize'))) setStep('done');
-            }}>{t('payroll.finalize')}</button>
+          <button className="primary" type="button" disabled={busy} onClick={finalize}>{t('payroll.finalize')}</button>
         )}
         {step !== 'done' && !(step === 'pay' && draft) && (
           <button className="primary" type="button" disabled={busy || lines.length === 0} onClick={() => go(STEPS[at + 1])}>{t('payroll.next')}</button>

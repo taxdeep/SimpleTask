@@ -95,26 +95,26 @@ const ACCOUNTS = [
 const PARTIES: Party[] = [
   {
     id: 'p-1', type: 'customer', name: 'Northwind Trading', email: 'ap@northwind.example',
-    phone: '604-555-0101', address: 'Vancouver', tax_reg_no: 'BN-1001', currency: 'CAD', is_active: true, notes: '',
+    phone: '604-555-0101', address: 'Vancouver', tax_reg_no: 'BN-1001', currency: 'CAD', is_active: true, notes: '', version: 1,
   },
   {
     id: 'p-2', type: 'both', name: 'Harbor Supply', email: 'hello@harbor.example',
-    phone: '604-555-0102', address: 'Victoria', tax_reg_no: 'BN-1002', currency: 'CAD', is_active: true, notes: '',
+    phone: '604-555-0102', address: 'Victoria', tax_reg_no: 'BN-1002', currency: 'CAD', is_active: true, notes: '', version: 1,
   },
   {
     id: 'p-3', type: 'vendor', name: 'Pacific Freight', email: 'billing@pacific.example',
-    phone: '604-555-0103', address: 'Burnaby', tax_reg_no: 'BN-1003', currency: 'USD', is_active: true, notes: '',
+    phone: '604-555-0103', address: 'Burnaby', tax_reg_no: 'BN-1003', currency: 'USD', is_active: true, notes: '', version: 1,
   },
 ];
 
 const TAX_CODES: TaxCode[] = [
   {
     code: 'GST5', name: 'GST 5%', tax_type: 'gst', jurisdiction: 'BC', rate: '5',
-    recoverable_pct: '100', creditable_mechanism: 'normal', reporting_form: 'GST34',
+    recoverable_pct: '100', creditable_mechanism: 'normal', reporting_form: 'GST34', version: 1,
   },
   {
     code: 'PST7_BC', name: 'PST 7%', tax_type: 'pst', jurisdiction: 'BC', rate: '7',
-    recoverable_pct: '0', creditable_mechanism: 'none', reporting_form: 'FIN490',
+    recoverable_pct: '0', creditable_mechanism: 'none', reporting_form: 'FIN490', version: 1,
   },
 ];
 

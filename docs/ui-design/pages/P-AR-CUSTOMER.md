@@ -174,7 +174,7 @@ Tabs 在其阶段之前**不渲染**（不是 Disabled）：BL-1 时只有「交
 | `party.notes` 备注 | 备注 | 13 | C-INPUT 多行（`rows=2`，`maxLength=500`；现有 `<textarea rows={2}>`；DD-050） | fill | 左 | `''` / `party.notes` | 否 | 是 | 13 | 无 |
 
 说明：
-- 表单中**没有**「类型」字段：提交时 `type` 固定为 `'customer'`（现有 `payload = { ...form, type: kind }`，OQ-41 已决：保持）。类型为 `both` 的客户，「资料」Tab 顶部（第一个 Panel 之上）显示一行 `--text-sm` `--color-warning` 提示 `party.bothWarn`；该提示只告知现有行为，不改变提交。
+- 表单中**没有**「类型」字段：提交时 `type` 固定为 `'customer'`（现有 `payload = { ...form, type: kind }`，OQ-41 已决：保持）。类型为 `both` 的客户，「资料」Tab 顶部（第一个 Panel 之上）显示一行 `--text-sm` `--color-warning` 提示 `party.bothWarn`；该提示只告知现有行为，不改变提交。**〔2026-12-26 改写〕** 以 OQ-41 的新决定为准：保留原类型，用勾选框“同时是供应商”设置 `both`，不显示该提示。
 - 多行字段内 `Enter` 换行；`Ctrl+Enter` / `Ctrl+S` 保存（DD-050、E-15）。单行字段内 `Enter` = 保存（UI-KEY-020）。
 - 请求体：`{ type: 'customer', name, contact_name, email, phone, address: billingAddress, shipping_address, tax_reg_no, currency, payment_terms_days: 空 → null 否则整数, credit_limit: 空 → null 否则十进制字符串, default_account: 空 → null, default_tax_code: 空 → null, notes }`。现有 7 个字段的取值方式与现有 `handleSubmit` 一致：均按用户输入原样提交（现有代码不 trim 任何字段；`name.trim()` 只用于必填校验，见 §19-2）。
 
@@ -392,7 +392,7 @@ Tabs 在其阶段之前**不渲染**（不是 Disabled）：BL-1 时只有「交
 | 有逾期 | 逾期列红色 | KPI「已逾期」红色；未结单据 Tab 中逾期行到期日着色 |
 | 余额为负（预收） | 余额列负数着色 | KPI 余额负数；未结单据 Tab 收款行为负余额 |
 | 超信用额度（`available_credit < 0`） | — | KPI 第 4 格红色；「资料」Tab 信用额度字段 `hint` 后追加 `bl.credit.over` 的文字形式（只读提示） |
-| 类型 `both` | 名称后 `party.both` 徽标 | 标题徽标；「资料」Tab 顶部 `party.bothWarn`（OQ-41） |
+| 类型 `both` | 名称后 `party.both` 徽标 | 标题徽标；「资料」Tab 勾选框“同时是供应商”（OQ-41，2026-12-26 改写） |
 | 已停用（`is_active = false`） | 仅在「已停用」状态条下出现；整行 muted + 徽标 | 标题徽标；MessageBar `info` `party.inactiveBanner`；「新建」「登记收款」Disabled（`bl.err.partyInactive`）；「资料」可编辑、ActionBar 左为「启用」 |
 | 只读角色 | 同上（OQ-15：不按角色隐藏） | 同上；保存 / 停用被后端 403 → UI-FB-002 |
 
@@ -434,7 +434,7 @@ Tabs 在其阶段之前**不渲染**（不是 Disabled）：BL-1 时只有「交
 2. 列表显示名称、邮箱、电话、币种；`both` 类型可辨认（现为「类型」列，改为名称后徽标）。
 3. 搜索 `?q=`（名称、邮箱、电话、税号、地址、备注；全局搜索可带入）。
 4. 新增 / 编辑字段：名称（必填）、币种（大写归一 `normCurrency`）、邮箱（格式校验）、电话、税号、地址、备注（多行）。
-5. 提交时类型固定为 `customer`（现有 `type: kind` 覆盖；OQ-41 已决保持，加提示）。
+5. 编辑时保留原类型，新建为 `customer`，勾选“同时是供应商”则为 `both`（OQ-41，2026-12-26 改写）。
 6. 停用（`deleteParty`，软停用，需确认），文案「停用」（OQ-45 已决）。
 7. 操作后列表刷新。
 8. 客户与供应商共用同一实现。

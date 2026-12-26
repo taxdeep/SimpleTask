@@ -6,6 +6,7 @@ import {
   listUndeposited,
   postBankDeposit,
   deactivateBankAccount,
+  isConflict,
   listBankAccounts,
   reactivateBankAccount,
   updateBankAccount,
@@ -16,12 +17,14 @@ import { todayStr } from '../lib/fiscalYear';
 import { useLang } from '../lib/i18n';
 import type { BankAccount, RegisterLine, UndepositedItem } from '../lib/types';
 import BankEntry from '../components/BankEntry';
+import EditConflict from '../components/EditConflict';
 import LoadProblem from '../components/LoadProblem';
 import { entryNo, MODULE_LABEL, sourceNo } from '../lib/journal';
 import { useCompanyCurrencies } from '../lib/currencies';
 import { parseMoney } from '../lib/calc';
 import { useIdemKey } from '../lib/idempotency';
 import { useLatest } from '../lib/latest';
+import { useRefreshOnFocus } from '../lib/refresh';
 import { postableOptions, useChartAccounts } from '../lib/accounts';
 import { differs, useLeaveGuard } from '../lib/leaveGuard';
 import { fmtUnits, plainUnits, toUnits } from '../lib/money';
@@ -87,6 +90,10 @@ export default function BankPage() {
   const [editNo, setEditNo] = useState('');
   const [editLimit, setEditLimit] = useState('');
   const [editDay, setEditDay] = useState('');
+  /** The account as the edit started from; it is read again meanwhile. */
+  const [editFrom, setEditFrom] = useState<BankAccount | null>(null);
+  /** Somebody else saved the account being edited. */
+  const [conflict, setConflict] = useState(false);
 
   const { books, reload: reloadBooks } = useChequeBooks(companyID);
   // Entering transactions: every account opened for it keeps its own draft.
@@ -108,7 +115,7 @@ export default function BankPage() {
   const selected = accounts.find((a) => a.id === selectedId);
   useLeaveGuard(Object.values(drafts).some(Boolean) || depPick.size > 0 || !!depDesc || !!depRef
     || (showNew && !!(accName || accNo || accLimit || accDay || openingDate || opening !== '0.00'))
-    || (editing && !!selected && differs([editName, editNo, editLimit, editDay], editOf(selected))));
+    || (editing && !!editFrom && differs([editName, editNo, editLimit, editDay], editOf(editFrom))));
 
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
@@ -116,7 +123,7 @@ export default function BankPage() {
 
   const fail = (e: unknown, fallback: string) => setError(e instanceof Error ? e.message : fallback);
 
-  async function refresh() {
+  async function refresh(): Promise<BankAccount[] | undefined> {
     try {
       const list = await listBankAccounts(companyID, true);
       setAccounts(list);
@@ -124,6 +131,7 @@ export default function BankPage() {
       if (list.length > 0 && !list.some((a) => a.id === selectedId)) {
         setSelectedId((list.find((a) => a.is_active) ?? list[0]).id);
       }
+      return list;
     } catch (e) {
       fail(e, t('common.loadFailed'));
     }
@@ -153,6 +161,29 @@ export default function BankPage() {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID]);
+
+  // Back after a while: what others posted since. Ticked receipts stay ticked.
+  useRefreshOnFocus(async () => {
+    if (busy) return;
+    const live = latest();
+    const id = onScreen.current;
+    try {
+      const [list, lines, waiting] = await Promise.all([
+        listBankAccounts(companyID, true), id ? bankRegister(companyID, id) : [], tab === 'deposit' ? listUndeposited(companyID) : null,
+      ]);
+      if (!live() || id !== onScreen.current) return;
+      setAccounts(list);
+      setRegister(lines);
+      if (waiting) {
+        setUndeposited(waiting);
+        setDepPick((p) => new Set(waiting.filter((x) => p.has(x.line_id)).map((x) => x.line_id)));
+      }
+      chart.reload();
+      reloadBooks();
+    } catch {
+      // What is there stays.
+    }
+  });
 
   useEffect(() => {
     if (wantedId) setSelectedId(wantedId);
@@ -237,9 +268,11 @@ export default function BankPage() {
     }
   }
 
-  function startEdit() {
-    if (!selected) return;
-    const [name, no, limit, day] = editOf(selected);
+  function startEdit(a = selected) {
+    if (!a) return;
+    const [name, no, limit, day] = editOf(a);
+    setEditFrom(a);
+    setConflict(false);
     setEditName(name);
     setEditNo(no);
     setEditLimit(limit);
@@ -249,12 +282,12 @@ export default function BankPage() {
 
   async function handleSaveEdit(e: FormEvent) {
     e.preventDefault();
-    if (!selected) return;
+    if (!selected || !editFrom) return;
     setError(''); setOk('');
     setBusy(true);
     try {
       await updateBankAccount(companyID, selected.id, {
-        name: editName, account_number: editNo,
+        name: editName, account_number: editNo, version: editFrom.version,
         ...(card ? { credit_limit: editLimit || '0', statement_day: editDay ? Number(editDay) : 0 } : {}),
       });
       setEditing(false);
@@ -262,7 +295,8 @@ export default function BankPage() {
       await refresh();
     } catch (err) {
       await refresh();
-      fail(err, t('common.actionFailed'));
+      if (isConflict(err)) setConflict(true);
+      else fail(err, t('common.actionFailed'));
     } finally {
       setBusy(false);
     }
@@ -469,6 +503,10 @@ export default function BankPage() {
             <p className="muted">{t('bank.select')}</p>
           ) : (
             <>
+              {editing && conflict && <EditConflict onLoad={async () => {
+                const a = (await refresh())?.find((x) => x.id === editFrom?.id);
+                if (a) startEdit(a);
+              }} />}
               <div className="bank-head">
                 {editing ? (
                   <form onSubmit={handleSaveEdit} className="form-row bank-edit">
@@ -556,7 +594,7 @@ export default function BankPage() {
                 </div>
                 {!editing && (
                   <div className="bank-acct-btns">
-                    <button className="ghost small" type="button" onClick={startEdit} disabled={busy}>{t('bank.edit')}</button>
+                    <button className="ghost small" type="button" onClick={() => startEdit()} disabled={busy}>{t('bank.edit')}</button>
                     {selected.is_active ? (
                       <button className="ghost small" type="button" onClick={() => setActive(selected, false)} disabled={busy}>{t('bank.deactivate')}</button>
                     ) : (

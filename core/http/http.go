@@ -40,6 +40,7 @@ type IdentityService interface {
 	ListUsers(ctx context.Context, tx platform.Tx) ([]identity.User, error)
 	SetActive(ctx context.Context, tx platform.Tx, userID platform.UserID, active bool) error
 	UserByEmail(ctx context.Context, tx platform.Tx, email string) (identity.UserRecord, error)
+	UserByID(ctx context.Context, tx platform.Tx, userID platform.UserID) (identity.User, error)
 }
 
 // NewServer constructs the HTTP server.
@@ -58,14 +59,19 @@ func (s *Server) Register(r chi.Router) {
 	r.Post("/api/setup", s.setupCreate)
 	// User / company / membership administration (see admin.go).
 	s.registerAdmin(r)
-	// Per-company language switch (ADR "多语言"). Any member may change it;
-	// the setting is stored on the company row, not per user.
+	// These three change the company for everybody. CompanyGuard has checked the
+	// session and the role by the time they run, for system administrators too.
+	//
+	// The language a browser starts in when its user has chosen none.
 	r.Patch("/api/c/{companyID}/language", s.setCompanyLanguage)
 	// Per-company fiscal year start (configurable, not hard-coded).
 	r.Patch("/api/c/{companyID}/fiscal-year-start", s.setCompanyFiscalYearStart)
 	// Per-company profile (name / address / tax id / currencies / year start).
 	r.Patch("/api/c/{companyID}/profile", s.setCompanyProfile)
 }
+
+// errProfileChanged: somebody else saved the profile since the page was opened.
+var errProfileChanged = errors.New("company profile changed")
 
 // errBaseCurrencyLocked: the books already hold amounts in the base currency.
 var errBaseCurrencyLocked = errors.New("base currency locked")
@@ -98,10 +104,6 @@ func writeFiscalStartLocked(w http.ResponseWriter) {
 // an admin-level configuration action (see guard.go). Every field is validated
 // and normalised in the tenancy service before it reaches the database.
 func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
-	uid, ok := s.requireUser(w, req)
-	if !ok {
-		return
-	}
 	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
 	var body struct {
 		Name              string   `json:"name"`
@@ -112,6 +114,10 @@ func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
 		AllowedCurrencies []string `json:"allowed_currencies"`
 		// Omitted keeps the date, "" clears it.
 		IncorporationDate *string `json:"incorporation_date"`
+		// Omitted keeps the language.
+		Language string `json:"language"`
+		// The version the edit started from; omitted does not check.
+		Version int64 `json:"version"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -124,22 +130,24 @@ func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
 		BaseCurrency:      body.BaseCurrency,
 		FiscalYearStart:   body.FiscalYearStart,
 		AllowedCurrencies: body.AllowedCurrencies,
+		Language:          body.Language,
 	}
 	var c tenancy.Company
 	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
-		if _, err := s.tenancy.CheckAccess(req.Context(), tx, uid, companyID); err != nil {
-			return err
-		}
 		// Lock the company row and read what the books already depend on.
 		var curBase, curStart, curAllowed, curIncorporated string
 		var booksStarted bool
+		var version int64
 		if err := tx.QueryRowContext(req.Context(), `
 			SELECT c.base_currency, to_char(c.fiscal_year_start, 'YYYY-MM-DD'), c.allowed_currencies,
 			       COALESCE(to_char(c.incorporation_date, 'YYYY-MM-DD'), ''),
-			       EXISTS (SELECT 1 FROM gl.journal_entries e WHERE e.company_id = c.id)
+			       EXISTS (SELECT 1 FROM gl.journal_entries e WHERE e.company_id = c.id), c.version
 			FROM tenancy.companies c WHERE c.id = $1
-			FOR UPDATE OF c`, string(companyID)).Scan(&curBase, &curStart, &curAllowed, &curIncorporated, &booksStarted); err != nil {
+			FOR UPDATE OF c`, string(companyID)).Scan(&curBase, &curStart, &curAllowed, &curIncorporated, &booksStarted, &version); err != nil {
 			return err
+		}
+		if body.Version != 0 && body.Version != version {
+			return errProfileChanged
 		}
 		// An omitted field keeps its value (the service would otherwise
 		// default a blank base currency to CAD, and a blank date fails).
@@ -183,12 +191,15 @@ func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
 	case errors.Is(err, errFiscalStartLocked):
 		writeFiscalStartLocked(w)
 		return
+	case errors.Is(err, errProfileChanged):
+		writeErr(w, http.StatusConflict, "company.version_conflict", "the company profile was changed by someone else; reload it")
+		return
+	case err == tenancy.ErrInvalidLanguage:
+		writeErr(w, http.StatusBadRequest, "company.invalid_language", "language must be zh or en")
+		return
 	case errors.Is(err, errBaseCurrencyLocked):
 		writeErr(w, http.StatusConflict, "company.base_currency_locked",
 			"the base currency cannot be changed once journal entries have been posted")
-		return
-	case err == tenancy.ErrForbidden:
-		writeErr(w, http.StatusForbidden, "company.forbidden", "not a member of this company")
 		return
 	case err == tenancy.ErrInvalidProfile:
 		writeErr(w, http.StatusBadRequest, "company.invalid_profile", "company name is required")
@@ -210,14 +221,10 @@ func (s *Server) setCompanyProfile(w http.ResponseWriter, req *http.Request) {
 }
 
 // setCompanyFiscalYearStart configures the company's accounting year start
-// ("YYYY-MM-DD"). Any member may change it; the UI derives the current fiscal
+// ("YYYY-MM-DD"); the UI derives the current fiscal
 // year from this value. A calendar year is 01-01; non-calendar years use their
 // own start (e.g. 04-01).
 func (s *Server) setCompanyFiscalYearStart(w http.ResponseWriter, req *http.Request) {
-	uid, ok := s.requireUser(w, req)
-	if !ok {
-		return
-	}
 	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
 	var body struct {
 		Start string `json:"start"`
@@ -228,9 +235,6 @@ func (s *Server) setCompanyFiscalYearStart(w http.ResponseWriter, req *http.Requ
 	}
 	var c tenancy.Company
 	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
-		if _, err := s.tenancy.CheckAccess(req.Context(), tx, uid, companyID); err != nil {
-			return err
-		}
 		var curStart string
 		if err := tx.QueryRowContext(req.Context(), `
 			SELECT to_char(fiscal_year_start, 'YYYY-MM-DD') FROM tenancy.companies
@@ -247,9 +251,6 @@ func (s *Server) setCompanyFiscalYearStart(w http.ResponseWriter, req *http.Requ
 	case errors.Is(err, errFiscalStartLocked):
 		writeFiscalStartLocked(w)
 		return
-	case err == tenancy.ErrForbidden:
-		writeErr(w, http.StatusForbidden, "company.forbidden", "not a member of this company")
-		return
 	case err == tenancy.ErrInvalidFiscalYearStart:
 		writeErr(w, http.StatusBadRequest, "company.invalid_fiscal_year_start", "fiscal year start must be YYYY-MM-DD")
 		return
@@ -260,14 +261,9 @@ func (s *Server) setCompanyFiscalYearStart(w http.ResponseWriter, req *http.Requ
 	writeJSON(w, http.StatusOK, c)
 }
 
-// setCompanyLanguage switches the UI language for a company. Any member of the
-// company may do it; the language is a company attribute, not a user preference
-// ("账户为多语言").
+// setCompanyLanguage changes the language a browser starts in for this company
+// when its user has not chosen one. Everybody's own choice stays in their browser.
 func (s *Server) setCompanyLanguage(w http.ResponseWriter, req *http.Request) {
-	uid, ok := s.requireUser(w, req)
-	if !ok {
-		return
-	}
 	companyID := platform.CompanyID(chi.URLParam(req, "companyID"))
 	var body struct {
 		Language string `json:"language"`
@@ -278,18 +274,11 @@ func (s *Server) setCompanyLanguage(w http.ResponseWriter, req *http.Request) {
 	}
 	var c tenancy.Company
 	err := s.db.InTx(req.Context(), companyID, func(tx platform.Tx) error {
-		// The user must belong to the company to change its language.
-		if _, err := s.tenancy.CheckAccess(req.Context(), tx, uid, companyID); err != nil {
-			return err
-		}
 		var err error
 		c, err = s.tenancy.SetLanguage(req.Context(), tx, companyID, body.Language)
 		return err
 	})
 	switch {
-	case err == tenancy.ErrForbidden:
-		writeErr(w, http.StatusForbidden, "company.forbidden", "not a member of this company")
-		return
 	case err == tenancy.ErrInvalidLanguage:
 		writeErr(w, http.StatusBadRequest, "company.invalid_language", "language must be zh or en")
 		return
@@ -367,10 +356,11 @@ func (s *Server) me(w http.ResponseWriter, req *http.Request) {
 		writeAuthErr(w, err)
 		return
 	}
-	// is_sysadmin drives the administration nav in the UI.
-	var isAdmin bool
+	// is_sysadmin drives the administration nav in the UI; the e-mail tells
+	// people sharing a computer whose name their entries get.
+	var u identity.User
 	if err := s.db.InTx(req.Context(), "", func(tx platform.Tx) (err error) {
-		isAdmin, err = s.identity.IsSysadmin(req.Context(), tx, uid)
+		u, err = s.identity.UserByID(req.Context(), tx, uid)
 		return err
 	}); err != nil {
 		writeAuthErr(w, err)
@@ -378,7 +368,8 @@ func (s *Server) me(w http.ResponseWriter, req *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user_id":     string(uid),
-		"is_sysadmin": isAdmin,
+		"email":       u.Email,
+		"is_sysadmin": u.IsSysadmin,
 	})
 }
 

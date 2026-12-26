@@ -113,6 +113,8 @@ type partyJSON struct {
 	ShippingAddress  Field[string]      `json:"shipping_address"`
 	DefaultAccount   Field[string]      `json:"default_account"`
 	DefaultTaxCode   Field[string]      `json:"default_tax_code"`
+
+	Version int64 `json:"version"`
 }
 
 func toInput(j partyJSON) PartyInput {
@@ -121,6 +123,7 @@ func toInput(j partyJSON) PartyInput {
 		Address: j.Address, TaxRegNo: j.TaxRegNo, Currency: j.Currency, Notes: j.Notes,
 		ContactName: j.ContactName, PaymentTermsDays: j.PaymentTermsDays, CreditLimit: j.CreditLimit,
 		ShippingAddress: j.ShippingAddress, DefaultAccount: j.DefaultAccount, DefaultTaxCode: j.DefaultTaxCode,
+		Version: j.Version,
 	}
 }
 
@@ -224,6 +227,8 @@ func (s *Server) update(w http.ResponseWriter, req *http.Request) {
 			status, code = http.StatusBadRequest, "parties.invalid"
 		} else if err == ErrNameConflict {
 			status, code = http.StatusConflict, "parties.name_conflict"
+		} else if err == ErrVersionConflict {
+			status, code = http.StatusConflict, "parties.version_conflict"
 		} else if err != ErrNotFound {
 			status = http.StatusUnprocessableEntity
 		}

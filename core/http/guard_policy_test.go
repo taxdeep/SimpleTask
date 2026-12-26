@@ -13,7 +13,7 @@ func TestRequiredRank(t *testing.T) {
 		{http.MethodGet, "ar/invoices", rankViewer},
 		{http.MethodGet, "gl/periods", rankViewer},
 		{http.MethodHead, "reporting/trial-balance", rankViewer},
-		{http.MethodPatch, "language", rankViewer},
+		{http.MethodPatch, "language", rankAdmin},
 
 		{http.MethodPost, "ar/invoices", rankAccountant},
 		{http.MethodPost, "ap/payments", rankAccountant},

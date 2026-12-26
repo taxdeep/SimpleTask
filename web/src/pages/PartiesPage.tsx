@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import {
   createParty,
   deleteParty,
+  isConflict,
   listParties,
   listTaxCodes,
   updateParty,
@@ -15,6 +16,7 @@ import { useCreateIntent } from '../lib/createIntent';
 import { rank } from '../lib/search';
 import { useCompanyCurrencies } from '../lib/currencies';
 import Combobox from '../components/Combobox';
+import EditConflict from '../components/EditConflict';
 import LoadProblem from '../components/LoadProblem';
 import ListFilter, { useListFilter } from '../components/ListFilter';
 import type { Party, PartyInput } from '../lib/types';
@@ -47,6 +49,8 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
+  /** Somebody else saved the contact being edited. */
+  const [conflict, setConflict] = useState(false);
 
   // A new contact defaults to the base currency once the company is known.
   useEffect(() => {
@@ -57,23 +61,25 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
   }, [cur.ready, cur.base]);
 
   const latest = useLatest();
-  async function refresh() {
+  async function refresh(): Promise<Party[] | undefined> {
     const live = latest();
     try {
-      const list = await listParties(companyID, kind);
-      if (live()) setParties(list ?? []);
+      const list = (await listParties(companyID, kind)) ?? [];
+      if (live()) setParties(list);
+      return list;
     } catch (e) {
       if (live()) setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
   }
 
   useEffect(() => {
-    resetForm(); // customers and vendors share this page
+    resetForm();
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyID, kind]);
 
   function start(id: string, f: PartyInput) {
+    setConflict(false);
     setEditingId(id);
     setForm(f);
     setClean(f);
@@ -89,30 +95,36 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
     setOk('');
     setBusy(true);
     try {
-      const payload: PartyInput = { ...form, type: kind };
       if (editingId) {
-        await updateParty(companyID, editingId, payload);
+        await updateParty(companyID, editingId, form);
         setOk(t('common.save') + ' ✓');
       } else {
-        await createParty(companyID, payload);
+        await createParty(companyID, form);
         setOk(t('party.add') + ' ✓');
       }
       resetForm();
       await refresh();
     } catch (err) {
       await refresh(); // it may have been saved
-      setError(err instanceof Error ? err.message : t('common.actionFailed'));
+      if (isConflict(err)) setConflict(true);
+      else setError(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleEdit(p: Party) {
+  async function loadLatest() {
+    const p = (await refresh())?.find((x) => x.id === editingId);
+    if (p) handleEdit(p);
+    else resetForm(); // deleted, or no longer of this kind
+  }
+
+  function handleEdit(p: Party) {
     setError('');
     start(p.id, {
       type: p.type, name: p.name, email: p.email, phone: p.phone,
       address: p.address, tax_reg_no: p.tax_reg_no, currency: p.currency,
-      notes: p.notes, default_tax_code: p.default_tax_code ?? '',
+      notes: p.notes, default_tax_code: p.default_tax_code ?? '', version: p.version,
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -141,6 +153,7 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
 
         <section className="card" data-create="party">
           <h3>{editingId ? t('party.edit') : t('party.add')}</h3>
+          {conflict && <EditConflict onLoad={loadLatest} />}
           <form onSubmit={handleSubmit} className="party-form">
             <div className="form-row">
               <label className="grow">
@@ -182,6 +195,12 @@ export default function PartiesPage({ kind }: { kind: Kind }) {
               {t('party.notes')}
               <textarea value={form.notes} onChange={set('notes')} rows={2} />
             </label>
+            <div className="form-row">
+              <label className="check">
+                <input type="checkbox" checked={form.type === 'both'} onChange={(e) => setForm((f) => ({ ...f, type: e.target.checked ? 'both' : kind }))} />
+                {t(kind === 'customer' ? 'party.alsoVendor' : 'party.alsoCustomer')}
+              </label>
+            </div>
             <div className="form-row">
               <button className="primary" type="submit" disabled={busy || !allReady(needs)}>
                 {editingId ? t('common.save') : t('party.add')}

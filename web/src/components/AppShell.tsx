@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { useLang } from '../lib/i18n';
 import { logout, serverVersion } from '../lib/api';
+import { announceSession, useUserEmail } from '../lib/session';
 import type { Company } from '../lib/types';
 import GlobalSearch from './GlobalSearch';
 import CompanySwitcher from './CompanySwitcher';
@@ -27,14 +28,13 @@ export default function AppShell({
   children,
   company,
   isSysadmin,
-  onLanguageChange,
 }: {
   children: ReactNode;
   company?: Company;
   isSysadmin?: boolean;
-  onLanguageChange?: (lang: 'zh' | 'en') => void;
 }) {
   const { t, lang, setLang } = useLang();
+  const email = useUserEmail();
   const location = useLocation();
   const { companyID } = useParams();
 
@@ -221,16 +221,17 @@ export default function AppShell({
             <div className="lang-switch" title={t('common.language')}>
               <button
                 className={lang === 'zh' ? 'active' : ''}
-                onClick={() => { setLang('zh'); onLanguageChange?.('zh'); }}
+                onClick={() => setLang('zh')}
               >中</button>
               <button
                 className={lang === 'en' ? 'active' : ''}
-                onClick={() => { setLang('en'); onLanguageChange?.('en'); }}
+                onClick={() => setLang('en')}
               >EN</button>
             </div>
+            {email && <span className="shell-user" title={`${t('top.user')}: ${email}`}>{email}</span>}
             <button
               className="toolbar-link"
-              onClick={async () => { await logout().catch(() => {}); window.location.href = '/'; }}
+              onClick={async () => { await logout().then(() => announceSession('')).catch(() => {}); window.location.href = '/'; }}
             >{t('top.logout')}</button>
           </div>
         </header>

@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import {
   createChartAccount,
   deactivateChartAccount,
+  isConflict,
   listAccountRoles,
   listChartAccounts,
   reactivateChartAccount,
@@ -15,6 +16,7 @@ import { useLang, type TKey } from '../lib/i18n';
 import { differs, useLeaveGuard } from '../lib/leaveGuard';
 import { rank } from '../lib/search';
 import { useCompanyCurrencies } from '../lib/currencies';
+import EditConflict from '../components/EditConflict';
 import LoadProblem from '../components/LoadProblem';
 import ListFilter, { useListFilter } from '../components/ListFilter';
 import { REPORT_GROUPS, type AccountRole, type ChartAccount, type ChartInput } from '../lib/types';
@@ -78,15 +80,18 @@ export default function ChartAccountPage() {
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
+  /** Somebody else saved the account being edited. */
+  const [conflict, setConflict] = useState(false);
 
   const latest = useLatest();
-  async function refresh() {
+  async function refresh(): Promise<ChartAccount[] | undefined> {
     const live = latest();
     try {
       const [list, rl] = await Promise.all([listChartAccounts(companyID), listAccountRoles(companyID)]);
       if (!live()) return;
       setAccounts(list ?? []);
       setRoles(rl ?? []);
+      return list ?? [];
     } catch (e) {
       if (live()) setError(e instanceof Error ? e.message : t('common.loadFailed'));
     }
@@ -98,6 +103,7 @@ export default function ChartAccountPage() {
   }, [companyID]);
 
   function start(code: string, f: ChartInput) {
+    setConflict(false);
     setEditingCode(code);
     setForm(f);
     setClean(f);
@@ -124,10 +130,16 @@ export default function ChartAccountPage() {
       await refresh();
     } catch (err) {
       await refresh(); // it may have been saved
-      setError(err instanceof Error ? err.message : t('common.actionFailed'));
+      if (isConflict(err)) setConflict(true);
+      else setError(err instanceof Error ? err.message : t('common.actionFailed'));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function loadLatest() {
+    const a = (await refresh())?.find((x) => x.code === editingCode);
+    if (a) handleEdit(a);
   }
 
   function handleEdit(a: ChartAccount) {
@@ -135,7 +147,7 @@ export default function ChartAccountPage() {
     start(a.code, {
       code: a.code, name: a.name, type: a.type,
       currency: a.currency, is_postable: a.is_postable,
-      report_group: a.report_group, parent_code: a.parent_code,
+      report_group: a.report_group, parent_code: a.parent_code, version: a.version,
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -239,6 +251,7 @@ export default function ChartAccountPage() {
 
         <section className="card" data-create="account">
           <h3>{editingCode ? `${t('chart.edit')} · ${editingCode}` : t('chart.add')}</h3>
+          {conflict && <EditConflict onLoad={loadLatest} />}
           <form onSubmit={handleSubmit} className="party-form">
             <div className="form-row">
               <label>

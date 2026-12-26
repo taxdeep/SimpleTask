@@ -272,7 +272,7 @@ func TestPayrollCheques(t *testing.T) {
 	}
 	newRun := func(date string) map[string]any {
 		return e.ok("POST", "/payroll/runs", map[string]any{"pay_frequency": 26, "period_start": "2026-01-01",
-			"period_end": "2026-01-14", "pay_date": date})
+			"period_end": "2026-01-14", "pay_date": date, "allow_overlap": true})
 	}
 	run := newRun("2026-01-16")
 	path := "/payroll/runs/" + run["id"].(string)
@@ -289,7 +289,7 @@ func TestPayrollCheques(t *testing.T) {
 	e.refused("payroll.payment.duplicate_cheque", "PUT", path+"/payments", pays(code, "101", "101"))
 	e.ok("PUT", path+"/payments", pays(code, "101", "102"))
 	e.wantNext(code, "101")
-	run = e.ok("POST", path+"/finalize", nil)
+	run = e.ok("POST", path+"/finalize?allow_overlap=true", nil)
 	e.wantNext(code, "103")
 	c := e.wantStatus(code, "101", "issued")
 	if c["payee"] != "" || c["amount"] != "" || c["source"] != "payroll" || c["doc_id"] != run["id"] {
@@ -325,7 +325,7 @@ func TestPayrollCheques(t *testing.T) {
 	e.wantStatus(code, "101", "void")
 	e.wantStatus(code, "103", "void")
 	e.refused("cheque.number_taken", "POST", "/bank/transactions", e.withdrawal(bankID, "103", "-5"))
-	e.ok("POST", path+"/finalize", nil)
+	e.ok("POST", path+"/finalize?allow_overlap=true", nil)
 	e.wantStatus(code, "101", "issued")
 	e.wantStatus(code, "102", "void")
 	e.wantStatus(code, "103", "issued")

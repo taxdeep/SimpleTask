@@ -40,6 +40,10 @@ var ErrInvalidType = errors.New("parties: invalid type")
 // used by another active party.
 var ErrNameConflict = errors.New("parties: an active party with this name already exists")
 
+// ErrVersionConflict is returned when somebody else changed the party since
+// the edit was opened.
+var ErrVersionConflict = errors.New("parties: this party was changed by someone else; reload it")
+
 // InvalidError is a field that fails validation.
 type InvalidError struct{ Msg string }
 
@@ -98,6 +102,8 @@ type Party struct {
 	ShippingAddress  string  `json:"shipping_address"`
 	DefaultAccount   string  `json:"default_account"`
 	DefaultTaxCode   string  `json:"default_tax_code"`
+	// Version changes with every edit; send it back with one.
+	Version int64 `json:"version"`
 }
 
 // Field is an optional input field. Set is false when the request did not
@@ -145,6 +151,9 @@ type PartyInput struct {
 	ShippingAddress  Field[string]
 	DefaultAccount   Field[string]
 	DefaultTaxCode   Field[string]
+
+	// Version is the one an edit started from; 0 does not check.
+	Version int64
 }
 
 // extra lists the set business line fields as column = value pairs.
@@ -204,7 +213,7 @@ func (in PartyInput) extra() ([]string, []any, error) {
 // partyCols is the SELECT list matching scanParty.
 const partyCols = `id::text, party_type, name, email, phone, address, tax_reg_no,
 	currency, is_active, notes, contact_name, payment_terms_days, credit_limit::text,
-	shipping_address, default_account, default_tax_code`
+	shipping_address, default_account, default_tax_code, version`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -214,7 +223,7 @@ func scanParty(r scanner) (Party, error) {
 	var limit sql.NullString
 	if err := r.Scan(&p.ID, &p.Type, &p.Name, &p.Email, &p.Phone, &p.Address, &p.TaxRegNo,
 		&p.Currency, &p.IsActive, &p.Notes, &p.ContactName, &terms, &limit,
-		&p.ShippingAddress, &p.DefaultAccount, &p.DefaultTaxCode); err != nil {
+		&p.ShippingAddress, &p.DefaultAccount, &p.DefaultTaxCode, &p.Version); err != nil {
 		return Party{}, err
 	}
 	if terms.Valid {
@@ -445,9 +454,10 @@ func nameTaken(err error) bool {
 	return errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "ux_parties_company_name"
 }
 
-// Update edits an existing party and returns it.
+// Update edits an existing party and returns it. A blank type keeps the
+// party's; a Version other than the party's is refused.
 func (s *Service) Update(ctx context.Context, tx platform.Tx, companyID platform.CompanyID, partyID string, in PartyInput) (Party, error) {
-	if !IsValidType(in.Type) {
+	if in.Type != "" && !IsValidType(in.Type) {
 		return Party{}, ErrInvalidType
 	}
 	if in.Name == "" {
@@ -463,6 +473,18 @@ func (s *Service) Update(ctx context.Context, tx platform.Tx, companyID platform
 	if err != nil {
 		return Party{}, err
 	}
+	var version int64
+	err = tx.QueryRowContext(ctx, `SELECT version FROM parties.parties
+		WHERE id = $2::uuid AND company_id = $1 FOR UPDATE`, string(companyID), partyID).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Party{}, ErrNotFound
+	}
+	if err != nil {
+		return Party{}, err
+	}
+	if in.Version != 0 && in.Version != version {
+		return Party{}, ErrVersionConflict
+	}
 	args := []any{string(companyID), partyID, in.Type, in.Name, in.Email, in.Phone,
 		in.Address, in.TaxRegNo, in.Currency, in.Notes}
 	set := ""
@@ -472,7 +494,7 @@ func (s *Service) Update(ctx context.Context, tx platform.Tx, companyID platform
 	}
 	p, err := scanParty(tx.QueryRowContext(ctx, `
 		UPDATE parties.parties
-		SET party_type = $3, name = $4, email = $5, phone = $6, address = $7,
+		SET party_type = COALESCE(NULLIF($3, ''), party_type), name = $4, email = $5, phone = $6, address = $7,
 		    tax_reg_no = $8, currency = $9, notes = $10`+set+`,
 		    updated_at = now(), version = version + 1
 		WHERE id = $2::uuid AND company_id = $1

@@ -17,6 +17,7 @@ import { usePageTitle } from '../lib/pageTitle';
 import { partyOptions } from '../lib/partyLabel';
 import type { Party } from '../lib/types';
 import { useCompany } from '../lib/useCompany';
+import { useRefreshOnFocus } from '../lib/refresh';
 import { DocNumberField } from '../components/DocNumberField';
 import { RateField, useExchangeRate } from '../components/ExchangeRate';
 import LoadProblem from '../components/LoadProblem';
@@ -77,10 +78,19 @@ function Form({ mod, companyID, invoice, onAnother }: { mod: Mod; companyID: str
   const idemKey = useIdemKey(mod);
   const release = useLeaveGuard(touched);
 
+  // Back after a while: what is open by now. What was typed stays.
+  useRefreshOnFocus(() => {
+    if (busy) return;
+    needs.forEach((n) => n.reload());
+    reloadBooks();
+  });
+
   // Start with the document this was opened for.
+  const begun = useRef(false);
   useEffect(() => {
     const first = open.data.find((i) => i.id === invoice);
-    if (!first) return;
+    if (!first || begun.current) return;
+    begun.current = true;
     setContact(first.party_id);
     setCurrency(first.currency);
     setApplied({ [first.id]: plainUnits(toUnits(first.left)) });

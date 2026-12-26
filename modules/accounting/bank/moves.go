@@ -464,6 +464,10 @@ func (s *Service) Deposit(ctx context.Context, tx platform.Tx, in DepositInput) 
 	if udID == "" {
 		return Transaction{}, refuse("no_undeposited_account", "the chart has no undeposited funds account (%s)", udCode)
 	}
+	// A receipt being voided right now is waited for, then found gone.
+	if err := lockLines(ctx, tx, `SELECT DISTINCT entry_id::text FROM gl.journal_lines WHERE id = ANY($1::uuid[])`, in.LineIDs); err != nil {
+		return Transaction{}, err
+	}
 	items, err := queryUndeposited(ctx, tx, udID, in.LineIDs)
 	if err != nil {
 		return Transaction{}, err
@@ -523,6 +527,28 @@ func (s *Service) Deposit(ctx context.Context, tx platform.Tx, in DepositInput) 
 		}
 	}
 	return t, nil
+}
+
+// lockLines locks the journal entries a query returns (glapi.LockEntries).
+func lockLines(ctx context.Context, tx platform.Tx, query string, arg any) error {
+	rows, err := tx.QueryContext(ctx, query, arg)
+	if err != nil {
+		return fmt.Errorf("bank: entries to lock: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	return glapi.LockEntries(ctx, tx, ids...)
 }
 
 // sameDeposit returns the deposit a request already made, when it asks for

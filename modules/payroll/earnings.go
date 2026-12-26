@@ -140,7 +140,7 @@ func normalizeEarning(e *Earning) error {
 // and recalculates it. Computed ones (with a Source) are ignored in the input
 // and kept.
 func (s *Service) SetEarnings(ctx context.Context, tx platform.Tx, runID string, in []LineEarnings) (Run, error) {
-	if _, err := s.draft(ctx, tx, runID); err != nil {
+	if _, err := s.edit(ctx, tx, runID); err != nil {
 		return Run{}, err
 	}
 	for _, le := range in {

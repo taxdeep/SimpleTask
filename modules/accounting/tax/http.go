@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -54,6 +55,9 @@ func writeErr(w http.ResponseWriter, err error, fallback string) {
 	var te *contracts.TaxError
 	var ge *gl_domain.InputError
 	switch {
+	case errors.As(err, &te) && strings.HasSuffix(te.Code, "version_conflict"):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": te.Code, "message": te.Msg})
+		return
 	case errors.As(err, &te):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": te.Code, "message": te.Msg})
 		return

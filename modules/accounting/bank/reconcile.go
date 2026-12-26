@@ -410,6 +410,12 @@ func (s *Service) CompleteReconciliation(ctx context.Context, tx platform.Tx, id
 	if err != nil {
 		return Reconciliation{}, err
 	}
+	// From here on none of the ticked entries can be reversed: a reversal
+	// waits, then finds the entry reconciled.
+	if err := lockLines(ctx, tx, `SELECT DISTINCT l.entry_id::text FROM bank.cleared_lines c
+		JOIN gl.journal_lines l ON l.id = c.journal_line_id WHERE c.reconciliation_id = $1::uuid`, id); err != nil {
+		return Reconciliation{}, err
+	}
 	if !r.Difference.IsZero() {
 		return Reconciliation{}, recFail("not_balanced",
 			"cleared balance %s does not match the statement balance %s (difference %s)",

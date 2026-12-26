@@ -124,6 +124,9 @@ type Account struct {
 	OpeningBalance platform.Money `json:"opening_balance"`
 	// Balance is opening + sum of posted transactions, in the account currency.
 	Balance platform.Money `json:"balance"`
+	// Version changes with every edit of the bank account or of its GL account
+	// (they share the name); send it back with an edit.
+	Version int64 `json:"version"`
 }
 
 // AccountInput is the wire input for creating a bank account.

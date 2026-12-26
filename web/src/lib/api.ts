@@ -61,6 +61,9 @@ function detail(body: Partial<ApiError>): string {
 /** The text of an API error code in the user's language, '' for an unknown one. */
 export function friendlyError(body: Partial<ApiError>): string {
   const zh = (document.documentElement.lang || 'zh') !== 'en';
+  if (/^(gl|parties|bank|tax|company|numbering|payroll\.run)\.version_conflict$/.test(body.code ?? '')) {
+    return zh ? '已被他人修改，这次没有保存' : 'Changed by someone else, so this was not saved';
+  }
   switch (body.code) {
     case 'auth.insufficient_role': {
       const role = /requires the (\w+) role/.exec(body.message ?? '')?.[1] ?? '';
@@ -74,6 +77,16 @@ export function friendlyError(body: Partial<ApiError>): string {
     }
     case 'company.forbidden':
       return zh ? '你不是该账套的成员' : 'You are not a member of this company';
+    case 'company.invalid_language':
+      return zh ? '界面语言只能是中文或英文' : 'The language is Chinese or English';
+    case 'payroll.run.period_exists':
+      return zh ? '这个工资期已经有一张工资单' : 'There is already a pay run for this period';
+    case 'payroll.run.paid_twice':
+      return (zh ? '有员工在同一工资期已有定稿的工资：' : 'Already paid for days of this period: ') + detail(body).replace(/^.*?: /, '');
+    case 'payroll.run.changed':
+      return zh ? '工资单刚刚有变动，没有过账。已载入新的数字，请核对后再定稿' : 'The pay run has just changed, so nothing was posted. The new figures are loaded; check them and finalize again';
+    case 'tax.changed':
+      return zh ? '账上刚刚有变动，没有申报。已重新计算，请核对后再申报' : 'The books have just changed, so nothing was filed. The figures are new; check them and file again';
     case 'company.invalid_incorporation_date':
       return zh ? '成立日期无效' : 'The incorporation date is not valid';
     case 'company.base_currency_locked':
@@ -589,10 +602,13 @@ const ALLOC_ERRORS: Record<string, [string, string]> = {
  * net.bad_response. `status` is 0 when there was no answer.
  */
 export class RequestError extends Error {
-  constructor(message: string, readonly code: string, readonly status = 0) {
+  constructor(message: string, readonly code: string, readonly status = 0, readonly ref = '') {
     super(message);
   }
 }
+
+/** Somebody else saved the record since it was opened. */
+export const isConflict = (e: unknown): boolean => e instanceof RequestError && e.code.endsWith('version_conflict');
 
 const inChinese = () => (document.documentElement.lang || 'zh') !== 'en';
 
@@ -648,6 +664,10 @@ function loginAgain(): Promise<void> {
   asking ??= askLogin!().then(() => { logins++; }).finally(() => { asking = null; });
   return asking;
 }
+/** Another tab logged out, or somebody else in: ask here too. */
+export function sessionLost(): void {
+  if (askLogin) void loginAgain().catch(() => {});
+}
 class SessionEnded extends RequestError {}
 
 /** Text only a developer can read. */
@@ -682,7 +702,7 @@ async function send(path: string, init: Sending): Promise<Response> {
     console.error(`${init.method ?? 'GET'} ${path}: ${res.status} ${body.code ?? ''} ${body.message ?? ''}`);
     throw new RequestError(zh ? '服务器出错，请稍后再试' : 'Something went wrong on the server; try again later', body.code ?? '', res.status);
   }
-  throw new RequestError(known || body.message || (zh ? `请求失败 (${res.status})` : `Request failed (${res.status})`), body.code ?? '', res.status);
+  throw new RequestError(known || body.message || (zh ? `请求失败 (${res.status})` : `Request failed (${res.status})`), body.code ?? '', res.status, body.ref);
 }
 
 /** Reads waiting for a login, by path: a page that asks every few seconds waits once. */
@@ -752,8 +772,8 @@ export async function serverVersion(): Promise<string> {
   return (await request<{ version: string }>('/version')).version;
 }
 
-/** GET /api/me — current user id and whether they are a system administrator. */
-export async function me(): Promise<{ user_id: string; is_sysadmin: boolean }> {
+/** GET /api/me — who is logged in and whether they are a system administrator. */
+export async function me(): Promise<{ user_id: string; email: string; is_sysadmin: boolean }> {
   return request('/me');
 }
 
@@ -1068,6 +1088,7 @@ export interface TaxCode {
   parts?: TaxCode[];
   /** Journal lines carry the code: its rate and parts are fixed. */
   in_use?: boolean;
+  version: number;
 }
 
 /** GET /api/c/{companyID}/tax/codes — the active codes, or every code with all. */
@@ -1089,6 +1110,8 @@ export interface TaxCodeInput {
   effective_to?: string;
   is_active?: boolean;
   parts?: string[];
+  /** The version the edit started from. */
+  version?: number;
 }
 
 /** POST /api/c/{companyID}/tax/codes (admin) */
@@ -1131,6 +1154,8 @@ export interface TaxReturnSpec {
   jurisdiction?: string;
   period_start: string;
   period_end: string;
+  /** Filing: the figures of the preview; refused when the books say otherwise by now. */
+  expected?: { sales: string; output_tax: string; input_tax: string; lines: number };
 }
 
 export interface TaxReturnLine {
@@ -1313,18 +1338,6 @@ export async function removeMember(
   return request(`/c/${companyID}/members/${userID}`, { method: 'DELETE' });
 }
 
-/** PATCH /api/c/{companyID}/language — switch the account's UI language. */
-export async function setCompanyLanguage(
-  companyID: string,
-  language: 'zh' | 'en',
-): Promise<Company> {
-  return request(`/c/${companyID}/language`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ language }),
-  });
-}
-
 /** PATCH /api/c/{companyID}/fiscal-year-start — configure the accounting year start. */
 export async function setCompanyFiscalYearStart(
   companyID: string,
@@ -1347,6 +1360,10 @@ export interface CompanyProfileInput {
   allowed_currencies: string[];
   /** YYYY-MM-DD, or '' for none. */
   incorporation_date: string;
+  /** The language a browser starts in when its user has chosen none. */
+  language: 'zh' | 'en';
+  /** The version the edit started from. */
+  version?: number;
 }
 
 /** PATCH /api/c/{companyID}/profile — update the whole company profile at once. */
@@ -1425,7 +1442,7 @@ export async function createBankAccount(
 /** PUT …/bank/accounts/{id} — rename / renumber (the GL account is renamed too). */
 export async function updateBankAccount(
   companyID: string, accountID: string,
-  input: { name: string; account_number: string; credit_limit?: string; statement_day?: number },
+  input: { name: string; account_number: string; credit_limit?: string; statement_day?: number; version: number },
 ): Promise<BankAccount> {
   return request(`/c/${companyID}/bank/accounts/${accountID}`, json('PUT', input));
 }
@@ -1720,7 +1737,9 @@ export async function getPayRun(companyID: string, id: string): Promise<PayRun> 
 
 export async function createPayRun(
   companyID: string,
-  body: { run_type: PayRun['run_type']; pay_frequency: number; period_start: string; period_end: string; pay_date: string; memo?: string },
+  body: { run_type: PayRun['run_type']; pay_frequency: number; period_start: string; period_end: string; pay_date: string; memo?: string;
+    /** Although another regular run covers part of the period. */
+    allow_overlap?: boolean },
 ): Promise<PayRun> {
   return request(`${pr(companyID)}/runs`, json('POST', body));
 }
@@ -1729,44 +1748,51 @@ export async function deletePayRun(companyID: string, id: string): Promise<void>
   return request(`${pr(companyID)}/runs/${id}`, { method: 'DELETE' });
 }
 
-export async function addPayRunEmployee(companyID: string, id: string, employeeID: string): Promise<PayRun> {
-  return request(`${pr(companyID)}/runs/${id}/lines`, json('POST', { employee_id: employeeID }));
+// A change of a pay run says which version of it was on screen (?version=);
+// it is refused when somebody else changed the run since.
+
+export async function addPayRunEmployee(companyID: string, id: string, version: number, employeeID: string): Promise<PayRun> {
+  return request(`${pr(companyID)}/runs/${id}/lines?version=${version}`, json('POST', { employee_id: employeeID }));
 }
 
 /** Replace every earning of the given lines, then recalculate the run. */
 export async function setPayEarnings(
   companyID: string,
   id: string,
+  version: number,
   lines: { line_id: string; earnings: Earning[] }[],
 ): Promise<PayRun> {
-  return request(`${pr(companyID)}/runs/${id}/earnings`, json('PUT', { lines }));
+  return request(`${pr(companyID)}/runs/${id}/earnings?version=${version}`, json('PUT', { lines }));
 }
 
 /** Replace the hours by day of the given lines; no days goes back to one total. */
 export async function setPayDays(
   companyID: string,
   id: string,
+  version: number,
   lines: { line_id: string; days: { date: string; hours: string }[] }[],
 ): Promise<PayRun> {
-  return request(`${pr(companyID)}/runs/${id}/days`, json('PUT', { lines }));
+  return request(`${pr(companyID)}/runs/${id}/days?version=${version}`, json('PUT', { lines }));
 }
 
 /** Replace the other deductions of the given lines, or reset them to the employee's recurring ones. */
 export async function setPayDeductions(
   companyID: string,
   id: string,
+  version: number,
   lines: { line_id: string; reset?: boolean; deductions?: Deduction[] }[],
 ): Promise<PayRun> {
-  return request(`${pr(companyID)}/runs/${id}/deductions`, json('PUT', { lines }));
+  return request(`${pr(companyID)}/runs/${id}/deductions?version=${version}`, json('PUT', { lines }));
 }
 
 export async function setPayments(
   companyID: string,
   id: string,
+  version: number,
   cheque_account: string,
   payments: { line_id: string; method: PaymentMethod; ref: string }[],
 ): Promise<PayRun> {
-  return request(`${pr(companyID)}/runs/${id}/payments`, json('PUT', { cheque_account, payments }));
+  return request(`${pr(companyID)}/runs/${id}/payments?version=${version}`, json('PUT', { cheque_account, payments }));
 }
 
 export async function getPayStubs(companyID: string, id: string): Promise<PayStubs> {
@@ -1779,16 +1805,21 @@ export async function revealSIN(companyID: string, employeeID: string): Promise<
   return r.sin;
 }
 
-export async function removePayLine(companyID: string, id: string, lineID: string): Promise<PayRun> {
-  return request(`${pr(companyID)}/runs/${id}/lines/${lineID}`, { method: 'DELETE' });
+export async function removePayLine(companyID: string, id: string, version: number, lineID: string): Promise<PayRun> {
+  return request(`${pr(companyID)}/runs/${id}/lines/${lineID}?version=${version}`, { method: 'DELETE' });
 }
 
 export async function payRunAction(
   companyID: string,
   id: string,
-  action: 'calculate' | 'finalize' | 'reopen',
+  action: 'calculate' | 'reopen',
 ): Promise<PayRun> {
   return request(`${pr(companyID)}/runs/${id}/${action}`, { method: 'POST' });
+}
+
+/** Posts the run as reviewed in that version; allowOverlap: also for people already paid for the period. */
+export async function finalizePayRun(companyID: string, id: string, version: number, allowOverlap: boolean): Promise<PayRun> {
+  return request(`${pr(companyID)}/runs/${id}/finalize?version=${version}${allowOverlap ? '&allow_overlap=true' : ''}`, { method: 'POST' });
 }
 
 /** The exchange rate a document dated `date` uses for `currency` (base units
